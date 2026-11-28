@@ -124,3 +124,24 @@ test('deleting a well removes its reports', async () => {
   assert.equal(db.listWells().length, 0);
   assert.equal(db._scalar('SELECT COUNT(*) FROM reports'), 0);
 });
+
+test('dashboard series, cumulative cost and closing stock', async () => {
+  const { db, wellId } = await seeded();
+  const bar = db.listProducts().find((p) => p.code === 'BAR');
+  db.saveProduct({ ...bar, unit_price: 10 });
+  db.saveReport({ ...db.newReportTemplate(wellId), report_date: '2026-11-01', md: 1000,
+    checks: [{ mw: 70, r600: 40, r300: 25 }, { mw: 72 }], volumes: { active: 500, loss_downhole: 20 },
+    usage: [{ product_id: bar.id, received: 100, used: 10 }] });
+  db.saveReport({ ...db.newReportTemplate(wellId), md: 1500, volumes: { loss_surface: 5 },
+    usage: [{ product_id: bar.id, used: 30 }] });
+  const d = db.dashboard(wellId);
+  assert.equal(d.series.length, 2);
+  assert.equal(d.series[0].mw, 72, 'latest check of the day');
+  assert.equal(d.series[1].cum_cost, 400);
+  assert.equal(d.series[1].cum_losses, 25);
+  assert.equal(d.latest.md, 1500);
+  const s = d.stock.find((x) => x.code === 'BAR');
+  assert.equal(s.closing, 60);
+  assert.equal(s.used_today, 30);
+  assert.equal(db.recentReports().length, 2);
+});

@@ -8,6 +8,10 @@ Excel daily report, recap and well comparison outputs.
 
 ## What it does
 
+- **Dashboard** (home screen): pick a well to see current depth, mud weight, PV/YP, fluid loss,
+  daily and cumulative cost and volumes; trend charts for depth, mud weight, rheology, fluid loss/solids,
+  cost and volumes/losses; product stock on location with days left and negative-stock warnings;
+  and the most recently edited reports across all wells.
 - **Product list**: master list of mud products with category, packing unit, price, SG and supplier.
   Products already used on a report are made inactive instead of deleted, so old reports stay correct.
 - **Wells**: well name, rig, field, operator, type, spud date, engineers and hole sections.

@@ -550,6 +550,52 @@ class MudDatabase {
     return rows.map((x) => ({ ...x, opening: round(x.opening, 3), cum_cost: round(x.cum_cost), cum_used: round(x.cum_used, 3) }));
   }
 
+  // Everything the dashboard needs for one well, oldest report first.
+  dashboard(wellId) {
+    const well = this.getWell(wellId);
+    if (!well) return null;
+    const series = this._all(`
+      SELECT r.id, r.report_no, r.report_date, r.md, r.tvd, r.activity, r.mud_type, s.hole_size,
+             c.mw, c.fv, c.pv, c.yp, c.api_fl, c.ph, c.cl, c.gel10s, c.gel10m, c.solids, c.mbt,
+             v.active, v.reserve, v.hole,
+             COALESCE(v.loss_downhole, 0) + COALESCE(v.loss_surface, 0) + COALESCE(v.loss_sce, 0) AS losses,
+             (SELECT COALESCE(SUM(u.used * COALESCE(u.unit_price, p.unit_price)), 0)
+                FROM product_usage u JOIN products p ON p.id = u.product_id WHERE u.report_id = r.id) AS daily_cost
+      FROM reports r
+      LEFT JOIN sections s ON s.id = r.section_id
+      LEFT JOIN mud_checks c ON c.report_id = r.id
+           AND c.seq = (SELECT MAX(seq) FROM mud_checks WHERE report_id = r.id)
+      LEFT JOIN volumes v ON v.report_id = r.id
+      WHERE r.well_id = ?
+      ORDER BY r.report_date, r.report_no`, [wellId]);
+    let cum = 0;
+    let cumLoss = 0;
+    for (const row of series) {
+      cum += row.daily_cost;
+      cumLoss += row.losses;
+      row.daily_cost = round(row.daily_cost);
+      row.cum_cost = round(cum);
+      row.cum_losses = round(cumLoss, 1);
+    }
+    const latest = series[series.length - 1] || null;
+    const stock = latest
+      ? this.inventory(wellId, latest.id).map((x) => {
+          const today = this._get('SELECT received, used, returned FROM product_usage WHERE report_id = ? AND product_id = ?', [latest.id, x.product_id]);
+          const closing = x.opening + (today ? today.received - today.used - today.returned : 0);
+          return { ...x, closing: round(closing, 3), used_today: today ? today.used : 0 };
+        }).filter((x) => x.closing !== 0 || x.cum_used !== 0)
+      : [];
+    return { well, series, latest, stock };
+  }
+
+  // Latest report of every well, for the overview.
+  recentReports(limit = 10) {
+    return this._all(`
+      SELECT r.id, r.well_id, w.name AS well_name, rg.name AS rig_name, r.report_no, r.report_date, r.md, r.activity, r.updated_at
+      FROM reports r JOIN wells w ON w.id = r.well_id LEFT JOIN rigs rg ON rg.id = w.rig_id
+      ORDER BY r.updated_at DESC, r.id DESC LIMIT ?`, [limit]);
+  }
+
   // Cumulative cost for a well up to and including a report.
   wellCostToDate(wellId, reportId) {
     const ref = this._get('SELECT report_date, report_no FROM reports WHERE id = ?', [reportId]);

@@ -59,9 +59,119 @@ function go(view, arg) {
   state.view = view;
   $$('.nav').forEach((b) => b.classList.toggle('active', b.dataset.view === (view === 'report' ? 'reports' : view)));
   main.scrollTop = 0;
-  ({ reports: viewReports, report: viewReport, wells: viewWells, well: viewWell, products: viewProducts, settings: viewSettings })[view](arg);
+  ({ dashboard: viewDashboard, reports: viewReports, report: viewReport, wells: viewWells, well: viewWell, products: viewProducts, settings: viewSettings })[view](arg);
 }
 $$('.nav').forEach((b) => b.addEventListener('click', () => go(b.dataset.view)));
+
+// ---------- Dashboard ----------
+const COLORS = ['#0f6b5c', '#c2410c', '#2563eb', '#7c3aed'];
+
+// Small dependency-free SVG chart: lines (and optional bars) over report dates.
+function chart({ title, unit = '', labels, series, bars = null, height = 190 }) {
+  const W = 520; const H = height; const L = 46; const R = 12; const T = 14; const B = 26;
+  const all = [...series.flatMap((s0) => s0.values), ...(bars ? bars.values : [])].filter((v) => !blank(v));
+  const legend = [...(bars ? [{ name: bars.name, color: '#9fc9c0' }] : []), ...series.map((s0, i) => ({ name: s0.name, color: s0.color || COLORS[i] }))];
+  const head = `<div class="chart-head"><b>${esc(title)}</b>${unit ? ` <span class="muted">(${esc(unit)})</span>` : ''}
+    <span class="legend">${legend.length > 1 ? legend.map((l) => `<i style="background:${l.color}"></i>${esc(l.name)}`).join('') : ''}</span></div>`;
+  if (!all.length) return `<div class="panel chart">${head}<div class="empty" style="padding:50px 0">No data yet</div></div>`;
+  let min = Math.min(...all); let max = Math.max(...all);
+  if (bars) min = Math.min(0, min);
+  if (min === max) { min -= 1; max += 1; }
+  const pad = (max - min) * 0.08; if (!bars || min !== 0) min -= pad; max += pad;
+  const nX = labels.length;
+  const x = (i) => L + (nX === 1 ? (W - L - R) / 2 : (i * (W - L - R)) / (nX - 1));
+  const y = (v) => T + (1 - (v - min) / (max - min)) * (H - T - B);
+  const ticks = [0, 1, 2, 3, 4].map((k) => min + (k * (max - min)) / 4);
+  const tf = (v) => (Math.abs(max - min) >= 50 ? Math.round(v).toLocaleString() : v.toFixed(1));
+  const every = Math.max(1, Math.ceil(nX / 7));
+  let svg = ticks.map((t) => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" class="gl"/><text x="${L - 6}" y="${y(t) + 4}" text-anchor="end">${tf(t)}</text>`).join('');
+  svg += labels.map((lb, i) => (i % every === 0 || i === nX - 1 ? `<text x="${x(i)}" y="${H - 8}" text-anchor="middle">${esc(lb)}</text>` : '')).join('');
+  if (bars) {
+    const bw = Math.max(3, Math.min(26, ((W - L - R) / nX) * 0.6));
+    svg += bars.values.map((v, i) => (blank(v) ? '' : `<rect x="${x(i) - bw / 2}" y="${Math.min(y(v), y(0))}" width="${bw}" height="${Math.abs(y(0) - y(v))}" fill="#9fc9c0"><title>${esc(labels[i])}: ${esc(fmt(v))}</title></rect>`)).join('');
+  }
+  series.forEach((s0, si) => {
+    const col = s0.color || COLORS[si];
+    const pts = s0.values.map((v, i) => (blank(v) ? null : [x(i), y(v), v, i])).filter(Boolean);
+    if (pts.length > 1) svg += `<polyline fill="none" stroke="${col}" stroke-width="2" points="${pts.map((p0) => `${p0[0]},${p0[1]}`).join(' ')}"/>`;
+    svg += pts.map((p0) => `<circle cx="${p0[0]}" cy="${p0[1]}" r="3" fill="${col}"><title>${esc(labels[p0[3]])} ${esc(s0.name)}: ${esc(fmt(p0[2]))}</title></circle>`).join('');
+  });
+  return `<div class="panel chart">${head}<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${svg}</svg></div>`;
+}
+
+async function viewDashboard() {
+  const wells = await call('listWells');
+  if (!wells.length) {
+    main.innerHTML = `<h1>Dashboard</h1>
+      <div class="panel empty">Welcome. Start by checking your <b>Product list</b> prices, then create a well and its first daily report.<br><br>
+      <button class="btn primary" id="toWell">Create a well</button></div>`;
+    $('#toWell').onclick = () => go('well', null);
+    return;
+  }
+  if (!wells.some((w) => w.id === state.wellId)) state.wellId = wells[0].id;
+  const [d, recent] = await Promise.all([call('dashboard', state.wellId), call('recentReports', 8)]);
+  const s = state.settings;
+  const { well, series, latest, stock } = d;
+  const labels = series.map((r) => `#${r.report_no}`);
+  const col = (k) => series.map((r) => r[k]);
+  const spud = well.spud_date && latest ? Math.round((new Date(latest.report_date) - new Date(well.spud_date)) / 86400000) : null;
+  const card = (k, v, sub = '') => `<div class="card"><div class="k">${k}</div><div class="v">${v}</div>${sub ? `<div class="s">${sub}</div>` : ''}</div>`;
+  const dash = '–';
+
+  const stockRows = stock
+    .map((x) => ({ ...x, days: x.used_today > 0 ? x.closing / x.used_today : null }))
+    // Negative stock first, then the products that will run out soonest.
+    .sort((a, b) => (b.closing < 0) - (a.closing < 0) || (a.days ?? 1e9) - (b.days ?? 1e9) || a.name.localeCompare(b.name));
+
+  main.innerHTML = `
+    <div class="toolbar">
+      <h1 style="margin:0">Dashboard</h1><span class="spacer"></span>
+      <div style="width:260px"><select id="wellSel">${wells.map((w) => `<option value="${w.id}" ${w.id === state.wellId ? 'selected' : ''}>${esc(w.name)}${w.rig_name ? ` (${esc(w.rig_name)})` : ''}</option>`).join('')}</select></div>
+      ${latest ? '<button class="btn" id="openLatest">Open latest report</button>' : ''}
+      <button class="btn primary" id="newRep">+ New daily report</button>
+    </div>
+    <div class="sub">${esc(well.name)}${well.rig_name ? ` · Rig ${esc(well.rig_name)}` : ''}${well.field ? ` · ${esc(well.field)}` : ''}${well.operator ? ` · ${esc(well.operator)}` : ''}
+      ${latest ? ` · Latest report #${latest.report_no} on ${esc(latest.report_date)}${latest.activity ? `: ${esc(latest.activity)}` : ''}` : ''}</div>
+
+    ${!latest ? '<div class="panel empty">No reports for this well yet. Click "New daily report" to start.</div>' : `
+    <div class="cards">
+      ${card(`Depth MD (${esc(s.depth_unit)})`, fmt(latest.md, 0) || dash, latest.hole_size ? `${esc(latest.hole_size)} section` : '')}
+      ${card('Reports', series.length, spud !== null ? `Day ${spud} since spud` : '')}
+      ${card(`Mud weight (${esc(s.mw_unit)})`, fmt(latest.mw) || dash, esc(latest.mud_type || ''))}
+      ${card('PV / YP', `${fmt(latest.pv) || dash} / ${fmt(latest.yp) || dash}`, latest.fv ? `FV ${fmt(latest.fv)} s/qt` : '')}
+      ${card('API fluid loss', fmt(latest.api_fl) || dash, 'ml/30 min')}
+      ${card(`Daily cost (${esc(s.currency)})`, money(latest.daily_cost))}
+      ${card(`Cumulative cost (${esc(s.currency)})`, money(latest.cum_cost))}
+      ${card(`Active volume (${esc(s.volume_unit)})`, fmt(latest.active, 1) || dash, `Cum. losses ${fmt(latest.cum_losses, 1) || 0} ${esc(s.volume_unit)}`)}
+    </div>
+    <div class="charts">
+      ${chart({ title: 'Depth progress', unit: s.depth_unit, labels, series: [{ name: 'MD', values: col('md') }] })}
+      ${chart({ title: 'Mud weight', unit: s.mw_unit, labels, series: [{ name: 'MW', values: col('mw') }] })}
+      ${chart({ title: 'Rheology', unit: 'PV cP · YP lb/100ft²', labels, series: [{ name: 'PV', values: col('pv') }, { name: 'YP', values: col('yp') }] })}
+      ${chart({ title: 'Fluid loss and solids', labels, series: [{ name: 'API FL ml', values: col('api_fl') }, { name: 'Solids %', values: col('solids') }] })}
+      ${chart({ title: 'Mud cost', unit: s.currency, labels, bars: { name: 'Daily', values: col('daily_cost') }, series: [{ name: 'Cumulative', values: col('cum_cost') }] })}
+      ${chart({ title: 'Volumes', unit: s.volume_unit, labels, bars: { name: 'Daily losses', values: col('losses') }, series: [{ name: 'Active', values: col('active') }, { name: 'Cum. losses', values: col('cum_losses'), color: '#b3261e' }] })}
+    </div>
+    <div class="two">
+      <div class="panel" style="padding:0"><div style="padding:12px 16px 4px"><h2>Product stock on location</h2>
+        <div class="sub" style="margin:0 0 8px">As of report #${latest.report_no}. "Days left" assumes the same usage as the latest day.</div></div>
+        ${stockRows.length ? `<table><thead><tr><th>Product</th><th>Unit</th><th class="num">Closing stock</th><th class="num">Used latest day</th><th class="num">Days left</th><th class="num">Cum. used</th><th class="num">Cum. cost</th></tr></thead><tbody>
+        ${stockRows.map((x) => `<tr><td>${esc(x.name)} <span class="muted">${esc(x.code)}</span></td><td>${esc(x.unit || '')}</td>
+          <td class="num ${x.closing < 0 ? 'neg' : ''}">${fmt(x.closing)}</td><td class="num">${fmt(x.used_today) || ''}</td>
+          <td class="num">${x.closing < 0 ? '<span class="badge warn">Negative</span>' : x.days === null ? '' : x.days < 2 ? `<span class="badge warn">${fmt(x.days, 1)}</span>` : fmt(x.days, 1)}</td>
+          <td class="num">${fmt(x.cum_used)}</td><td class="num">${money(x.cum_cost)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No products received or used on this well yet.</div>'}
+      </div>
+    </div>`}
+    <div class="panel" style="padding:0"><div style="padding:12px 16px 4px"><h2>Recently edited reports, all wells</h2></div>
+      <table><thead><tr><th>Well</th><th>Rig</th><th>No.</th><th>Date</th><th class="num">MD</th><th>Activity</th><th>Last edited</th></tr></thead><tbody>
+      ${recent.map((r) => `<tr class="clickable" data-id="${r.id}"><td><b>${esc(r.well_name)}</b></td><td>${esc(r.rig_name || '')}</td><td>${r.report_no}</td><td>${esc(r.report_date)}</td><td class="num">${fmt(r.md, 0)}</td><td>${esc(r.activity || '')}</td><td>${esc(r.updated_at)}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">No reports yet.</td></tr>'}
+      </tbody></table></div>`;
+
+  $('#wellSel').onchange = (e) => { state.wellId = Number(e.target.value); localStorage.setItem('wellId', state.wellId); viewDashboard(); };
+  $('#newRep').onclick = () => go('report', { wellId: state.wellId });
+  if (latest) $('#openLatest').onclick = () => go('report', { id: latest.id });
+  $$('tr[data-id]').forEach((tr) => tr.addEventListener('click', () => go('report', { id: Number(tr.dataset.id) })));
+}
 
 // ---------- Daily reports list ----------
 async function viewReports() {
@@ -532,5 +642,5 @@ async function viewSettings() {
   state.settings = await call('getSettings');
   const info = await api.info();
   $('#dbInfo').innerHTML = `Database:<br>${esc(info.dbPath)}`;
-  go('reports');
+  go('dashboard');
 }());

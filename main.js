@@ -18,7 +18,7 @@ const API = [
   'listProducts', 'saveProduct', 'deleteProduct',
   'listWells', 'getWell', 'saveWell', 'deleteWell',
   'listReports', 'newReportTemplate', 'getReport', 'saveReport', 'deleteReport',
-  'inventory', 'wellCostToDate',
+  'inventory', 'wellCostToDate', 'dashboard', 'recentReports',
 ];
 
 function registerIpc() {
