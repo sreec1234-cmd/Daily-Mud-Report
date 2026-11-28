@@ -1,0 +1,18 @@
+{
+  "name": "daily-mud-report",
+  "version": "0.1.0",
+  "description": "Daily mud reporting desktop app: wells, daily reports, mud properties, volumes and product inventory.",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "sql.js": "^1.17.0"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0"
+  },
+  "private": true
+}

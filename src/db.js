@@ -1,0 +1,565 @@
+'use strict';
+// Master database for the daily mud report app.
+// Uses sql.js (SQLite compiled to WebAssembly) so there is nothing native to
+// compile on Windows. The whole database lives in one .db file that is written
+// atomically after every change.
+
+const fs = require('fs');
+const path = require('path');
+const initSqlJs = require('sql.js');
+
+const SCHEMA_VERSION = 1;
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT
+);
+
+CREATE TABLE IF NOT EXISTS rigs (
+  id         INTEGER PRIMARY KEY,
+  name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  contractor TEXT,
+  notes      TEXT
+);
+
+CREATE TABLE IF NOT EXISTS wells (
+  id         INTEGER PRIMARY KEY,
+  name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  field      TEXT,
+  operator   TEXT,
+  rig_id     INTEGER REFERENCES rigs(id) ON DELETE SET NULL,
+  well_type  TEXT,
+  spud_date  TEXT,
+  engineers  TEXT,
+  notes      TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS sections (
+  id          INTEGER PRIMARY KEY,
+  well_id     INTEGER NOT NULL REFERENCES wells(id) ON DELETE CASCADE,
+  hole_size   TEXT NOT NULL,
+  casing_size TEXT,
+  mud_system  TEXT,
+  start_depth REAL,
+  end_depth   REAL,
+  start_date  TEXT,
+  end_date    TEXT,
+  sort        INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS products (
+  id         INTEGER PRIMARY KEY,
+  code       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  name       TEXT NOT NULL,
+  category   TEXT,
+  unit       TEXT,
+  unit_size  TEXT,
+  unit_price REAL NOT NULL DEFAULT 0,
+  sg         REAL,
+  supplier   TEXT,
+  active     INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS reports (
+  id          INTEGER PRIMARY KEY,
+  well_id     INTEGER NOT NULL REFERENCES wells(id) ON DELETE CASCADE,
+  report_no   INTEGER NOT NULL,
+  report_date TEXT NOT NULL,
+  section_id  INTEGER REFERENCES sections(id) ON DELETE SET NULL,
+  md          REAL,
+  tvd         REAL,
+  activity    TEXT,
+  mud_type    TEXT,
+  engineer    TEXT,
+  remarks     TEXT,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  updated_at  TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  UNIQUE (well_id, report_no),
+  UNIQUE (well_id, report_date)
+);
+
+CREATE TABLE IF NOT EXISTS mud_checks (
+  id        INTEGER PRIMARY KEY,
+  report_id INTEGER NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+  seq       INTEGER NOT NULL,
+  time TEXT, source TEXT, depth REAL, flowline_temp REAL,
+  mw REAL, fv REAL,
+  r600 REAL, r300 REAL, r200 REAL, r100 REAL, r6 REAL, r3 REAL,
+  pv REAL, yp REAL, gel10s REAL, gel10m REAL, gel30m REAL,
+  api_fl REAL, hthp_fl REAL, hthp_temp REAL, cake REAL,
+  ph REAL, pm REAL, pf REAL, mf REAL,
+  cl REAL, ca REAL, hardness REAL, mbt REAL, sand REAL,
+  solids REAL, oil REAL, water REAL, es REAL, owr TEXT,
+  lgs REAL, hgs REAL
+);
+
+CREATE TABLE IF NOT EXISTS volumes (
+  report_id     INTEGER PRIMARY KEY REFERENCES reports(id) ON DELETE CASCADE,
+  active        REAL, reserve REAL, hole REAL,
+  built         REAL, received REAL, dumped REAL,
+  loss_downhole REAL, loss_surface REAL, loss_sce REAL,
+  remarks       TEXT
+);
+
+CREATE TABLE IF NOT EXISTS product_usage (
+  id         INTEGER PRIMARY KEY,
+  report_id  INTEGER NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+  product_id INTEGER NOT NULL REFERENCES products(id),
+  received   REAL NOT NULL DEFAULT 0,
+  used       REAL NOT NULL DEFAULT 0,
+  returned   REAL NOT NULL DEFAULT 0,
+  unit_price REAL,
+  UNIQUE (report_id, product_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_reports_well ON reports(well_id, report_date);
+CREATE INDEX IF NOT EXISTS idx_usage_product ON product_usage(product_id);
+`;
+
+const CHECK_FIELDS = [
+  'time', 'source', 'depth', 'flowline_temp', 'mw', 'fv',
+  'r600', 'r300', 'r200', 'r100', 'r6', 'r3', 'pv', 'yp',
+  'gel10s', 'gel10m', 'gel30m', 'api_fl', 'hthp_fl', 'hthp_temp', 'cake',
+  'ph', 'pm', 'pf', 'mf', 'cl', 'ca', 'hardness', 'mbt', 'sand',
+  'solids', 'oil', 'water', 'es', 'owr', 'lgs', 'hgs',
+];
+const VOLUME_FIELDS = [
+  'active', 'reserve', 'hole', 'built', 'received', 'dumped',
+  'loss_downhole', 'loss_surface', 'loss_sce', 'remarks',
+];
+const WELL_FIELDS = ['name', 'field', 'operator', 'well_type', 'spud_date', 'engineers', 'notes'];
+const SECTION_FIELDS = ['hole_size', 'casing_size', 'mud_system', 'start_depth', 'end_depth', 'start_date', 'end_date'];
+const PRODUCT_FIELDS = ['code', 'name', 'category', 'unit', 'unit_size', 'unit_price', 'sg', 'supplier', 'active'];
+const REPORT_FIELDS = ['report_no', 'report_date', 'section_id', 'md', 'tvd', 'activity', 'mud_type', 'engineer', 'remarks'];
+
+const DEFAULT_SETTINGS = {
+  company: '',
+  mw_unit: 'pcf',
+  depth_unit: 'ft',
+  volume_unit: 'bbl',
+  currency: 'USD',
+};
+
+// Generic starter list so the product screen is not empty on first run.
+// Prices are left at 0 for the user to fill in from their own contract.
+const STARTER_PRODUCTS = [
+  ['BAR', 'Barite', 'Weighting agent', 'sack', '100 lb'],
+  ['CAC', 'Calcium carbonate (fine)', 'Weighting / bridging', 'sack', '25 kg'],
+  ['BEN', 'Bentonite', 'Viscosifier', 'sack', '100 lb'],
+  ['XC', 'Xanthan gum polymer', 'Viscosifier', 'sack', '25 kg'],
+  ['PAC-R', 'PAC regular', 'Fluid loss', 'sack', '25 kg'],
+  ['PAC-L', 'PAC low viscosity', 'Fluid loss', 'sack', '25 kg'],
+  ['STR', 'Modified starch', 'Fluid loss', 'sack', '25 kg'],
+  ['NAOH', 'Caustic soda', 'Alkalinity', 'sack', '25 kg'],
+  ['LIME', 'Lime', 'Alkalinity', 'sack', '25 kg'],
+  ['KCL', 'Potassium chloride', 'Inhibitor', 'sack', '50 kg'],
+  ['NACL', 'Sodium chloride', 'Salt', 'sack', '50 kg'],
+  ['SODA', 'Soda ash', 'Calcium treatment', 'sack', '50 kg'],
+  ['BICARB', 'Sodium bicarbonate', 'Calcium treatment', 'sack', '25 kg'],
+  ['GLYCOL', 'Polyglycol', 'Inhibitor', 'drum', '208 L'],
+  ['LUBE', 'Lubricant', 'Lubricant', 'drum', '208 L'],
+  ['DEF', 'Defoamer', 'Defoamer', 'pail', '20 L'],
+  ['BIO', 'Biocide', 'Biocide', 'pail', '20 L'],
+  ['MICA-F', 'Mica fine', 'LCM', 'sack', '25 kg'],
+  ['NUT-M', 'Nut plug medium', 'LCM', 'sack', '25 kg'],
+  ['FIBER', 'Cellulose fiber', 'LCM', 'sack', '25 kg'],
+];
+
+const isBlank = (v) => v === undefined || v === null || v === '';
+const num = (v) => (isBlank(v) || Number.isNaN(Number(v)) ? null : Number(v));
+const round = (v, d = 2) => (v === null ? null : Math.round(v * 10 ** d) / 10 ** d);
+
+// PV = θ600 − θ300, YP = θ300 − PV (Bingham plastic, lb/100ft²).
+function calcRheology(check) {
+  const r600 = num(check.r600);
+  const r300 = num(check.r300);
+  const out = { ...check };
+  if (r600 !== null && r300 !== null) {
+    const pv = r600 - r300;
+    if (isBlank(check.pv)) out.pv = pv;
+    if (isBlank(check.yp)) out.yp = r300 - pv;
+  }
+  return out;
+}
+
+class MudDatabase {
+  constructor(SQL, file, data) {
+    this.SQL = SQL;
+    this.file = file;
+    this.db = data ? new SQL.Database(data) : new SQL.Database();
+    this.db.run('PRAGMA foreign_keys = ON;');
+    this.db.run(SCHEMA);
+    this._migrate();
+    this._inTx = false;
+  }
+
+  static async open(file) {
+    const SQL = await initSqlJs();
+    const data = file && fs.existsSync(file) ? fs.readFileSync(file) : null;
+    const mdb = new MudDatabase(SQL, file, data);
+    if (!data) mdb.save();
+    return mdb;
+  }
+
+  _migrate() {
+    const v = this._scalar('PRAGMA user_version');
+    if (v < 1) {
+      for (const [k, val] of Object.entries(DEFAULT_SETTINGS)) {
+        this.db.run('INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)', [k, val]);
+      }
+      if (this._scalar('SELECT COUNT(*) FROM products') === 0) {
+        for (const [code, name, category, unit, size] of STARTER_PRODUCTS) {
+          this.db.run(
+            'INSERT INTO products(code, name, category, unit, unit_size, unit_price) VALUES (?,?,?,?,?,0)',
+            [code, name, category, unit, size]
+          );
+        }
+      }
+    }
+    this.db.run(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+  }
+
+  // ---------- low level helpers ----------
+  _all(sql, params = []) {
+    const stmt = this.db.prepare(sql);
+    try {
+      stmt.bind(params);
+      const rows = [];
+      while (stmt.step()) rows.push(stmt.getAsObject());
+      return rows;
+    } finally {
+      stmt.free();
+    }
+  }
+  _get(sql, params = []) {
+    return this._all(sql, params)[0] || null;
+  }
+  _scalar(sql, params = []) {
+    const row = this._get(sql, params);
+    return row ? Object.values(row)[0] : null;
+  }
+  _run(sql, params = []) {
+    this.db.run(sql, params);
+    return this._scalar('SELECT last_insert_rowid()');
+  }
+  _tx(fn) {
+    if (this._inTx) return fn();
+    this._inTx = true;
+    this.db.run('BEGIN');
+    try {
+      const result = fn();
+      this.db.run('COMMIT');
+      this._inTx = false;
+      this.save();
+      return result;
+    } catch (err) {
+      this.db.run('ROLLBACK');
+      this._inTx = false;
+      throw err;
+    }
+  }
+
+  // Write to a temp file then rename, so a crash never leaves a half-written db.
+  save() {
+    if (!this.file) return;
+    fs.mkdirSync(path.dirname(this.file), { recursive: true });
+    const tmp = `${this.file}.tmp`;
+    fs.writeFileSync(tmp, Buffer.from(this.db.export()));
+    fs.renameSync(tmp, this.file);
+  }
+
+  backup(dest) {
+    fs.writeFileSync(dest, Buffer.from(this.db.export()));
+    return dest;
+  }
+
+  close() {
+    this.db.close();
+  }
+
+  // ---------- settings ----------
+  getSettings() {
+    const out = { ...DEFAULT_SETTINGS };
+    for (const r of this._all('SELECT key, value FROM settings')) out[r.key] = r.value;
+    return out;
+  }
+  saveSettings(values) {
+    return this._tx(() => {
+      for (const [k, v] of Object.entries(values || {})) {
+        if (!(k in DEFAULT_SETTINGS)) continue;
+        this._run('INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [k, String(v ?? '')]);
+      }
+      return this.getSettings();
+    });
+  }
+
+  // ---------- rigs ----------
+  listRigs() {
+    return this._all('SELECT * FROM rigs ORDER BY name');
+  }
+  _rigIdByName(name) {
+    if (isBlank(name)) return null;
+    const trimmed = String(name).trim();
+    const row = this._get('SELECT id FROM rigs WHERE name = ?', [trimmed]);
+    return row ? row.id : this._run('INSERT INTO rigs(name) VALUES (?)', [trimmed]);
+  }
+
+  // ---------- products ----------
+  listProducts({ includeInactive = true } = {}) {
+    return this._all(
+      `SELECT * FROM products ${includeInactive ? '' : 'WHERE active = 1'} ORDER BY category, name`
+    );
+  }
+  saveProduct(p) {
+    if (isBlank(p.code) || isBlank(p.name)) throw new Error('Product code and name are required.');
+    const vals = {
+      ...p,
+      code: String(p.code).trim(),
+      name: String(p.name).trim(),
+      unit_price: num(p.unit_price) ?? 0,
+      sg: num(p.sg),
+      active: p.active === undefined ? 1 : p.active ? 1 : 0,
+    };
+    return this._tx(() => {
+      const params = PRODUCT_FIELDS.map((f) => (isBlank(vals[f]) && f !== 'unit_price' ? null : vals[f]));
+      if (p.id) {
+        this._run(`UPDATE products SET ${PRODUCT_FIELDS.map((f) => `${f} = ?`).join(', ')} WHERE id = ?`, [...params, p.id]);
+        return p.id;
+      }
+      return this._run(`INSERT INTO products(${PRODUCT_FIELDS.join(', ')}) VALUES (${PRODUCT_FIELDS.map(() => '?').join(', ')})`, params);
+    });
+  }
+  deleteProduct(id) {
+    return this._tx(() => {
+      const used = this._scalar('SELECT COUNT(*) FROM product_usage WHERE product_id = ?', [id]);
+      if (used > 0) {
+        // Keep history intact: hide instead of deleting.
+        this._run('UPDATE products SET active = 0 WHERE id = ?', [id]);
+        return { deleted: false, deactivated: true };
+      }
+      this._run('DELETE FROM products WHERE id = ?', [id]);
+      return { deleted: true, deactivated: false };
+    });
+  }
+
+  // ---------- wells & sections ----------
+  listWells() {
+    return this._all(`
+      SELECT w.*, r.name AS rig_name,
+        (SELECT COUNT(*) FROM reports WHERE well_id = w.id) AS report_count,
+        (SELECT MAX(report_date) FROM reports WHERE well_id = w.id) AS last_report_date
+      FROM wells w LEFT JOIN rigs r ON r.id = w.rig_id
+      ORDER BY COALESCE((SELECT MAX(report_date) FROM reports WHERE well_id = w.id), w.created_at) DESC, w.name`);
+  }
+  getWell(id) {
+    const well = this._get('SELECT w.*, r.name AS rig_name FROM wells w LEFT JOIN rigs r ON r.id = w.rig_id WHERE w.id = ?', [id]);
+    if (!well) return null;
+    well.sections = this.listSections(id);
+    return well;
+  }
+  listSections(wellId) {
+    return this._all('SELECT * FROM sections WHERE well_id = ? ORDER BY sort, id', [wellId]);
+  }
+  saveWell(w) {
+    if (isBlank(w.name)) throw new Error('Well name is required.');
+    return this._tx(() => {
+      const rigId = this._rigIdByName(w.rig_name);
+      const vals = { ...w, name: String(w.name).trim() };
+      const params = [...WELL_FIELDS.map((f) => (isBlank(vals[f]) ? null : vals[f])), rigId];
+      const cols = [...WELL_FIELDS, 'rig_id'];
+      let id = w.id;
+      if (id) {
+        this._run(`UPDATE wells SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, [...params, id]);
+      } else {
+        id = this._run(`INSERT INTO wells(${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, params);
+      }
+      if (Array.isArray(w.sections)) this._saveSections(id, w.sections);
+      return id;
+    });
+  }
+  _saveSections(wellId, sections) {
+    const keep = [];
+    sections.forEach((s, i) => {
+      if (isBlank(s.hole_size)) return;
+      const params = SECTION_FIELDS.map((f) => {
+        if (['start_depth', 'end_depth'].includes(f)) return num(s[f]);
+        return isBlank(s[f]) ? null : s[f];
+      });
+      if (s.id) {
+        this._run(`UPDATE sections SET ${SECTION_FIELDS.map((f) => `${f} = ?`).join(', ')}, sort = ? WHERE id = ? AND well_id = ?`, [...params, i, s.id, wellId]);
+        keep.push(s.id);
+      } else {
+        keep.push(this._run(`INSERT INTO sections(well_id, ${SECTION_FIELDS.join(', ')}, sort) VALUES (?, ${SECTION_FIELDS.map(() => '?').join(', ')}, ?)`, [wellId, ...params, i]));
+      }
+    });
+    const placeholders = keep.map(() => '?').join(',') || 'NULL';
+    this._run(`DELETE FROM sections WHERE well_id = ? AND id NOT IN (${placeholders})`, [wellId, ...keep]);
+  }
+  deleteWell(id) {
+    return this._tx(() => {
+      this._run('DELETE FROM wells WHERE id = ?', [id]);
+      return true;
+    });
+  }
+
+  // ---------- reports ----------
+  listReports(wellId) {
+    return this._all(`
+      SELECT r.id, r.report_no, r.report_date, r.md, r.tvd, r.activity, r.mud_type, r.updated_at,
+             s.hole_size,
+             (SELECT mw FROM mud_checks WHERE report_id = r.id ORDER BY seq LIMIT 1) AS mw,
+             (SELECT COALESCE(SUM(u.used * COALESCE(u.unit_price, p.unit_price)), 0)
+                FROM product_usage u JOIN products p ON p.id = u.product_id WHERE u.report_id = r.id) AS daily_cost
+      FROM reports r LEFT JOIN sections s ON s.id = r.section_id
+      WHERE r.well_id = ?
+      ORDER BY r.report_date DESC, r.report_no DESC`, [wellId]);
+  }
+
+  // Suggested values for a brand-new report: next number, next date, and the
+  // header carried forward from the previous day.
+  newReportTemplate(wellId) {
+    const prev = this._get('SELECT * FROM reports WHERE well_id = ? ORDER BY report_date DESC, report_no DESC LIMIT 1', [wellId]);
+    const today = new Date();
+    let date = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    if (prev) {
+      const d = new Date(`${prev.report_date}T00:00:00Z`);
+      d.setUTCDate(d.getUTCDate() + 1);
+      date = d.toISOString().slice(0, 10);
+    }
+    const nextNo = (this._scalar('SELECT MAX(report_no) FROM reports WHERE well_id = ?', [wellId]) || 0) + 1;
+    return {
+      id: null,
+      well_id: wellId,
+      report_no: nextNo,
+      report_date: date,
+      section_id: prev ? prev.section_id : null,
+      md: prev ? prev.md : null,
+      tvd: prev ? prev.tvd : null,
+      activity: '',
+      mud_type: prev ? prev.mud_type : '',
+      engineer: prev ? prev.engineer : '',
+      remarks: '',
+      checks: [],
+      volumes: {},
+      usage: [],
+    };
+  }
+
+  getReport(id) {
+    const report = this._get('SELECT * FROM reports WHERE id = ?', [id]);
+    if (!report) return null;
+    report.checks = this._all('SELECT * FROM mud_checks WHERE report_id = ? ORDER BY seq', [id]);
+    report.volumes = this._get('SELECT * FROM volumes WHERE report_id = ?', [id]) || {};
+    report.usage = this._all(`
+      SELECT u.*, p.code, p.name, p.unit, p.unit_size, p.category,
+             COALESCE(u.unit_price, p.unit_price) AS price
+      FROM product_usage u JOIN products p ON p.id = u.product_id
+      WHERE u.report_id = ? ORDER BY p.category, p.name`, [id]);
+    const nav = this._get(`
+      SELECT
+        (SELECT id FROM reports WHERE well_id = ?1 AND (report_date < ?2 OR (report_date = ?2 AND report_no < ?3)) ORDER BY report_date DESC, report_no DESC LIMIT 1) AS prev_id,
+        (SELECT id FROM reports WHERE well_id = ?1 AND (report_date > ?2 OR (report_date = ?2 AND report_no > ?3)) ORDER BY report_date, report_no LIMIT 1) AS next_id`,
+      [report.well_id, report.report_date, report.report_no]);
+    report.prev_id = nav.prev_id;
+    report.next_id = nav.next_id;
+    return report;
+  }
+
+  saveReport(r) {
+    if (!r.well_id) throw new Error('A report must belong to a well.');
+    if (isBlank(r.report_date)) throw new Error('Report date is required.');
+    if (isBlank(r.report_no)) throw new Error('Report number is required.');
+    return this._tx(() => {
+      const clash = this._get(
+        'SELECT report_no, report_date FROM reports WHERE well_id = ? AND id IS NOT ? AND (report_no = ? OR report_date = ?)',
+        [r.well_id, r.id || null, Number(r.report_no), r.report_date]
+      );
+      if (clash) {
+        throw new Error(`This well already has report #${clash.report_no} dated ${clash.report_date}. Each report needs its own number and date.`);
+      }
+      const vals = { ...r, report_no: Number(r.report_no), md: num(r.md), tvd: num(r.tvd), section_id: r.section_id ? Number(r.section_id) : null };
+      const params = REPORT_FIELDS.map((f) => (isBlank(vals[f]) ? null : vals[f]));
+      let id = r.id;
+      if (id) {
+        this._run(`UPDATE reports SET ${REPORT_FIELDS.map((f) => `${f} = ?`).join(', ')}, updated_at = datetime('now','localtime') WHERE id = ?`, [...params, id]);
+      } else {
+        id = this._run(`INSERT INTO reports(well_id, ${REPORT_FIELDS.join(', ')}) VALUES (?, ${REPORT_FIELDS.map(() => '?').join(', ')})`, [r.well_id, ...params]);
+      }
+
+      // Children are replaced wholesale: simple and always consistent.
+      this._run('DELETE FROM mud_checks WHERE report_id = ?', [id]);
+      (r.checks || []).forEach((raw, i) => {
+        const c = calcRheology(raw);
+        if (CHECK_FIELDS.every((f) => isBlank(c[f]))) return;
+        const p = CHECK_FIELDS.map((f) => (['time', 'source', 'owr'].includes(f) ? (isBlank(c[f]) ? null : String(c[f])) : num(c[f])));
+        this._run(`INSERT INTO mud_checks(report_id, seq, ${CHECK_FIELDS.join(', ')}) VALUES (?, ?, ${CHECK_FIELDS.map(() => '?').join(', ')})`, [id, i + 1, ...p]);
+      });
+
+      this._run('DELETE FROM volumes WHERE report_id = ?', [id]);
+      const v = r.volumes || {};
+      if (!VOLUME_FIELDS.every((f) => isBlank(v[f]))) {
+        const p = VOLUME_FIELDS.map((f) => (f === 'remarks' ? (isBlank(v[f]) ? null : v[f]) : num(v[f])));
+        this._run(`INSERT INTO volumes(report_id, ${VOLUME_FIELDS.join(', ')}) VALUES (?, ${VOLUME_FIELDS.map(() => '?').join(', ')})`, [id, ...p]);
+      }
+
+      this._run('DELETE FROM product_usage WHERE report_id = ?', [id]);
+      const seen = new Set();
+      for (const u of r.usage || []) {
+        const pid = Number(u.product_id);
+        if (!pid || seen.has(pid)) continue;
+        const rec = num(u.received) || 0;
+        const used = num(u.used) || 0;
+        const ret = num(u.returned) || 0;
+        if (rec === 0 && used === 0 && ret === 0) continue;
+        seen.add(pid);
+        this._run('INSERT INTO product_usage(report_id, product_id, received, used, returned, unit_price) VALUES (?,?,?,?,?,?)', [id, pid, rec, used, ret, num(u.unit_price)]);
+      }
+      return id;
+    });
+  }
+
+  deleteReport(id) {
+    return this._tx(() => {
+      this._run('DELETE FROM reports WHERE id = ?', [id]);
+      return true;
+    });
+  }
+
+  // Stock and cost for every product on a well, as of a given report.
+  // Opening = everything before this report; closing = opening + received − used − returned.
+  inventory(wellId, reportId) {
+    const ref = reportId ? this._get('SELECT report_date, report_no FROM reports WHERE id = ?', [reportId]) : null;
+    const rows = this._all(`
+      SELECT p.id AS product_id, p.code, p.name, p.unit, p.unit_size, p.category, p.unit_price, p.active,
+        COALESCE(SUM(CASE WHEN ?2 IS NULL OR x.report_date < ?2 OR (x.report_date = ?2 AND x.report_no < ?3)
+                          THEN x.received - x.used - x.returned END), 0) AS opening,
+        COALESCE(SUM(CASE WHEN ?2 IS NULL OR x.report_date < ?2 OR (x.report_date = ?2 AND x.report_no <= ?3)
+                          THEN x.used * COALESCE(x.unit_price, p.unit_price) END), 0) AS cum_cost,
+        COALESCE(SUM(CASE WHEN ?2 IS NULL OR x.report_date < ?2 OR (x.report_date = ?2 AND x.report_no <= ?3)
+                          THEN x.used END), 0) AS cum_used
+      FROM products p
+      LEFT JOIN (
+        SELECT u.product_id, u.received, u.used, u.returned, u.unit_price, r.report_date, r.report_no
+        FROM product_usage u JOIN reports r ON r.id = u.report_id
+        WHERE r.well_id = ?1
+      ) x ON x.product_id = p.id
+      GROUP BY p.id
+      ORDER BY p.category, p.name`, [wellId, ref ? ref.report_date : null, ref ? ref.report_no : null]);
+    return rows.map((x) => ({ ...x, opening: round(x.opening, 3), cum_cost: round(x.cum_cost), cum_used: round(x.cum_used, 3) }));
+  }
+
+  // Cumulative cost for a well up to and including a report.
+  wellCostToDate(wellId, reportId) {
+    const ref = this._get('SELECT report_date, report_no FROM reports WHERE id = ?', [reportId]);
+    if (!ref) return 0;
+    return round(this._scalar(`
+      SELECT COALESCE(SUM(u.used * COALESCE(u.unit_price, p.unit_price)), 0)
+      FROM product_usage u JOIN products p ON p.id = u.product_id JOIN reports r ON r.id = u.report_id
+      WHERE r.well_id = ? AND (r.report_date < ? OR (r.report_date = ? AND r.report_no <= ?))`,
+      [wellId, ref.report_date, ref.report_date, ref.report_no]));
+  }
+}
+
+module.exports = { MudDatabase, calcRheology, CHECK_FIELDS, VOLUME_FIELDS, STARTER_PRODUCTS };

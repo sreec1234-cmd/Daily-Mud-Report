@@ -1,0 +1,536 @@
+'use strict';
+/* global api */
+
+// ---------- helpers ----------
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const main = $('#main');
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const blank = (v) => v === undefined || v === null || v === '';
+const n = (v) => (blank(v) || Number.isNaN(Number(v)) ? 0 : Number(v));
+const fmt = (v, d = 2) => (blank(v) ? '' : Number(v).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: d }));
+const money = (v) => Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+let toastTimer;
+function toast(msg, isError = false) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.className = `toast${isError ? ' error' : ''}`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.add('hidden'), isError ? 6000 : 2500);
+}
+async function call(method, ...args) {
+  try {
+    return await api.db(method, ...args);
+  } catch (err) {
+    toast(err.message, true);
+    throw err;
+  }
+}
+
+// Read every [data-f] input inside root into an object.
+function readForm(root) {
+  const out = {};
+  for (const el of $$('[data-f]', root)) out[el.dataset.f] = el.type === 'checkbox' ? el.checked : el.value;
+  return out;
+}
+const field = (label, name, value, { type = 'text', cls = '', list = '', step = 'any' } = {}) => `
+  <div class="${cls}"><label>${esc(label)}</label>
+  <input data-f="${name}" type="${type}" ${type === 'number' ? `step="${step}"` : ''} value="${esc(value)}" ${list ? `list="${list}"` : ''}></div>`;
+
+// ---------- state ----------
+const state = {
+  view: 'reports',
+  settings: {},
+  wellId: Number(localStorage.getItem('wellId')) || null,
+  dirty: false,
+};
+
+function confirmLeave() {
+  if (!state.dirty) return true;
+  if (!confirm('You have unsaved changes on this report. Leave without saving?')) return false;
+  state.dirty = false;
+  return true;
+}
+window.addEventListener('beforeunload', (e) => { if (state.dirty) e.returnValue = ''; });
+
+function go(view, arg) {
+  if (!confirmLeave()) return;
+  state.view = view;
+  $$('.nav').forEach((b) => b.classList.toggle('active', b.dataset.view === (view === 'report' ? 'reports' : view)));
+  main.scrollTop = 0;
+  ({ reports: viewReports, report: viewReport, wells: viewWells, well: viewWell, products: viewProducts, settings: viewSettings })[view](arg);
+}
+$$('.nav').forEach((b) => b.addEventListener('click', () => go(b.dataset.view)));
+
+// ---------- Daily reports list ----------
+async function viewReports() {
+  const wells = await call('listWells');
+  if (!wells.length) {
+    main.innerHTML = `<h1>Daily reports</h1>
+      <div class="panel empty">No wells yet. Create a well first, then you can start daily reports for it.<br><br>
+      <button class="btn primary" id="toWell">Create a well</button></div>`;
+    $('#toWell').onclick = () => go('well', null);
+    return;
+  }
+  if (!wells.some((w) => w.id === state.wellId)) state.wellId = wells[0].id;
+  const reports = await call('listReports', state.wellId);
+  const s = state.settings;
+  main.innerHTML = `
+    <h1>Daily reports</h1>
+    <div class="sub">Pick a well to see its reports. Click a report to open, view and edit it.</div>
+    <div class="toolbar">
+      <div style="width:260px"><select id="wellSel">${wells.map((w) => `<option value="${w.id}" ${w.id === state.wellId ? 'selected' : ''}>${esc(w.name)}${w.rig_name ? ` (${esc(w.rig_name)})` : ''}</option>`).join('')}</select></div>
+      <span class="spacer"></span>
+      <button class="btn primary" id="newRep">+ New daily report</button>
+    </div>
+    <div class="panel" style="padding:0">
+    ${reports.length ? `<table>
+      <thead><tr><th>No.</th><th>Date</th><th>Section</th><th class="num">MD (${esc(s.depth_unit)})</th><th class="num">MW (${esc(s.mw_unit)})</th><th>Mud type</th><th>Activity</th><th class="num">Daily cost (${esc(s.currency)})</th><th>Last edited</th></tr></thead>
+      <tbody>${reports.map((r) => `<tr class="clickable" data-id="${r.id}">
+        <td><b>${r.report_no}</b></td><td>${esc(r.report_date)}</td><td>${esc(r.hole_size || '')}</td>
+        <td class="num">${fmt(r.md, 0)}</td><td class="num">${fmt(r.mw)}</td><td>${esc(r.mud_type || '')}</td>
+        <td>${esc(r.activity || '')}</td><td class="num">${money(r.daily_cost)}</td><td>${esc(r.updated_at)}</td></tr>`).join('')}
+      </tbody></table>` : '<div class="empty">No reports for this well yet. Click "New daily report" to start report #1.</div>'}
+    </div>`;
+  $('#wellSel').onchange = (e) => { state.wellId = Number(e.target.value); localStorage.setItem('wellId', state.wellId); viewReports(); };
+  $('#newRep').onclick = () => go('report', { wellId: state.wellId });
+  $$('tr[data-id]').forEach((tr) => tr.addEventListener('click', () => go('report', { id: Number(tr.dataset.id) })));
+}
+
+// ---------- Report editor ----------
+const unitLabel = (u) => ({ mw: state.settings.mw_unit, depth: state.settings.depth_unit, vol: state.settings.volume_unit }[u] || u);
+const CHECK_ROWS = [
+  ['Sample'],
+  ['time', 'Time', '', 'text'],
+  ['source', 'Sample from', '', 'text'],
+  ['depth', 'Depth', 'depth'],
+  ['flowline_temp', 'Flowline temp', '°F'],
+  ['Density & viscosity'],
+  ['mw', 'Mud weight', 'mw'],
+  ['fv', 'Funnel viscosity', 'sec/qt'],
+  ['Rheology'],
+  ['r600', '600 rpm', ''], ['r300', '300 rpm', ''], ['r200', '200 rpm', ''],
+  ['r100', '100 rpm', ''], ['r6', '6 rpm', ''], ['r3', '3 rpm', ''],
+  ['pv', 'PV (auto from 600/300)', 'cP', 'calc'],
+  ['yp', 'YP (auto from 600/300)', 'lb/100ft²', 'calc'],
+  ['gel10s', 'Gel 10 sec', 'lb/100ft²'], ['gel10m', 'Gel 10 min', 'lb/100ft²'], ['gel30m', 'Gel 30 min', 'lb/100ft²'],
+  ['Filtration'],
+  ['api_fl', 'API fluid loss', 'ml/30min'], ['hthp_fl', 'HTHP fluid loss', 'ml/30min'],
+  ['hthp_temp', 'HTHP temp', '°F'], ['cake', 'Cake', '1/32"'],
+  ['Chemistry'],
+  ['ph', 'pH', ''], ['pm', 'Pm', 'ml'], ['pf', 'Pf', 'ml'], ['mf', 'Mf', 'ml'],
+  ['cl', 'Chlorides', 'mg/L'], ['ca', 'Calcium', 'mg/L'], ['hardness', 'Total hardness', 'mg/L'],
+  ['mbt', 'MBT', 'lb/bbl eq'],
+  ['Solids'],
+  ['sand', 'Sand', '%'], ['solids', 'Solids', '%'], ['oil', 'Oil', '%'], ['water', 'Water', '%'],
+  ['owr', 'O/W ratio', '', 'text'], ['es', 'Electrical stability', 'V'],
+  ['lgs', 'LGS', '%'], ['hgs', 'HGS', '%'],
+];
+const VOLUME_ROWS = [
+  ['active', 'Active system'], ['reserve', 'Reserve pits'], ['hole', 'Hole volume'],
+  ['built', 'Mud built'], ['received', 'Mud received'], ['dumped', 'Dumped'],
+  ['loss_downhole', 'Losses downhole'], ['loss_surface', 'Losses surface'], ['loss_sce', 'Losses solids control'],
+];
+
+async function viewReport({ id, wellId }) {
+  const report = id ? await call('getReport', id) : await call('newReportTemplate', wellId);
+  const well = await call('getWell', report.well_id);
+  const products = await call('listProducts');
+  const inv = await call('inventory', report.well_id, report.id || null);
+  state.wellId = report.well_id;
+  localStorage.setItem('wellId', state.wellId);
+
+  // Opening stock and prior cumulative cost.
+  const invById = Object.fromEntries(inv.map((x) => [x.product_id, x]));
+  const savedDailyCost = (report.usage || []).reduce((a, u) => a + n(u.used) * n(u.price), 0);
+  const priorCum = inv.reduce((a, x) => a + n(x.cum_cost), 0) - savedDailyCost;
+
+  // Products shown: everything used/received on this report plus anything with stock on location.
+  const usage = (report.usage || []).map((u) => ({ product_id: u.product_id, received: u.received, used: u.used, returned: u.returned, unit_price: u.unit_price }));
+  for (const x of inv) {
+    if (Math.abs(n(x.opening)) > 1e-9 && !usage.some((u) => u.product_id === x.product_id)) {
+      usage.push({ product_id: x.product_id, received: '', used: '', returned: '', unit_price: null });
+    }
+  }
+  const checks = report.checks && report.checks.length ? report.checks : [{}];
+  const vol = report.volumes || {};
+  const s = state.settings;
+  const productById = Object.fromEntries(products.map((p) => [p.id, p]));
+
+  main.innerHTML = `<div id="rep">
+    <div class="toolbar">
+      <button class="btn" id="back">← All reports</button>
+      <button class="btn" id="prev" ${report.prev_id ? '' : 'disabled'}>‹ Previous day</button>
+      <button class="btn" id="next" ${report.next_id ? '' : 'disabled'}>Next day ›</button>
+      <span class="spacer"></span>
+      <span class="dirty-flag hidden" id="dirty">Unsaved changes</span>
+      ${report.id ? '<button class="btn danger" id="del">Delete report</button>' : ''}
+      <button class="btn primary" id="save">Save report</button>
+    </div>
+    <h1>${esc(well.name)} · Report #<span id="hNo">${esc(report.report_no)}</span></h1>
+    <div class="sub">${report.id ? `Created ${esc(report.created_at)} · last edited ${esc(report.updated_at)}` : 'New report, not saved yet'}${well.rig_name ? ` · Rig ${esc(well.rig_name)}` : ''}${well.field ? ` · ${esc(well.field)}` : ''}</div>
+
+    <div class="cards">
+      <div class="card"><div class="k">Daily cost</div><div class="v" id="cDaily">0</div></div>
+      <div class="card"><div class="k">Cumulative cost</div><div class="v" id="cCum">0</div></div>
+      <div class="card"><div class="k">Total circulating vol.</div><div class="v" id="cVol">0</div></div>
+    </div>
+
+    <div class="panel" id="hdr">
+      <h2>Report header</h2>
+      <div class="grid">
+        ${field('Report no.', 'report_no', report.report_no, { type: 'number', step: '1' })}
+        ${field('Date', 'report_date', report.report_date, { type: 'date' })}
+        <div><label>Hole section</label><select data-f="section_id"><option value="">(none)</option>
+          ${well.sections.map((sec) => `<option value="${sec.id}" ${sec.id === report.section_id ? 'selected' : ''}>${esc(sec.hole_size)}${sec.mud_system ? ` · ${esc(sec.mud_system)}` : ''}</option>`).join('')}</select></div>
+        ${field(`MD (${s.depth_unit})`, 'md', report.md, { type: 'number' })}
+        ${field(`TVD (${s.depth_unit})`, 'tvd', report.tvd, { type: 'number' })}
+        ${field('Mud type', 'mud_type', report.mud_type, { list: 'mudTypes' })}
+        ${field('Mud engineer', 'engineer', report.engineer)}
+        ${field('Current activity', 'activity', report.activity, { cls: 'wide' })}
+      </div>
+      <datalist id="mudTypes">${['WBM', 'KCl polymer', 'Salt saturated polymer', 'Spud mud', 'OBM', 'Low solids non-dispersed'].map((m) => `<option value="${m}">`).join('')}</datalist>
+    </div>
+
+    <div class="panel">
+      <div class="toolbar" style="margin-bottom:8px"><h2 style="margin:0">Mud properties</h2><span class="spacer"></span>
+        <button class="btn" id="addCheck">+ Add check</button></div>
+      <div class="checks"><table class="edit" id="checks"></table></div>
+    </div>
+
+    <div class="panel" id="vol">
+      <h2>Volumes (${esc(s.volume_unit)})</h2>
+      <div class="grid">
+        ${VOLUME_ROWS.map(([k, l]) => field(l, k, vol[k], { type: 'number' })).join('')}
+        <div class="full"><label>Volume remarks</label><input data-f="remarks" value="${esc(vol.remarks)}"></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="toolbar" style="margin-bottom:8px"><h2 style="margin:0">Product usage and stock</h2><span class="spacer"></span>
+        <div style="width:300px"><select id="addProd"><option value="">+ Add product…</option>
+          ${products.filter((p) => p.active).map((p) => `<option value="${p.id}">${esc(p.name)} (${esc(p.code)})</option>`).join('')}</select></div></div>
+      <table class="edit" id="usage"></table>
+    </div>
+
+    <div class="panel"><h2>Remarks</h2><textarea id="remarks" data-f="remarks" rows="4">${esc(report.remarks)}</textarea></div></div>`;
+
+  // --- mud checks grid ---
+  function renderChecks() {
+    const t = $('#checks');
+    t.innerHTML = `<thead><tr><th class="prop">Property</th>${checks.map((_, i) => `<th class="num">Check ${i + 1} ${checks.length > 1 ? `<button class="x" data-rmcheck="${i}" title="Remove check">×</button>` : ''}</th>`).join('')}</tr></thead>
+      <tbody>${CHECK_ROWS.map((row) => {
+        if (row.length === 1) return `<tr class="group"><td class="prop" colspan="${checks.length + 1}">${esc(row[0])}</td></tr>`;
+        const [k, label, unit, kind] = row;
+        const u = unitLabel(unit);
+        return `<tr><td class="prop">${esc(label)}${u ? ` <span style="color:var(--muted)">(${esc(u)})</span>` : ''}</td>
+          ${checks.map((c, i) => `<td class="${kind === 'calc' ? 'calc' : ''}"><input data-c="${i}" data-k="${k}" ${kind === 'text' ? '' : 'type="number" step="any"'} value="${esc(c[k])}"></td>`).join('')}</tr>`;
+      }).join('')}</tbody>`;
+    $$('[data-rmcheck]', t).forEach((b) => b.addEventListener('click', () => { checks.splice(Number(b.dataset.rmcheck), 1); markDirty(); renderChecks(); }));
+  }
+  $('#checks').addEventListener('input', (e) => {
+    const el = e.target;
+    if (!el.dataset.k) return;
+    const c = checks[Number(el.dataset.c)];
+    c[el.dataset.k] = el.value;
+    if (el.dataset.k === 'r600' || el.dataset.k === 'r300') {
+      if (!blank(c.r600) && !blank(c.r300)) {
+        c.pv = n(c.r600) - n(c.r300);
+        c.yp = n(c.r300) - c.pv;
+        $(`[data-c="${el.dataset.c}"][data-k="pv"]`).value = c.pv;
+        $(`[data-c="${el.dataset.c}"][data-k="yp"]`).value = c.yp;
+      }
+    }
+  });
+  $('#addCheck').onclick = () => {
+    const last = checks[checks.length - 1] || {};
+    checks.push({ source: last.source || '' });
+    markDirty();
+    renderChecks();
+  };
+
+  // --- product usage table ---
+  function priceOf(u) { return blank(u.unit_price) ? n(productById[u.product_id]?.unit_price) : n(u.unit_price); }
+  function renderUsage() {
+    const t = $('#usage');
+    if (!usage.length) {
+      t.innerHTML = '<tbody><tr><td class="empty">No products on this report yet. Use "Add product" to record received or used stock.</td></tr></tbody>';
+      updateTotals();
+      return;
+    }
+    t.innerHTML = `<thead><tr><th>Product</th><th>Unit</th><th class="num">Opening</th><th class="num">Received</th><th class="num">Used</th><th class="num">Returned</th><th class="num">Closing</th><th class="num">Price</th><th class="num">Daily cost</th><th class="num">Cum. used</th><th></th></tr></thead>
+      <tbody>${usage.map((u, i) => {
+        const p = productById[u.product_id] || {};
+        const x = invById[u.product_id] || {};
+        return `<tr data-i="${i}">
+          <td>${esc(p.name)} <span style="color:var(--muted)">${esc(p.code)}</span></td>
+          <td>${esc(p.unit || '')}${p.unit_size ? ` ${esc(p.unit_size)}` : ''}</td>
+          <td class="num">${fmt(x.opening)}</td>
+          <td class="num"><input data-u="received" type="number" step="any" value="${esc(u.received)}"></td>
+          <td class="num"><input data-u="used" type="number" step="any" value="${esc(u.used)}"></td>
+          <td class="num"><input data-u="returned" type="number" step="any" value="${esc(u.returned)}"></td>
+          <td class="num" data-closing></td>
+          <td class="num"><input data-u="unit_price" type="number" step="any" placeholder="${esc(fmt(p.unit_price))}" value="${esc(u.unit_price ?? '')}" title="Leave blank to use the price from the product list"></td>
+          <td class="num" data-cost></td>
+          <td class="num" data-cum></td>
+          <td><button class="x" data-rm="${i}" title="Remove from this report">×</button></td></tr>`;
+      }).join('')}</tbody>`;
+    $$('[data-rm]', t).forEach((b) => b.addEventListener('click', () => { usage.splice(Number(b.dataset.rm), 1); markDirty(); renderUsage(); }));
+    updateTotals();
+  }
+  $('#usage').addEventListener('input', (e) => {
+    const tr = e.target.closest('tr[data-i]');
+    if (!tr || !e.target.dataset.u) return;
+    usage[Number(tr.dataset.i)][e.target.dataset.u] = e.target.value;
+    updateTotals();
+  });
+  $('#addProd').onchange = (e) => {
+    const pid = Number(e.target.value);
+    e.target.value = '';
+    if (!pid) return;
+    if (!usage.some((u) => u.product_id === pid)) usage.push({ product_id: pid, received: '', used: '', returned: '', unit_price: null });
+    markDirty();
+    renderUsage();
+    $(`#usage tr[data-i="${usage.findIndex((u) => u.product_id === pid)}"] [data-u="used"]`)?.focus();
+  };
+
+  function updateTotals() {
+    let daily = 0;
+    $$('#usage tr[data-i]').forEach((tr) => {
+      const u = usage[Number(tr.dataset.i)];
+      const x = invById[u.product_id] || {};
+      const closing = n(x.opening) + n(u.received) - n(u.used) - n(u.returned);
+      const cost = n(u.used) * priceOf(u);
+      const savedUsed = (report.usage || []).find((s0) => s0.product_id === u.product_id)?.used || 0;
+      daily += cost;
+      const cl = $('[data-closing]', tr);
+      cl.textContent = fmt(closing);
+      cl.className = `num${closing < 0 ? ' neg' : ''}`;
+      $('[data-cost]', tr).textContent = money(cost);
+      $('[data-cum]', tr).textContent = fmt(n(x.cum_used) - n(savedUsed) + n(u.used));
+    });
+    $('#cDaily').textContent = `${money(daily)} ${s.currency}`;
+    $('#cCum').textContent = `${money(priorCum + daily)} ${s.currency}`;
+    const v = readForm($('#vol'));
+    $('#cVol').textContent = `${fmt(n(v.active) + n(v.hole), 1)} ${s.volume_unit}`;
+  }
+
+  // --- dirty tracking ---
+  function markDirty() { state.dirty = true; $('#dirty').classList.remove('hidden'); }
+  $('#rep').addEventListener('input', markDirty);
+  $('#rep').addEventListener('change', markDirty);
+  $('#vol').addEventListener('input', updateTotals);
+  $('#hdr').addEventListener('input', (e) => { if (e.target.dataset.f === 'report_no') $('#hNo').textContent = e.target.value; });
+
+  // --- actions ---
+  async function save() {
+    const payload = {
+      ...readForm($('#hdr')),
+      id: report.id,
+      well_id: report.well_id,
+      remarks: $('#remarks').value,
+      checks,
+      volumes: readForm($('#vol')),
+      usage,
+    };
+    const newId = await call('saveReport', payload);
+    state.dirty = false;
+    toast(`Report #${payload.report_no} saved`);
+    go('report', { id: newId });
+  }
+  $('#save').onclick = () => save().catch(() => {});
+  document.onkeydown = (e) => {
+    if (state.view === 'report' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save().catch(() => {}); }
+  };
+  $('#back').onclick = () => go('reports');
+  $('#prev').onclick = () => go('report', { id: report.prev_id });
+  $('#next').onclick = () => go('report', { id: report.next_id });
+  if (report.id) {
+    $('#del').onclick = async () => {
+      if (!confirm(`Delete report #${report.report_no} (${report.report_date})? This cannot be undone.`)) return;
+      await call('deleteReport', report.id);
+      state.dirty = false;
+      toast('Report deleted');
+      go('reports');
+    };
+  }
+
+  renderChecks();
+  renderUsage();
+  state.dirty = false;
+}
+
+// ---------- Wells ----------
+async function viewWells() {
+  const wells = await call('listWells');
+  main.innerHTML = `
+    <h1>Wells</h1>
+    <div class="sub">Create and edit wells, their rig and hole sections.</div>
+    <div class="toolbar"><span class="spacer"></span><button class="btn primary" id="newWell">+ New well</button></div>
+    <div class="panel" style="padding:0">
+    ${wells.length ? `<table><thead><tr><th>Well</th><th>Rig</th><th>Field</th><th>Operator</th><th>Type</th><th>Spud date</th><th class="num">Reports</th><th>Last report</th></tr></thead>
+      <tbody>${wells.map((w) => `<tr class="clickable" data-id="${w.id}"><td><b>${esc(w.name)}</b></td><td>${esc(w.rig_name || '')}</td><td>${esc(w.field || '')}</td>
+        <td>${esc(w.operator || '')}</td><td>${esc(w.well_type || '')}</td><td>${esc(w.spud_date || '')}</td><td class="num">${w.report_count}</td><td>${esc(w.last_report_date || '')}</td></tr>`).join('')}</tbody></table>`
+      : '<div class="empty">No wells yet.</div>'}
+    </div>`;
+  $('#newWell').onclick = () => go('well', null);
+  $$('tr[data-id]').forEach((tr) => tr.addEventListener('click', () => go('well', Number(tr.dataset.id))));
+}
+
+async function viewWell(id) {
+  const well = id ? await call('getWell', id) : { name: '', sections: [] };
+  const rigs = await call('listRigs');
+  const sections = well.sections.map((x) => ({ ...x }));
+  main.innerHTML = `
+    <div class="toolbar"><button class="btn" id="back">← All wells</button><span class="spacer"></span>
+      ${id ? '<button class="btn danger" id="del">Delete well</button><button class="btn" id="toReports">Open daily reports</button>' : ''}
+      <button class="btn primary" id="save">Save well</button></div>
+    <h1>${id ? esc(well.name) : 'New well'}</h1>
+    <div class="panel" id="wf"><h2>Well details</h2><div class="grid">
+      ${field('Well name *', 'name', well.name)}
+      ${field('Rig', 'rig_name', well.rig_name, { list: 'rigList' })}
+      ${field('Field', 'field', well.field)}
+      ${field('Operator', 'operator', well.operator)}
+      ${field('Well type', 'well_type', well.well_type, { list: 'wellTypes' })}
+      ${field('Spud date', 'spud_date', well.spud_date, { type: 'date' })}
+      ${field('Mud engineers', 'engineers', well.engineers, { cls: 'wide' })}
+      <div class="full"><label>Notes</label><textarea data-f="notes">${esc(well.notes)}</textarea></div>
+    </div>
+    <datalist id="rigList">${rigs.map((r) => `<option value="${esc(r.name)}">`).join('')}</datalist>
+    <datalist id="wellTypes"><option value="Development"><option value="Exploration"><option value="Appraisal"><option value="Workover"><option value="Injector"></datalist>
+    </div>
+    <div class="panel"><div class="toolbar" style="margin-bottom:8px"><h2 style="margin:0">Hole sections</h2><span class="spacer"></span><button class="btn" id="addSec">+ Add section</button></div>
+      <table class="edit" id="secs"></table></div>`;
+
+  const SEC_COLS = [['hole_size', 'Hole size *'], ['casing_size', 'Casing'], ['mud_system', 'Mud system'], ['start_depth', `From (${state.settings.depth_unit})`, 'number'], ['end_depth', `To (${state.settings.depth_unit})`, 'number'], ['start_date', 'Start', 'date'], ['end_date', 'End', 'date']];
+  function renderSecs() {
+    $('#secs').innerHTML = sections.length
+      ? `<thead><tr>${SEC_COLS.map((c) => `<th>${c[1]}</th>`).join('')}<th></th></tr></thead><tbody>${sections.map((sec, i) => `<tr data-i="${i}">${SEC_COLS.map(([k, , t]) => `<td><input data-s="${k}" type="${t || 'text'}" ${t === 'number' ? 'step="any"' : ''} value="${esc(sec[k])}"></td>`).join('')}<td><button class="x" data-rm="${i}">×</button></td></tr>`).join('')}</tbody>`
+      : '<tbody><tr><td class="empty">No sections yet, for example 17 1/2", 12 1/4", 8 1/2".</td></tr></tbody>';
+    $$('[data-rm]', $('#secs')).forEach((b) => b.addEventListener('click', () => { sections.splice(Number(b.dataset.rm), 1); renderSecs(); }));
+  }
+  $('#secs').addEventListener('input', (e) => { const tr = e.target.closest('tr[data-i]'); if (tr) sections[Number(tr.dataset.i)][e.target.dataset.s] = e.target.value; });
+  $('#addSec').onclick = () => { sections.push({}); renderSecs(); };
+  renderSecs();
+
+  $('#back').onclick = () => go('wells');
+  $('#save').onclick = async () => {
+    const newId = await call('saveWell', { ...readForm($('#wf')), id: well.id, sections });
+    toast('Well saved');
+    state.wellId = newId;
+    localStorage.setItem('wellId', newId);
+    go('well', newId);
+  };
+  if (id) {
+    $('#toReports').onclick = () => { state.wellId = id; localStorage.setItem('wellId', id); go('reports'); };
+    $('#del').onclick = async () => {
+      if (!confirm(`Delete well ${well.name} and ALL of its daily reports? This cannot be undone.`)) return;
+      await call('deleteWell', id);
+      toast('Well deleted');
+      go('wells');
+    };
+  }
+}
+
+// ---------- Product list ----------
+async function viewProducts() {
+  const products = await call('listProducts');
+  const cats = [...new Set(products.map((p) => p.category).filter(Boolean))].sort();
+  main.innerHTML = `
+    <h1>Master product list</h1>
+    <div class="sub">Products and prices used in every well's daily report. Edit a row and press Save on that row. Products already used on a report are hidden (made inactive) instead of deleted, so old reports stay correct.</div>
+    <div class="toolbar"><div style="width:260px"><input id="q" placeholder="Search products…"></div><span class="spacer"></span>
+      <button class="btn primary" id="addP">+ New product</button></div>
+    <div class="panel" style="padding:0"><table class="edit" id="pt">
+      <thead><tr><th>Code</th><th>Name</th><th>Category</th><th>Unit</th><th>Unit size</th><th class="num">Price (${esc(state.settings.currency)})</th><th class="num">SG</th><th>Supplier</th><th>Active</th><th></th></tr></thead>
+      <tbody>${products.map(rowHtml).join('')}</tbody></table></div>
+    <datalist id="cats">${cats.map((c) => `<option value="${esc(c)}">`).join('')}</datalist>
+    <datalist id="units"><option value="sack"><option value="drum"><option value="pail"><option value="tote"><option value="bulk MT"><option value="bbl"><option value="can"></datalist>`;
+
+  function rowHtml(p) {
+    return `<tr data-id="${p.id || ''}" class="${p.active === 0 ? 'inactive' : ''}">
+      <td style="width:90px"><input data-f="code" value="${esc(p.code)}"></td>
+      <td><input data-f="name" value="${esc(p.name)}"></td>
+      <td><input data-f="category" list="cats" value="${esc(p.category)}"></td>
+      <td style="width:90px"><input data-f="unit" list="units" value="${esc(p.unit)}"></td>
+      <td style="width:90px"><input data-f="unit_size" value="${esc(p.unit_size)}"></td>
+      <td class="num" style="width:110px"><input data-f="unit_price" type="number" step="any" value="${esc(p.unit_price)}"></td>
+      <td class="num" style="width:70px"><input data-f="sg" type="number" step="any" value="${esc(p.sg)}"></td>
+      <td><input data-f="supplier" value="${esc(p.supplier)}"></td>
+      <td style="width:50px;text-align:center"><input data-f="active" type="checkbox" style="width:auto" ${p.active === 0 ? '' : 'checked'}></td>
+      <td style="white-space:nowrap"><button class="btn" data-save>Save</button> <button class="x" data-del title="Delete">×</button></td></tr>`;
+  }
+  const tbody = $('#pt tbody');
+  tbody.addEventListener('click', async (e) => {
+    const tr = e.target.closest('tr');
+    if (!tr) return;
+    if (e.target.matches('[data-save]')) {
+      const p = { ...readForm(tr), id: tr.dataset.id ? Number(tr.dataset.id) : null };
+      const id = await call('saveProduct', p);
+      tr.dataset.id = id;
+      tr.classList.toggle('inactive', !p.active);
+      toast(`${p.name} saved`);
+    } else if (e.target.matches('[data-del]')) {
+      if (!tr.dataset.id) { tr.remove(); return; }
+      const name = $('[data-f="name"]', tr).value;
+      if (!confirm(`Delete ${name} from the product list?`)) return;
+      const res = await call('deleteProduct', Number(tr.dataset.id));
+      if (res.deleted) { tr.remove(); toast(`${name} deleted`); } else {
+        tr.classList.add('inactive');
+        $('[data-f="active"]', tr).checked = false;
+        toast(`${name} is used on reports, so it was made inactive instead of deleted.`);
+      }
+    }
+  });
+  $('#addP').onclick = () => {
+    tbody.insertAdjacentHTML('afterbegin', rowHtml({ unit_price: 0, active: 1 }));
+    $('[data-f="code"]', tbody).focus();
+  };
+  $('#q').oninput = (e) => {
+    const q = e.target.value.toLowerCase();
+    $$('tr', tbody).forEach((tr) => {
+      const text = $$('input', tr).map((i) => i.value).join(' ').toLowerCase();
+      tr.style.display = text.includes(q) ? '' : 'none';
+    });
+  };
+}
+
+// ---------- Settings ----------
+async function viewSettings() {
+  const s = state.settings;
+  const info = await api.info();
+  const sel = (label, name, opts) => `<div><label>${label}</label><select data-f="${name}">${opts.map((o) => `<option ${o === s[name] ? 'selected' : ''}>${o}</option>`).join('')}</select></div>`;
+  main.innerHTML = `
+    <h1>Settings</h1>
+    <div class="panel" id="sf"><h2>Units and company</h2><div class="grid">
+      ${field('Company', 'company', s.company, { cls: 'wide' })}
+      ${sel('Mud weight unit', 'mw_unit', ['pcf', 'ppg', 'sg', 'kg/m³'])}
+      ${sel('Depth unit', 'depth_unit', ['ft', 'm'])}
+      ${sel('Volume unit', 'volume_unit', ['bbl', 'm³'])}
+      ${field('Currency', 'currency', s.currency)}
+    </div><p class="sub" style="margin-top:10px">Units are labels only: values are stored exactly as you type them.</p>
+    <button class="btn primary" id="save">Save settings</button></div>
+    <div class="panel"><h2>Database</h2>
+      <p>All wells, reports and products are stored in one file:<br><code>${esc(info.dbPath)}</code></p>
+      <button class="btn" id="show">Show in folder</button> <button class="btn" id="bak">Back up database…</button></div>`;
+  $('#save').onclick = async () => {
+    state.settings = await call('saveSettings', readForm($('#sf')));
+    toast('Settings saved');
+  };
+  $('#show').onclick = () => api.showDb();
+  $('#bak').onclick = async () => {
+    try {
+      const p = await api.backup();
+      if (p) toast(`Backup saved to ${p}`);
+    } catch (err) { toast(err.message, true); }
+  };
+}
+
+// ---------- start ----------
+(async function start() {
+  state.settings = await call('getSettings');
+  const info = await api.info();
+  $('#dbInfo').innerHTML = `Database:<br>${esc(info.dbPath)}`;
+  go('reports');
+}());
