@@ -1,5 +1,5 @@
 'use strict';
-/* global api */
+/* global api, S1, can, ask, loginScreen */
 
 // ---------- helpers ----------
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -24,6 +24,7 @@ async function call(method, ...args) {
     return await api.db(method, ...args);
   } catch (err) {
     toast(err.message, true);
+    err.shown = true;
     throw err;
   }
 }
@@ -48,20 +49,34 @@ const state = {
 
 function confirmLeave() {
   if (!state.dirty) return true;
-  if (!confirm('You have unsaved changes on this report. Leave without saving?')) return false;
+  if (!confirm('You have unsaved changes on this page. Leave without saving?')) return false;
   state.dirty = false;
   return true;
 }
 window.addEventListener('beforeunload', (e) => { if (state.dirty) e.returnValue = ''; });
 
+const VIEWS = () => ({ dashboard: viewDashboard, reports: viewReports, report: viewReport, wells: viewWells, well: viewWell, products: viewProducts, settings: viewSettings, ...window.S1VIEWS });
+const NAV_OF = (view) => (view === 'report' ? 'reports' : view === 'well' ? 'wells' : (window.S1NAV && window.S1NAV[view]) || view);
 function go(view, arg) {
   if (!confirmLeave()) return;
+  const fn = VIEWS()[view];
+  if (!fn) { toast(`Unknown screen ${view}`, true); return; }
   state.view = view;
-  $$('.nav').forEach((b) => b.classList.toggle('active', b.dataset.view === (view === 'report' ? 'reports' : view)));
+  $$('.nav').forEach((b) => b.classList.toggle('active', b.dataset.view === NAV_OF(view)));
   main.scrollTop = 0;
-  ({ dashboard: viewDashboard, reports: viewReports, report: viewReport, wells: viewWells, well: viewWell, products: viewProducts, settings: viewSettings })[view](arg);
+  Promise.resolve(fn(arg)).catch((err) => {
+    if (!err.shown) toast(err.message, true);
+    console.error(err);
+  });
 }
 $$('.nav').forEach((b) => b.addEventListener('click', () => go(b.dataset.view)));
+
+// ---------- theme ----------
+function applyTheme(t) {
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem('theme', t); } catch (_) { /* ignore */ }
+}
+applyTheme((() => { try { return localStorage.getItem('theme'); } catch (_) { return null; } })() || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
 
 // ---------- Dashboard ----------
 const COLORS = ['#0f6b5c', '#c2410c', '#2563eb', '#7c3aed'];
@@ -638,7 +653,23 @@ async function viewSettings() {
 }
 
 // ---------- start ----------
+function renderUserbox() {
+  const u = S1.user;
+  $('#userbox').innerHTML = `<span>Signed in as <b>${esc(u.full_name)}</b><br><span style="color:#8c99a6">${esc(u.roles.join(', '))}</span></span>
+    <span style="flex:1"></span><button id="themeBtn" title="Switch light / dark">${document.documentElement.dataset.theme === 'dark' ? 'Light' : 'Dark'}</button><button id="pwBtn">Password</button><button id="outBtn">Sign out</button>`;
+  $('#themeBtn').onclick = () => { applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); renderUserbox(); };
+  $('#outBtn').onclick = async () => { if (!confirmLeave()) return; await call('logout'); window.location.reload(); };
+  $('#pwBtn').onclick = async () => {
+    const v = await ask('Change password', [{ k: 'current', label: 'Current password', type: 'password', req: true }, { k: 'next', label: 'New password', type: 'password', req: true }], {}, 'Change');
+    if (v) { await call('changeOwnPassword', v); toast('Password changed'); }
+  };
+  $$('.nav[data-perm]').forEach((b) => b.classList.toggle('hidden', !can(b.dataset.perm)));
+}
+
 (async function start() {
+  const status = await api.db('authStatus');
+  S1.user = status.user || await loginScreen(status);
+  renderUserbox();
   state.settings = await call('getSettings');
   const info = await api.info();
   $('#dbInfo').innerHTML = `Database:<br>${esc(info.dbPath)}`;

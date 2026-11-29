@@ -11,21 +11,18 @@ function dbPath() {
   return process.env.MUDREPORT_DB || path.join(app.getPath('documents'), 'MudReport', 'mudreport.db');
 }
 
-// Only these database methods can be called from the window.
-const API = [
-  'getSettings', 'saveSettings',
-  'listRigs',
-  'listProducts', 'saveProduct', 'deleteProduct',
-  'listWells', 'getWell', 'saveWell', 'deleteWell',
-  'listReports', 'newReportTemplate', 'getReport', 'saveReport', 'deleteReport',
-  'inventory', 'wellCostToDate', 'dashboard', 'recentReports',
-];
+// Every database method the window may call, with the permission it needs (public, read, edit, approve, admin).
+const { PERMS } = require('./src/stage1');
 
 function registerIpc() {
   ipcMain.handle('db', async (_e, method, args) => {
-    if (!API.includes(method)) return { ok: false, error: `Unknown action: ${method}` };
+    const perm = Object.prototype.hasOwnProperty.call(PERMS, method) ? PERMS[method] : null;
+    if (!perm || method.startsWith('_') || typeof db[method] !== 'function') return { ok: false, error: `Unknown action: ${method}` };
     try {
-      return { ok: true, data: db[method](...(args || [])) };
+      if (perm !== 'public' && !db._can(perm)) {
+        return { ok: false, error: db._user() ? 'You do not have permission for this action.' : 'Please sign in first.' };
+      }
+      return { ok: true, data: await db[method](...(args || [])) };
     } catch (err) {
       return { ok: false, error: err.message };
     }

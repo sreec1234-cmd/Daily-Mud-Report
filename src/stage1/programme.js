@@ -43,9 +43,9 @@ function sizeFromLabel(label) {
 const rev = revisioned({
   module: 'pddp', table: 'drilling_programmes', childTable: 'drilling_programme_sections', fk: 'programme_id', cols: COLS,
   order: 'sort, start_md_m', label: 'drilling programme',
-  prepareRows(rows) {
+  prepareRows(rows, h) {
     const out = rows.map((r) => ({ ...r }));
-    const issues = checkIntervals(out, { top: 'start_md_m', base: 'td_md_m', label: 'Section', name: (r, i) => r.hole_section || `row ${i + 1}` });
+    const issues = checkIntervals(out, { top: 'start_md_m', base: 'td_md_m', label: 'Section', name: (r, i) => r.hole_section || `row ${i + 1}`, depth: this._fmtDepth(h.well_id) });
     const errs = issues.filter((x) => x.severity === 'error');
     if (errs.length) throw new Error(errs.map((e) => e.message).join(' '));
     out.forEach((r) => { if (isBlank(r.hole_section)) throw new Error('Every section needs a hole section name.'); });
@@ -55,14 +55,14 @@ const rev = revisioned({
 
 const methods = {
   listProgrammeRevisions(wellId) { return rev.list.call(this, wellId); },
-  getProgramme(id) { const p = rev.get.call(this, id); if (p) p.issues = this._programmeIssues(p.rows); return p; },
-  currentProgramme(wellId) { const p = rev.current.call(this, wellId); if (p) p.issues = this._programmeIssues(p.rows); return p; },
+  getProgramme(id) { const p = rev.get.call(this, id); if (p) p.issues = this._programmeIssues(p.rows, p.well_id); return p; },
+  currentProgramme(wellId) { const p = rev.current.call(this, wellId); if (p) p.issues = this._programmeIssues(p.rows, wellId); return p; },
   createProgrammeRevision(wellId, opts = {}) { return rev.create.call(this, wellId, opts); },
   saveProgrammeSections(id, rows, header) { return rev.saveRows.call(this, id, rows, header); },
   approveProgramme(id) { return rev.approve.call(this, id); },
   deleteProgrammeDraft(id) { return rev.deleteDraft.call(this, id); },
-  _programmeIssues(rows) {
-    const issues = checkIntervals(rows, { top: 'start_md_m', base: 'td_md_m', label: 'Section', name: (r, i) => r.hole_section || `row ${i + 1}` });
+  _programmeIssues(rows, wellId) {
+    const issues = checkIntervals(rows, { top: 'start_md_m', base: 'td_md_m', label: 'Section', name: (r, i) => r.hole_section || `row ${i + 1}`, depth: this._fmtDepth(wellId) });
     rows.forEach((r) => {
       if (!isNum(r.hole_size_mm)) issues.push({ severity: 'error', message: `${r.hole_section}: hole size is missing.` });
       if (isNum(r.casing_size_mm) && isNum(r.hole_size_mm) && Number(r.casing_size_mm) >= Number(r.hole_size_mm)) {
@@ -94,7 +94,7 @@ const importSpecs = {
       { phase_no: 2, hole_section: '12-1/4" Intermediate', hole_size_mm: 12.25, start_md_m: 1500, td_md_m: 6200, casing_size_mm: 9.625, mud_system: 'OBM', mud_weight_kgm3: 11.5, flow_rate_m3min: 750, rop_mh: 45, formations: 'Ghar; Dammam; Rus; Radhuma' },
       { phase_no: 2, hole_section: '8-1/2" Production', hole_size_mm: 8.5, start_md_m: 6200, td_md_m: 9800, casing_size_mm: 7, mud_system: 'OBM', mud_weight_kgm3: 12.8, flow_rate_m3min: 450, rop_mh: 25, formations: 'Mauddud; Burgan' },
     ],
-    validate(records) {
+    validate(records, ctx) {
       for (const r of records) {
         if (r.hole_size_mm === null && r.hole_section) {
           const s = sizeFromLabel(r.hole_section);
@@ -102,7 +102,7 @@ const importSpecs = {
         }
       }
       const ok = records.filter((r) => !r._errors.length);
-      for (const i of checkIntervals(ok, { top: 'start_md_m', base: 'td_md_m', label: 'Section', name: (r) => `${r.hole_section} (row ${r._row})` })) {
+      for (const i of checkIntervals(ok, { top: 'start_md_m', base: 'td_md_m', label: 'Section', name: (r) => `${r.hole_section} (row ${r._row})`, depth: this._fmtDepth(ctx && ctx.wellId) })) {
         const target = ok[i.index];
         if (!target) continue;
         if (i.severity === 'error') target._errors.push({ type: 'depth', message: i.message });

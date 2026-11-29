@@ -1,0 +1,189 @@
+'use strict';
+/* global $, $$, esc, toast, call, openModal, opt, downloadBytes, Units, S1 */
+// Reusable Excel import wizard: 1 file → 2 sheet and column mapping → 3 preview and corrections → 4 result.
+
+const IMPORT_OPTIONS = {
+  inventory: [['updateExisting', 'Update products that already exist (matched by product code)', true], ['linkToWell', 'Also assign the imported products to the selected well', true]],
+  obm: [['linkToWell', 'Select the imported formulations for the selected well', true]],
+};
+
+async function downloadTemplate(module, wellId) {
+  const bytes = await call('importTemplate', module, wellId || null);
+  downloadBytes(bytes, `${module}-template.xlsx`);
+}
+
+function openImport(module, { wellId = null, title = 'Import from Excel', onDone = () => {} } = {}) {
+  let session = null; // from importStart
+  let setup = null; // sheet, headerRow, headers, mapping, units, top
+  let edits = {};
+  let preview = null;
+  let onlyProblems = true;
+  const options = Object.fromEntries((IMPORT_OPTIONS[module] || []).map(([k, , d]) => [k, d]));
+
+  const m = openModal({ title, body: '<div id="wiz"></div>', buttons: [] });
+  const wiz = $('#wiz', m.body);
+  const steps = (n) => `<div class="steps">${['Choose file', 'Map columns', 'Check and correct', 'Done'].map((s, i) => `<span class="${i + 1 === n ? 'on' : i + 1 < n ? 'done' : ''}">${i + 1}. ${s}</span>`).join('')}</div>`;
+  const footer = (html) => { m.foot.innerHTML = html; };
+  const optsHtml = () => (IMPORT_OPTIONS[module] || []).map(([k, label]) => `<label style="display:flex;gap:6px;align-items:center;font-size:12.5px;color:var(--ink)"><input type="checkbox" style="width:auto" data-opt="${k}" ${options[k] ? 'checked' : ''}> ${esc(label)}</label>`).join('');
+  const bindOpts = () => $$('[data-opt]', m.body).forEach((el) => { el.onchange = () => { options[el.dataset.opt] = el.checked; }; });
+
+  // ---------- step 1 ----------
+  function step1() {
+    wiz.innerHTML = `${steps(1)}<div style="height:12px"></div>
+      <div class="dropzone" id="dz"><div style="font-size:28px">⇪</div><b>Drop an Excel file here</b> or click to choose one<div class="hint">.xlsx or .csv. Old .xls files: open in Excel and save as .xlsx first.</div></div>
+      <input type="file" id="fileIn" accept=".xlsx,.xlsm,.csv,.xls" class="hidden">
+      <div style="margin-top:12px;display:flex;gap:10px;align-items:center"><button class="btn" id="tpl">Download Excel template</button><span class="hint">The template lists every column, which are mandatory, and the units accepted.</span></div>
+      ${optsHtml() ? `<div class="panel" style="margin-top:12px"><h2>Options</h2>${optsHtml()}</div>` : ''}`;
+    footer('<button class="btn" data-close2>Cancel</button>');
+    $('[data-close2]', m.foot).onclick = m.close;
+    bindOpts();
+    const dz = $('#dz', wiz); const fi = $('#fileIn', wiz);
+    dz.onclick = () => fi.click();
+    dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('over'); };
+    dz.ondragleave = () => dz.classList.remove('over');
+    dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove('over'); if (e.dataTransfer.files[0]) load(e.dataTransfer.files[0]); };
+    fi.onchange = () => { if (fi.files[0]) load(fi.files[0]); };
+    $('#tpl', wiz).onclick = () => downloadTemplate(module, wellId);
+  }
+  async function load(file) {
+    wiz.querySelector('#dz').innerHTML = `<b>Reading ${esc(file.name)}…</b>`;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      session = await call('importStart', module, wellId, { name: file.name, bytes });
+      setup = { sheet: session.sheet, headerRow: session.headerRow, headers: session.headers, mapping: session.mapping, units: session.units, top: session.top };
+      edits = {};
+      step2();
+    } catch (err) { step1(); }
+  }
+
+  // ---------- step 2 ----------
+  function step2() {
+    const s = session;
+    const colOpts = setup.headers.map((h, i) => [i, `${String.fromCharCode(65 + (i % 26))}${i >= 26 ? Math.floor(i / 26) : ''}: ${h || '(blank)'}`]);
+    const mappedCount = Object.values(setup.mapping).filter((v) => v !== null && v !== '').length;
+    wiz.innerHTML = `${steps(2)}<div style="height:12px"></div>
+      <div class="formrow">
+        <div class="field"><label>Worksheet</label><select id="sheet">${opt(s.sheets.map((x) => [x.name, `${x.name} (${x.rows} rows${x.matched ? `, ${x.matched} columns recognised` : ''})`]), setup.sheet)}</select></div>
+        <div class="field"><label>Header row</label><select id="hdr">${opt(setup.top.map((r, i) => [i, `Row ${i + 1}: ${r.filter((v) => v !== null && v !== '').slice(0, 5).join(' | ').slice(0, 70)}`]), setup.headerRow)}</select></div>
+        <div class="field wide"><label>File</label><div class="calc">${esc(s.file)} · ${mappedCount} of ${s.fields.length} fields matched automatically</div></div>
+      </div>
+      <h2 style="margin-top:16px">Column mapping</h2>
+      <div class="hint" style="margin-bottom:8px">Check each field. Units come from the header where it names them (for example "(ft)"), otherwise from the well's unit settings. Change them if the file uses other units.</div>
+      <div class="mapgrid">${s.fields.map((f) => {
+        const v = setup.mapping[f.key];
+        const units = s.unitChoices[f.key];
+        return `<div class="m ${f.required ? 'req' : ''} ${v === null || v === undefined ? 'unmapped' : ''} ${units ? '' : 'single'}"><label>${esc(f.label)}</label>
+          <select data-map="${f.key}">${opt(colOpts, v, { blankLabel: '— not in file —' })}</select>
+          ${units ? `<select data-unit="${f.key}">${opt(units.map((u) => [u, Units.label(u)]), setup.units[f.key])}</select>` : ''}</div>`;
+      }).join('')}</div>
+      <h2 style="margin-top:16px">First rows of the sheet</h2>
+      <div class="scroll" style="max-height:200px"><table class="compact"><tbody>${setup.top.map((r, i) => `<tr class="${i === Number(setup.headerRow) ? 'wrn' : ''}"><td class="muted">${i + 1}</td>${r.map((v) => `<td>${esc(v ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    footer('<button class="btn" id="back1">Back</button><span class="spacer"></span><button class="btn primary" id="next2">Check data →</button>');
+    $('#sheet', wiz).onchange = async (e) => { setup = { ...setup, ...(await call('importSheetSetup', s.token, { sheet: e.target.value })) }; step2(); };
+    $('#hdr', wiz).onchange = async (e) => { setup = { ...setup, ...(await call('importSheetSetup', s.token, { sheet: setup.sheet, headerRow: Number(e.target.value) })) }; step2(); };
+    $$('[data-map]', wiz).forEach((el) => { el.onchange = () => { setup.mapping[el.dataset.map] = el.value === '' ? null : Number(el.value); el.closest('.m').classList.toggle('unmapped', el.value === ''); }; });
+    $$('[data-unit]', wiz).forEach((el) => { el.onchange = () => { setup.units[el.dataset.unit] = el.value; }; });
+    $('#back1', m.foot).onclick = step1;
+    $('#next2', m.foot).onclick = () => step3();
+  }
+
+  const reqOpts = () => ({ sheet: setup.sheet, headerRow: setup.headerRow, mapping: setup.mapping, units: setup.units, edits, options });
+
+  // ---------- step 3 ----------
+  async function step3() {
+    try { preview = await call('importPreview', session.token, reqOpts()); } catch (err) { return; }
+    const s = preview.summary;
+    const fieldsList = session.fields.filter((f) => setup.mapping[f.key] !== null && setup.mapping[f.key] !== undefined);
+    const rows = onlyProblems ? preview.rows.filter((r) => r.errors.length || r.warnings.length) : preview.rows;
+    wiz.innerHTML = `${steps(3)}
+      <div class="summary">
+        <div><b>${s.total}</b><span>Total records</span></div>
+        <div class="good"><b>${s.valid}</b><span>Ready to import</span></div>
+        <div class="${s.rejected ? 'bad' : ''}"><b>${s.rejected}</b><span>Rejected</span></div>
+        <div class="${s.duplicates ? 'bad' : ''}"><b>${s.duplicates}</b><span>Duplicates</span></div>
+        <div class="${s.missing_mandatory ? 'bad' : ''}"><b>${s.missing_mandatory}</b><span>Missing mandatory</span></div>
+        <div class="${s.validation_errors ? 'bad' : ''}"><b>${s.validation_errors}</b><span>Validation errors</span></div>
+        <div><b>${s.warnings}</b><span>Warnings</span></div>
+      </div>
+      ${preview.general.length ? `<div class="notice warn">${preview.general.map((g) => esc(g.message)).join('<br>')}</div>` : ''}
+      <div class="toolbar"><label style="display:flex;gap:6px;align-items:center;margin:0;font-size:12.5px;color:var(--ink)"><input type="checkbox" id="onlyP" style="width:auto" ${onlyProblems ? 'checked' : ''}> Show only rows with problems</label>
+        <span class="spacer"></span><span class="hint">Click a cell to correct it, then press Re-check. Corrections are applied to this import only; the Excel file is kept as it was.</span></div>
+      <div class="scroll"><table class="compact data"><thead><tr><th>Row</th><th>Problems</th>${fieldsList.map((f) => `<th>${esc(f.label)}${session.unitChoices[f.key] ? ` <span class="u">(${esc(Units.label(setup.units[f.key]))})</span>` : ''}</th>`).join('')}</tr></thead>
+        <tbody>${rows.slice(0, 1000).map((r) => {
+          const bad = new Set(r.errors.map((e) => e.field).filter(Boolean));
+          return `<tr class="${r.errors.length ? 'err' : r.warnings.length ? 'wrn' : ''}" data-i="${r.index}"><td class="muted">${r.row}</td>
+            <td class="wrap">${r.errors.map((e) => `<div class="errs">✕ ${esc(e.message)}</div>`).join('')}${r.warnings.map((w) => `<div class="wrns">! ${esc(w.message)}</div>`).join('')}</td>
+            ${fieldsList.map((f) => `<td contenteditable="true" data-f="${f.key}" class="${bad.has(f.key) ? 'cell-err' : ''}">${esc(edits[r.index] && f.key in edits[r.index] ? edits[r.index][f.key] : r.raw[f.key] ?? '')}</td>`).join('')}</tr>`;
+        }).join('') || `<tr><td colspan="${fieldsList.length + 2}" class="empty">No problems found. All ${s.total} records are ready.</td></tr>`}</tbody></table></div>
+      ${rows.length > 1000 ? `<div class="hint">Showing the first 1,000 of ${rows.length} rows.</div>` : ''}
+      <div style="margin-top:10px;display:flex;gap:18px;flex-wrap:wrap">
+        <label style="display:flex;gap:6px;align-items:center;margin:0;font-size:12.5px;color:var(--ink)"><input type="radio" name="mode" value="valid" checked style="width:auto"> Import the ${s.valid} valid records and record the ${s.rejected} rejected ones</label>
+        <label style="display:flex;gap:6px;align-items:center;margin:0;font-size:12.5px;color:var(--ink)"><input type="radio" name="mode" value="all" style="width:auto"> All or nothing: import only if every record is valid</label>
+      </div>`;
+    footer(`<button class="btn" id="back2">Back</button><button class="btn" id="errRep" ${s.rejected ? '' : 'disabled'}>Download error report</button><button class="btn" id="recheck">Re-check</button>
+      <span class="spacer"></span><button class="btn primary" id="commit" ${s.valid ? '' : 'disabled'}>Import ${s.valid} records</button>`);
+    $('#onlyP', wiz).onchange = (e) => { onlyProblems = e.target.checked; step3(); };
+    $$('td[contenteditable]', wiz).forEach((td) => {
+      td.addEventListener('blur', () => {
+        const i = Number(td.closest('tr').dataset.i);
+        edits[i] = { ...(edits[i] || {}), [td.dataset.f]: td.textContent.trim() };
+      });
+      td.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); td.blur(); } });
+    });
+    $('#back2', m.foot).onclick = step2;
+    $('#recheck', m.foot).onclick = () => step3();
+    $('#errRep', m.foot).onclick = async () => downloadBytes(await call('importPreviewErrorReport', session.token, reqOpts()), `${module}-errors.xlsx`);
+    $('#commit', m.foot).onclick = async (e) => {
+      e.target.disabled = true;
+      const mode = $('input[name=mode]:checked', wiz).value;
+      try {
+        const res = await call('importCommit', session.token, { ...reqOpts(), mode });
+        step4(res);
+        onDone(res);
+      } catch (err) { e.target.disabled = false; }
+    };
+  }
+
+  // ---------- step 4 ----------
+  function step4(res) {
+    const s = res.summary;
+    wiz.innerHTML = `${steps(4)}<div class="notice ok" style="margin-top:12px">Import saved. The original file is kept with the import history.</div>
+      <div class="summary">
+        <div><b>${s.total}</b><span>Total records</span></div>
+        <div class="good"><b>${s.imported}</b><span>Successfully imported</span></div>
+        <div><b>${s.updated}</b><span>Updated existing</span></div>
+        <div class="${s.rejected ? 'bad' : ''}"><b>${s.rejected}</b><span>Rejected</span></div>
+        <div class="${s.duplicates ? 'bad' : ''}"><b>${s.duplicates}</b><span>Duplicates</span></div>
+        <div class="${s.missing_mandatory ? 'bad' : ''}"><b>${s.missing_mandatory}</b><span>Missing mandatory</span></div>
+        <div class="${s.validation_errors ? 'bad' : ''}"><b>${s.validation_errors}</b><span>Validation errors</span></div>
+      </div>`;
+    footer(`<button class="btn" id="rep" ${s.rejected ? '' : 'disabled'}>Download error report</button><span class="spacer"></span><button class="btn primary" id="fin">Close</button>`);
+    $('#rep', m.foot).onclick = async () => downloadBytes(await call('importErrorReport', res.batch_id), `${module}-import-${res.batch_id}-errors.xlsx`);
+    $('#fin', m.foot).onclick = m.close;
+    toast(`Imported ${s.imported + s.updated} records`);
+  }
+
+  step1();
+  return m;
+}
+
+// Import history panel for a module (and well).
+async function importHistoryHtml(module, wellId) {
+  const rows = await call('listImportHistory', { module, wellId: wellId || null });
+  return `<div class="scroll" style="max-height:300px">${rows.length ? `<table class="compact data"><thead><tr><th>Date</th><th>File</th><th>By</th><th>Status</th><th class="num">Total</th><th class="num">Imported</th><th class="num">Updated</th><th class="num">Rejected</th><th></th></tr></thead><tbody>
+    ${rows.map((b) => `<tr><td>${esc(b.created_at)}</td><td>${esc(b.original_name || '')}</td><td>${esc(b.created_by || '')}</td><td>${b.status === 'committed' ? '<span class="pill s-completed">Committed</span>' : b.status === 'undone' ? '<span class="pill s-superseded">Undone</span>' : `<span class="pill s-in-progress" title="${esc(b.message || '')}">Failed, rolled back</span>`}</td>
+      <td class="num">${b.total_records}</td><td class="num">${b.imported_records}</td><td class="num">${b.updated_records}</td><td class="num">${b.rejected_records}</td>
+      <td class="rowtools">${b.rejected_records ? `<button class="btn sm" data-rep="${b.id}">Error report</button>` : ''}${b.can_undo ? ` <button class="btn sm danger" data-undo="${b.id}">Undo</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No imports yet.</div>'}</div>`;
+}
+function bindImportHistory(root, module, reload) {
+  $$('[data-rep]', root).forEach((b) => { b.onclick = async () => downloadBytes(await call('importErrorReport', Number(b.dataset.rep)), `${module}-import-${b.dataset.rep}-errors.xlsx`); });
+  $$('[data-undo]', root).forEach((b) => {
+    b.onclick = async () => {
+      if (!confirm('Undo this import? Records it added are removed and records it changed get their earlier values back.')) return;
+      await call('undoImport', Number(b.dataset.undo));
+      toast('Import undone');
+      reload();
+    };
+  });
+}
+window.S1 = S1;

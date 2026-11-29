@@ -170,6 +170,12 @@ function buildRecords({ rows, headerRow, mapping, units, fields, edits = {} }) {
           // "18-24", "18 – 24", "< 5", "> 400", "max 4", "min 400" or a single value.
           const t = String(v).trim().replace(/,/g, '');
           let lo = null; let hi = null; let m;
+          // "N/C" (no control), "N/A", "NC" or a dash: the programme sets no limit for this property.
+          if (/^(n\/?c|n\/?a|no\s*control|not\s*controlled|none|-+|–|—)$/i.test(t)) {
+            rec[f.key] = { min: null, max: null };
+            rec._warnings.push({ field: f.key, message: `${f.label} "${t}" read as no limit` });
+            return;
+          }
           if ((m = t.match(/^(-?\d+(?:\.\d+)?)\s*(?:-|–|—|to)\s*(-?\d+(?:\.\d+)?)/i))) { lo = Number(m[1]); hi = Number(m[2]); }
           else if ((m = t.match(/^(?:<|<=|≤|max\.?|maximum)\s*(-?\d+(?:\.\d+)?)/i))) hi = Number(m[1]);
           else if ((m = t.match(/^(?:>|>=|≥|min\.?|minimum)\s*(-?\d+(?:\.\d+)?)/i))) lo = Number(m[1]);

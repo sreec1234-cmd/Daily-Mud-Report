@@ -198,6 +198,12 @@ const coreMethods = {
       this._audit({ well_id: wellId, module, action: 'setup-reopened', details: { reason: `${module} changed after approval` } });
     }
   },
+  // Formats a depth (stored in m) in the well's display unit, for messages.
+  _fmtDepth(wellId) {
+    const Units = require('../services/units');
+    const u = this.wellUnits(wellId || null).units.depth;
+    return (v) => `${Units.format(v, 'depth', u, 2)} ${Units.label(u)}`;
+  },
   _wellOrThrow(wellId) {
     const w = this._get('SELECT * FROM wells WHERE id = ?', [wellId]);
     if (!w) throw new Error('Well not found.');

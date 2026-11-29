@@ -1,0 +1,383 @@
+'use strict';
+/* global S1, s1view, can, $, $$, esc, blank, toast, call, go, state, wellHeader, pill, tag, dv, dn, cv, uu, ul, uh, opt, kpi, issuesList,
+   fields, readFields, openModal, ask, dataTable, openImport, downloadTemplate, importHistoryHtml, bindImportHistory, revisionPage,
+   xyPlot, formationColumn, lithLegend, programmeSchematic, Units */
+// Steps 2 to 6 and 10: master inventory, OBM formulations, PDDP, approved mud programme, planned survey, formations.
+
+// Mark OBM / survey "not applicable" for this well (approver), with a reason.
+async function naPanel(module, el, what) {
+  const st = await call('wellSetupStatus', S1.wellId);
+  const m = st.modules.find((x) => x.code === module);
+  el.innerHTML = `<div class="panel"><div class="toolbar" style="margin:0"><div><b>Not applicable for this well?</b>
+    <div class="hint">${m.not_applicable ? `Marked not applicable: ${esc(m.na_reason || '')}` : `For example, ${what}. An approver can mark this step not applicable with a reason.`}</div></div><span class="spacer"></span>
+    ${can('approve') ? `<button class="btn" id="naBtn">${m.not_applicable ? 'Make applicable again' : 'Mark not applicable'}</button>` : ''}</div></div>`;
+  if (!$('#naBtn', el)) return;
+  $('#naBtn', el).onclick = async () => {
+    if (m.not_applicable) { await call('setModuleNotApplicable', S1.wellId, module, { notApplicable: false }); }
+    else {
+      const v = await ask('Mark step not applicable', [{ k: 'reason', label: 'Reason', req: true }], {}, 'Mark not applicable');
+      if (!v) return;
+      await call('setModuleNotApplicable', S1.wellId, module, { notApplicable: true, reason: v.reason });
+    }
+    toast('Saved'); go(state.view);
+  };
+}
+
+// ---------- 2. Master inventory ----------
+const PRODUCT_FIELDS = [
+  { k: 'code', label: 'Product code', req: true }, { k: 'name', label: 'Product name', req: true },
+  { k: 'description', label: 'Description', cls: 'wide' }, { k: 'category', label: 'Category', list: 'dlCats' },
+  { k: 'product_group', label: 'Product group' }, { k: 'unit', label: 'Unit of measurement', req: true },
+  { k: 'sg', label: 'Specific gravity', type: 'number' }, { k: 'density_kgm3', label: 'Density', type: 'number', q: 'density' },
+  { k: 'packaging', label: 'Packaging type' }, { k: 'consumption_unit', label: 'Standard consumption unit' },
+  { k: 'supplier', label: 'Supplier' }, { k: 'unit_price', label: 'Product cost', type: 'number' }, { k: 'currency', label: 'Currency' },
+  { k: 'status', label: 'Status', type: 'select', options: ['Active', 'Inactive', 'Discontinued'], req: true },
+];
+function productDialog(p, cats, onSaved) {
+  openModal({
+    title: p.id ? `Product ${p.code}` : 'New product', size: 'medium',
+    body: `<div class="formrow">${fields(PRODUCT_FIELDS, { status: 'Active', ...p })}</div><datalist id="dlCats">${cats.map((c) => `<option value="${esc(c.name)}">`).join('')}</datalist>
+      ${p.usage_count ? `<p class="hint">Used in ${p.usage_count} daily report lines. Changes apply to new reports; saved reports keep their own prices.</p>` : ''}`,
+    buttons: [{ label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (m) => { await call('saveProductMaster', { ...readFields(m.body), id: p.id || null, row_version: p.row_version }); toast('Product saved'); onSaved(); } }],
+  });
+}
+
+s1view('s1-inventory', async (opt0 = {}) => {
+  const h = await wellHeader('Master inventory', 'Well management · Step 2', 's1-inventory');
+  if (!h) return;
+  const tab = opt0.tab || 'well';
+  const filter = { search: opt0.search || '', status: opt0.status || '', category: opt0.category || '' };
+  const [wellProducts, cats] = await Promise.all([call('listWellProducts', S1.wellId), call('listProductCategories')]);
+  const master = tab === 'master' ? await call('listProductMaster', { ...filter, wellId: S1.wellId }) : [];
+  const reopen = (o = {}) => window.S1VIEWS['s1-inventory']({ tab, ...filter, ...o });
+  const masterTotal = cats.reduce((a, c) => a + c.products, 0);
+  h.body.innerHTML = `
+    <div class="kpis">${kpi('Products in master list', masterTotal)}${kpi('Assigned to this well', wellProducts.filter((p) => p.status === 'Active').length)}${kpi('Categories', cats.length)}</div>
+    <div class="toolbar"><div class="tabs" style="margin:0;border:0"><button data-tab="well" class="${tab === 'well' ? 'on' : ''}">Products for this well</button><button data-tab="master" class="${tab === 'master' ? 'on' : ''}">Master product list</button><button data-tab="hist" class="${tab === 'hist' ? 'on' : ''}">Import history</button></div>
+      <span class="spacer"></span><button class="btn" id="tpl">Download template</button>${can('edit') ? '<button class="btn" id="imp">Import from Excel</button><button class="btn primary" id="newP">+ New product</button>' : ''}</div>
+    <div id="tabBody" class="panel" style="padding:0"></div>`;
+  $$('[data-tab]').forEach((b) => { b.onclick = () => reopen({ tab: b.dataset.tab }); });
+  $('#tpl').onclick = () => downloadTemplate('inventory', S1.wellId);
+  if ($('#imp')) $('#imp').onclick = () => openImport('inventory', { wellId: S1.wellId, title: 'Import master inventory', onDone: () => reopen() });
+  if ($('#newP')) $('#newP').onclick = () => productDialog({}, cats, () => reopen({ tab: 'master' }));
+  const body = $('#tabBody');
+
+  if (tab === 'well') {
+    body.innerHTML = wellProducts.length ? `<div class="scroll" style="max-height:600px;border:0"><table class="edit compact"><thead><tr><th>Code</th><th>Product</th><th>Category</th><th>Unit</th><th>Packaging</th><th class="num">Master price</th><th class="num">Price for this well</th><th>Currency</th><th class="num">Minimum stock</th><th>Status</th><th></th></tr></thead><tbody>
+      ${wellProducts.map((p) => `<tr data-pid="${p.product_id}" class="${p.status !== 'Active' ? 'inactive' : ''}"><td><b>${esc(p.code)}</b></td><td>${esc(p.name)}</td><td>${esc(p.category || '')}</td><td>${esc(p.unit || '')}</td><td>${esc(p.packaging || '')}</td>
+        <td class="num">${dv(p.master_price)} ${esc(p.master_currency || '')}</td>
+        <td class="num"><input data-k="unit_price" type="number" step="any" value="${esc(p.unit_price ?? '')}" placeholder="${esc(p.master_price ?? '')}" style="width:100px"></td>
+        <td><input data-k="currency" value="${esc(p.currency || '')}" placeholder="${esc(p.master_currency || '')}" style="width:64px"></td>
+        <td class="num"><input data-k="min_stock" type="number" step="any" value="${esc(p.min_stock ?? '')}" style="width:90px"></td>
+        <td>${pill(p.status)}</td><td class="rowtools">${can('edit') ? `<button class="btn sm" data-savewp="${p.product_id}">Save</button><button class="btn sm danger" data-unwp="${p.product_id}">Remove</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
+      : '<div class="empty">No products assigned to this well yet. Import the master inventory, or open the master product list and assign products.</div>';
+    if (!can('edit')) $$('input', body).forEach((i) => { i.disabled = true; });
+    $$('[data-savewp]', body).forEach((b) => { b.onclick = async () => { const tr = b.closest('tr'); await call('updateWellProduct', S1.wellId, Number(b.dataset.savewp), readFields(tr)); toast('Saved'); }; });
+    $$('[data-unwp]', body).forEach((b) => { b.onclick = async () => { await call('setWellProducts', S1.wellId, [Number(b.dataset.unwp)], false); toast('Removed from this well'); reopen(); }; });
+  } else if (tab === 'master') {
+    body.innerHTML = `<div class="toolbar" style="padding:10px 12px 0"><input id="pq" placeholder="Search code, name, supplier" value="${esc(filter.search)}" style="max-width:260px">
+        <select id="pcat" style="max-width:200px">${opt(cats.map((c) => c.name), filter.category, { blankLabel: 'All categories' })}</select>
+        <select id="pst" style="max-width:150px">${opt(['Active', 'Inactive', 'Discontinued'], filter.status, { blankLabel: 'Any status' })}</select>
+        <span class="spacer"></span>${can('edit') ? '<button class="btn" id="assign">Assign selected to this well</button>' : ''}</div>
+      <div class="scroll" style="max-height:600px;border:0;margin-top:8px">${dataTable([
+      { k: 'sel', label: '', fmt: (r) => `<input type="checkbox" data-sel="${r.id}" style="width:auto" ${r.well_link_id && r.well_status === 'Active' ? 'checked disabled' : ''}>` },
+      { k: 'code', label: 'Code', fmt: (r) => `<b>${esc(r.code)}</b>` }, { k: 'name', label: 'Product' }, { k: 'category', label: 'Category' }, { k: 'unit', label: 'Unit' },
+      { k: 'packaging', label: 'Packaging' }, { k: 'sg', label: 'SG', num: true }, { k: 'supplier', label: 'Supplier' },
+      { k: 'unit_price', label: 'Cost', num: true, fmt: (r) => `${dv(r.unit_price)} ${esc(r.currency || '')}` },
+      { k: 'status', label: 'Status', fmt: (r) => pill(r.status || 'Active') },
+      { k: 'w', label: 'This well', fmt: (r) => (r.well_link_id ? pill(r.well_status) : '') },
+    ], master, { empty: 'No products match.', cls: 'data compact', rowAttr: (r) => `class="clickable" data-prod="${r.id}"` })}</div>`;
+    let t;
+    const refilter = () => reopen({ tab: 'master', search: $('#pq').value, category: $('#pcat').value, status: $('#pst').value });
+    $('#pq').oninput = () => { clearTimeout(t); t = setTimeout(async () => { await refilter(); const q = $('#pq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }, 300); };
+    $('#pcat').onchange = refilter; $('#pst').onchange = refilter;
+    $$('tr[data-prod]', body).forEach((tr) => tr.addEventListener('click', (e) => { if (e.target.closest('input')) return; if (can('edit')) productDialog(master.find((p) => p.id === Number(tr.dataset.prod)), cats, refilter); }));
+    if ($('#assign')) {
+      $('#assign').onclick = async () => {
+        const ids = $$('[data-sel]:checked:not(:disabled)', body).map((c) => Number(c.dataset.sel));
+        if (!ids.length) { toast('Tick the products to assign first.', true); return; }
+        await call('setWellProducts', S1.wellId, ids, true); toast(`${ids.length} products assigned`); refilter();
+      };
+    }
+  } else {
+    body.style.padding = '12px';
+    body.innerHTML = await importHistoryHtml('inventory', null);
+    bindImportHistory(body, 'inventory', () => reopen());
+  }
+}, 's1-inventory');
+
+// ---------- 3. OBM formulations ----------
+const OBM_FIELDS = [
+  { k: 'formulation_code', label: 'Formulation ID', req: true }, { k: 'name', label: 'Formulation name', req: true, cls: 'wide' },
+  { k: 'mud_system', label: 'Mud system' }, { k: 'base_oil', label: 'Base oil' }, { k: 'owr', label: 'Oil/water ratio' },
+  { k: 'emulsifier', label: 'Emulsifier' }, { k: 'wetting_agent', label: 'Wetting agent' }, { k: 'lime', label: 'Lime' },
+  { k: 'organophilic_clay', label: 'Organophilic clay' }, { k: 'rheology_modifier', label: 'Rheology modifier' },
+  { k: 'fluid_loss_additive', label: 'Fluid loss additive' }, { k: 'brine_type', label: 'Brine type' }, { k: 'weighting_material', label: 'Weighting material' },
+  { k: 'mud_weight_kgm3', label: 'Mud weight', type: 'number', q: 'mud_weight' }, { k: 'reference_formulation', label: 'Reference formulation' },
+  { k: 'temp_min_c', label: 'Temperature min', type: 'number', q: 'temperature' }, { k: 'temp_max_c', label: 'Temperature max', type: 'number', q: 'temperature' },
+  { k: 'remarks', label: 'Remarks', type: 'textarea', cls: 'full' },
+];
+const compRow = (c = {}) => `<tr><td><input data-k="product_name" value="${esc(c.product_name || '')}" list="dlProds"></td><td><input data-k="function" value="${esc(c.function || '')}"></td>
+  <td class="num"><input data-k="concentration_kgm3" data-q="concentration" type="number" step="any" value="${esc(dn(c.concentration_kgm3, 'concentration'))}"></td><td><button class="x" data-rmc>×</button></td></tr>`;
+
+async function obmEditor(rev, onSaved) {
+  const prods = await call('listProductMaster', {});
+  openModal({
+    title: rev && rev.formulation_code ? `${rev.formulation_code}: new revision` : 'New OBM formulation',
+    body: `<p class="hint">Saving always creates a new draft revision. Earlier revisions, including approved ones, stay unchanged.</p>
+      <div class="formrow" id="of">${fields(OBM_FIELDS.map((f) => ({ ...f, ro: f.k === 'formulation_code' && rev && rev.formulation_code })), rev || {})}</div>
+      <h2 style="margin-top:14px">Products</h2><table class="edit compact" id="comps"><thead><tr><th>Product</th><th>Function</th><th class="num">${uh('Concentration', 'concentration')}</th><th></th></tr></thead>
+      <tbody>${(rev && rev.components ? rev.components : [{}]).map(compRow).join('')}</tbody></table><button class="btn sm" id="addC" style="margin-top:6px">+ Add product</button>
+      <datalist id="dlProds">${prods.map((p) => `<option value="${esc(p.name)}">${esc(p.code)}</option>`).join('')}</datalist>`,
+    buttons: [{ label: 'Cancel' }, {
+      label: 'Save as new revision', cls: 'primary',
+      onClick: async (m) => {
+        const f = readFields($('#of', m.body));
+        if (rev && rev.formulation_code) f.formulation_code = rev.formulation_code;
+        f.components = $$('#comps tbody tr', m.body).map((tr) => readFields(tr)).filter((c) => !blank(c.product_name));
+        const r = await call('saveObmFormulation', f);
+        toast(r.created ? `Revision ${r.revision_no} saved as draft` : 'Nothing changed, no new revision');
+        onSaved(r);
+      },
+    }],
+    onOpen: (m) => {
+      const bind = () => $$('[data-rmc]', m.body).forEach((b) => { b.onclick = () => b.closest('tr').remove(); });
+      bind();
+      $('#addC', m.body).onclick = () => { $('#comps tbody', m.body).insertAdjacentHTML('beforeend', compRow()); bind(); };
+    },
+  });
+}
+
+async function obmDetail(formId, onChange) {
+  const f = await call('getObmFormulation', formId);
+  const fmtV = (k, v) => { const fd = OBM_FIELDS.find((x) => x.k === k); return fd && fd.q ? dv(v, fd.q) : esc(v ?? ''); };
+  const m = openModal({
+    title: `${f.formulation_code} · ${f.name}`,
+    body: `<div class="toolbar"><span class="muted">${f.revisions.length} revisions. Tick two to compare.</span><span class="spacer"></span><button class="btn" id="cmp">Compare ticked</button>${can('edit') ? '<button class="btn primary" id="edit">Edit (new revision)</button>' : ''}</div>
+      ${f.revisions.map((r) => `<div class="panel"><div class="toolbar" style="margin-bottom:6px"><input type="checkbox" data-cmp="${r.id}" style="width:auto"><b>Revision ${r.revision_no}</b> ${pill(r.status)} ${tag(r.source)}
+        <span class="muted">${esc(r.created_by || '')} ${esc(String(r.created_at || '').slice(0, 16))}${r.approved_at ? ` · approved by ${esc(r.approved_by)} ${esc(String(r.approved_at).slice(0, 16))}` : ''}</span><span class="spacer"></span>
+        ${r.status === 'Draft' && can('approve') ? `<button class="btn sm primary" data-appr="${r.id}">Approve</button>` : ''}</div>
+        <div class="formrow">${OBM_FIELDS.filter((x) => !['formulation_code', 'name'].includes(x.k) && !blank(r[x.k])).map((x) => `<div><label>${uh(x.label, x.q)}</label><div>${fmtV(x.k, r[x.k])}</div></div>`).join('')}</div>
+        ${r.components.length ? dataTable([{ k: 'product_name', label: 'Product' }, { k: 'function', label: 'Function' }, { k: 'concentration_kgm3', label: 'Concentration', q: 'concentration' }, { k: 'orig', label: 'As imported', fmt: (c) => (c.orig_unit ? `${esc(c.orig_value)} ${esc(c.orig_unit)}` : '') }], r.components, { cls: 'data compact' }) : ''}</div>`).join('')}`,
+    buttons: [{ label: 'Close' }],
+  });
+  $$('[data-appr]', m.body).forEach((b) => { b.onclick = async () => { await call('approveObmRevision', Number(b.dataset.appr)); toast('Revision approved'); m.close(); onChange(); obmDetail(formId, onChange); }; });
+  if ($('#edit', m.body)) $('#edit', m.body).onclick = () => { m.close(); obmEditor(f.revisions[0], () => { onChange(); obmDetail(formId, onChange); }); };
+  $('#cmp', m.body).onclick = async () => {
+    const ids = $$('[data-cmp]:checked', m.body).map((c) => Number(c.dataset.cmp));
+    if (ids.length < 2) { toast('Tick at least two revisions.', true); return; }
+    obmCompare(ids);
+  };
+}
+async function obmCompare(ids) {
+  const c = await call('compareObmRevisions', ids);
+  const label = (k) => (OBM_FIELDS.find((x) => x.k === k) || { label: k }).label;
+  const q = (k) => (OBM_FIELDS.find((x) => x.k === k) || {}).q;
+  openModal({
+    title: 'Compare OBM revisions', size: 'medium',
+    body: `<table class="data compact"><thead><tr><th></th>${c.revisions.map((r) => `<th>${esc(r.code)} rev ${r.revision_no} ${pill(r.status)}</th>`).join('')}</tr></thead><tbody>
+      ${c.fields.map((f) => `<tr class="${f.differs ? 'diff' : ''}"><td>${uh(label(f.key), q(f.key))}</td>${f.values.map((v) => `<td>${q(f.key) ? dv(v, q(f.key)) : esc(v ?? '')}</td>`).join('')}</tr>`).join('')}
+      <tr class="group"><td colspan="${c.revisions.length + 1}"><b>Products</b> <span class="u">(${esc(ul('concentration'))})</span></td></tr>
+      ${c.components.map((p) => `<tr class="${p.differs ? 'diff' : ''}"><td>${esc(p.product_name)}</td>${p.values.map((v) => `<td>${dv(v, 'concentration')}</td>`).join('')}</tr>`).join('')}</tbody></table>
+      <p class="hint">Highlighted rows differ.</p>`,
+    buttons: [{ label: 'Close' }],
+  });
+}
+
+s1view('s1-obm', async () => {
+  const h = await wellHeader('OBM formulations', 'Well management · Step 3', 's1-obm');
+  if (!h) return;
+  const [list, chosen] = await Promise.all([call('listObmFormulations', {}), call('listWellFormulations', S1.wellId)]);
+  const chosenRev = new Set(chosen.map((c) => c.revision_id));
+  const reload = () => go('s1-obm');
+  h.body.innerHTML = `
+    <div class="toolbar"><span class="muted">${list.length} formulations in the master. ${chosen.length} selected for this well.</span><span class="spacer"></span>
+      <button class="btn" id="tpl">Download template</button>${can('edit') ? '<button class="btn" id="imp">Import from Excel</button><button class="btn" id="newF">+ New formulation</button><button class="btn primary" id="saveSel">Save selection for this well</button>' : ''}</div>
+    <div class="panel" style="padding:0">${dataTable([
+    { k: 'pick', label: 'Use', fmt: (r) => { const revId = r.approved_revision_id || r.latest_revision_id; const on = chosen.some((c) => c.formulation_code === r.formulation_code); return `<input type="checkbox" style="width:auto" data-pick="${revId}" ${on ? 'checked' : ''} ${can('edit') ? '' : 'disabled'}>`; } },
+    { k: 'formulation_code', label: 'Formulation ID', fmt: (r) => `<b>${esc(r.formulation_code)}</b>` }, { k: 'name', label: 'Name' }, { k: 'mud_system', label: 'Mud system' },
+    { k: 'base_oil', label: 'Base oil' }, { k: 'owr', label: 'OWR' }, { k: 'mud_weight_kgm3', label: 'Mud weight', q: 'mud_weight' },
+    { k: 'latest_revision', label: 'Latest revision', fmt: (r) => `${r.latest_revision} ${pill(r.latest_status)}` },
+    { k: 'ap', label: 'Approved', fmt: (r) => (r.approved_revision_id ? '<span class="tag approved">approved</span>' : '<span class="muted">none</span>') },
+  ], list, { empty: 'No formulations yet. Import the OBM master or add one.', rowAttr: (r) => `class="clickable" data-form="${r.id}"` })}</div>
+    ${chosen.length ? `<div class="panel"><h2>Selected for this well</h2>${dataTable([{ k: 'formulation_code', label: 'ID' }, { k: 'name', label: 'Name' }, { k: 'revision_no', label: 'Revision', num: true }, { k: 'status', label: 'Status', fmt: (r) => pill(r.status) }, { k: 'mud_weight_kgm3', label: 'Mud weight', q: 'mud_weight' }], chosen, { cls: 'data compact' })}
+      ${chosen.some((c) => c.status !== 'Approved') ? '<div class="notice warn" style="margin-top:8px">Some selected formulations are not approved yet. Approve them before the well setup can be approved.</div>' : ''}</div>` : ''}
+    <div id="naSlot"></div>
+    <div class="panel"><h2>Import history</h2><div id="histSlot"></div></div>`;
+  $('#tpl').onclick = () => downloadTemplate('obm', S1.wellId);
+  if ($('#imp')) $('#imp').onclick = () => openImport('obm', { wellId: S1.wellId, title: 'Import OBM formulations', onDone: reload });
+  if ($('#newF')) $('#newF').onclick = () => obmEditor(null, reload);
+  if ($('#saveSel')) $('#saveSel').onclick = async () => { await call('setWellFormulations', S1.wellId, $$('[data-pick]:checked').map((c) => Number(c.dataset.pick))); toast('Selection saved'); reload(); };
+  $$('tr[data-form]').forEach((tr) => tr.addEventListener('click', (e) => { if (e.target.closest('input')) return; obmDetail(Number(tr.dataset.form), reload); }));
+  naPanel('obm', $('#naSlot'), 'a well drilled only with water-based mud');
+  $('#histSlot').innerHTML = await importHistoryHtml('obm', null);
+  bindImportHistory($('#histSlot'), 'obm', reload);
+  void chosenRev;
+}, 's1-obm');
+
+// ---------- 4. Drilling programme (PDDP) ----------
+const PDDP_COLS = [
+  { k: 'phase_no', label: 'Phase', type: 'number', w: 50 }, { k: 'hole_section', label: 'Hole section', w: 150 },
+  { k: 'hole_size_mm', label: 'Hole size', q: 'hole_size', d: 3, w: 80 }, { k: 'start_md_m', label: 'Start MD', q: 'depth', w: 90 },
+  { k: 'td_md_m', label: 'Section TD', q: 'depth', w: 90 }, { k: 'casing_size_mm', label: 'Casing', q: 'hole_size', d: 3, w: 80 },
+  { k: 'mud_system', label: 'Mud system', w: 120 }, { k: 'mud_weight_kgm3', label: 'Mud weight', q: 'mud_weight', w: 80 },
+  { k: 'flow_rate_m3min', label: 'Flow rate', q: 'flow_rate', w: 80 }, { k: 'rop_mh', label: 'ROP', q: 'rop', w: 70 },
+  { k: 'rheology', label: 'Rheology', w: 120 }, { k: 'operational_params', label: 'Operational parameters', w: 160 },
+  { k: 'formations', label: 'Formations', w: 160 }, { k: 'remarks', label: 'Remarks', w: 160 },
+];
+const PDDP_CFG = {
+  view: 's1-pddp', title: 'Drilling programme (PDDP)', crumb: 'Well management · Step 4', module: 'pddp', rowsTitle: 'Hole sections',
+  api: { list: 'listProgrammeRevisions', get: 'getProgramme', current: 'currentProgramme', create: 'createProgrammeRevision', save: 'saveProgrammeSections', approve: 'approveProgramme', del: 'deleteProgrammeDraft' },
+  cols: PDDP_COLS,
+  newRow: (rows = []) => { const last = rows[rows.length - 1]; return { source: 'manual', start_md_m: last ? last.td_md_m : 0, phase_no: last ? last.phase_no : 1 }; },
+  intro: 'Import the PDDP or two-phase drilling programme. Section depths are checked for overlaps and gaps; a formation tops sheet in the same workbook is kept for the formation step.',
+  viz: async (rev, el) => {
+    const data = await call('programmeSchematic', S1.wellId, rev.id);
+    el.innerHTML = `<div class="panel"><h2>Well schematic · revision ${rev.revision_no}</h2>${programmeSchematic(data)}</div>`;
+  },
+};
+s1view('s1-pddp', (id) => revisionPage(PDDP_CFG, id), 's1-pddp');
+
+// ---------- 5. Approved mud programme ----------
+const MP_COLS = [
+  { k: 'hole_section', label: 'Hole section', w: 110 }, { k: 'mud_system', label: 'Mud system', w: 110 },
+  { k: 'start_md_m', label: 'From', q: 'depth', w: 80 }, { k: 'end_md_m', label: 'To', q: 'depth', w: 80 },
+  { k: 'mw_min_kgm3', label: 'MW min', q: 'mud_weight', w: 70 }, { k: 'mw_max_kgm3', label: 'MW max', q: 'mud_weight', w: 70 },
+  { k: 'pv_min_mpas', label: 'PV min', q: 'viscosity', w: 60 }, { k: 'pv_max_mpas', label: 'PV max', q: 'viscosity', w: 60 },
+  { k: 'yp_min_pa', label: 'YP min', q: 'stress', w: 60 }, { k: 'yp_max_pa', label: 'YP max', q: 'stress', w: 60 },
+  { k: 'gel10s_min_pa', label: 'Gel 10 s min', q: 'stress', w: 60 }, { k: 'gel10s_max_pa', label: 'Gel 10 s max', q: 'stress', w: 60 },
+  { k: 'gel10m_min_pa', label: 'Gel 10 min min', q: 'stress', w: 60 }, { k: 'gel10m_max_pa', label: 'Gel 10 min max', q: 'stress', w: 60 },
+  { k: 'api_fl_max_ml', label: 'API FL max', q: 'fluid_loss', w: 60 }, { k: 'hthp_fl_max_ml', label: 'HTHP FL max', q: 'fluid_loss', w: 60 },
+  { k: 'es_min_v', label: 'ES min', q: 'voltage', w: 60 }, { k: 'owr', label: 'OWR', w: 60 },
+  { k: 'calcium_min_mgl', label: 'Ca min', q: 'concentration_ion', w: 70 }, { k: 'calcium_max_mgl', label: 'Ca max', q: 'concentration_ion', w: 70 },
+  { k: 'chloride_min_mgl', label: 'Cl min', q: 'concentration_ion', w: 70 }, { k: 'chloride_max_mgl', label: 'Cl max', q: 'concentration_ion', w: 70 },
+  { k: 'total_solids_max_pct', label: 'Solids max', q: 'percent', w: 60 },
+  { k: 'recommended_treatments', label: 'Recommended treatments', w: 200 }, { k: 'contingency_treatments', label: 'Contingency treatments', w: 200 },
+  { k: 'operational_guidelines', label: 'Operational guidelines', w: 200 },
+];
+const MP_CFG = {
+  view: 's1-mudprog', title: 'Approved mud programme', crumb: 'Well management · Step 5', module: 'mudprog', rowsTitle: 'Intervals',
+  api: { list: 'listMudProgrammeRevisions', get: 'getMudProgramme', current: 'currentMudProgramme', create: 'createMudProgrammeRevision', save: 'saveMudProgrammeIntervals', approve: 'approveMudProgramme', del: 'deleteMudProgrammeDraft' },
+  cols: MP_COLS,
+  newRow: (rows = []) => { const last = rows[rows.length - 1]; return { source: 'manual', start_md_m: last ? last.end_md_m : 0, mud_system: last ? last.mud_system : null }; },
+  intro: 'Ranges such as 18-24, &lt;4 or &gt;500 are read from the file into minimum and maximum values. Treatments are split into separate instructions. Separate several treatments with a semicolon.',
+  below: async (rev, el) => {
+    const c = await call('compareProgrammes', S1.wellId);
+    if (!c.available) { el.innerHTML = `<div class="panel"><h2>Comparison with the drilling programme</h2><div class="empty">${c.pddp ? 'Add the mud programme to compare.' : 'Import the drilling programme (PDDP) to compare it with the mud programme.'}</div></div>`; return; }
+    el.innerHTML = `<div class="panel"><h2>Comparison with the drilling programme</h2><p class="hint">PDDP revision ${c.pddp.revision_no} (${esc(c.pddp.status)}) against mud programme revision ${c.mudprog.revision_no} (${esc(c.mudprog.status)}). Read-only: neither side is changed.</p>
+      <table class="data compact"><thead><tr><th>PDDP section</th><th>${uh('Depth', 'depth')}</th><th>PDDP mud</th><th class="num">${uh('PDDP MW', 'mud_weight')}</th><th>Mud programme interval</th><th>Mud system</th><th class="num">${uh('MW range', 'mud_weight')}</th><th>Flags</th></tr></thead><tbody>
+      ${c.rows.map((r) => `<tr class="${r.flags.length ? 'wrn' : ''}"><td>${esc(r.pddp.hole_section)}</td><td>${dv(r.pddp.start_md_m, 'depth', 0)}–${dv(r.pddp.td_md_m, 'depth', 0)}</td><td>${esc(r.pddp.mud_system || '')}</td><td class="num">${dv(r.pddp.mud_weight_kgm3, 'mud_weight')}</td>
+        <td>${r.mudprog ? esc(r.mudprog.hole_section) : '—'}</td><td>${r.mudprog ? esc(r.mudprog.mud_system || '') : ''}</td><td class="num">${r.mudprog ? `${dv(r.mudprog.mw_min_kgm3, 'mud_weight')}–${dv(r.mudprog.mw_max_kgm3, 'mud_weight')}` : ''}</td>
+        <td class="wrap">${r.flags.length ? r.flags.map((f) => `<div class="wrns">${esc(f)}</div>`).join('') : '<span class="tag extracted">matches</span>'}</td></tr>`).join('')}</tbody></table></div>`;
+  },
+};
+s1view('s1-mudprog', (id) => revisionPage(MP_CFG, id), 's1-mudprog');
+
+// ---------- 6. Planned directional survey ----------
+const SV_COLS = [
+  { k: 'md_m', label: 'MD', q: 'depth', w: 80 }, { k: 'inc_deg', label: 'Inc (deg)', type: 'number', w: 70 }, { k: 'azi_deg', label: 'Azi (deg)', type: 'number', w: 70 },
+  { k: 'tvd_m', label: 'TVD', q: 'depth', w: 80 }, { k: 'northing_m', label: 'N', q: 'depth', w: 80 }, { k: 'easting_m', label: 'E', q: 'depth', w: 80 },
+  { k: 'vs_m', label: 'VS', q: 'depth', w: 80 }, { k: 'dls_deg30m', label: 'DLS', q: 'dogleg', w: 60 },
+  { k: 'tvd_calc_m', label: 'TVD', q: 'depth', calc: true }, { k: 'northing_calc_m', label: 'N', q: 'depth', calc: true },
+  { k: 'easting_calc_m', label: 'E', q: 'depth', calc: true }, { k: 'vs_calc_m', label: 'VS', q: 'depth', calc: true },
+  { k: 'dls_calc_deg30m', label: 'DLS', q: 'dogleg', calc: true }, { k: 'build_calc_deg30m', label: 'Build', q: 'dogleg', calc: true },
+  { k: 'turn_calc_deg30m', label: 'Turn', q: 'dogleg', calc: true },
+];
+const SV_CFG = {
+  view: 's1-survey', title: 'Planned directional survey', crumb: 'Well management · Step 6', module: 'survey', rowsTitle: 'Survey stations',
+  api: { list: 'listSurveyRevisions', get: 'getSurvey', current: 'currentSurvey', create: 'createSurveyRevision', save: 'saveSurveyStations', approve: 'approveSurvey', del: 'deleteSurveyDraft' },
+  cols: SV_COLS,
+  header: [{ k: 'vs_azimuth_deg', label: 'Vertical section azimuth (deg)', type: 'number', help: 'Leave blank to use the direction to the last station.' }],
+  newRow: (rows = []) => { const last = rows[rows.length - 1]; return { source: 'manual', inc_deg: last ? last.inc_deg : 0, azi_deg: last ? last.azi_deg : 0 }; },
+  intro: 'Imported values are kept as given. TVD, coordinates, vertical section, dogleg, build and turn are recalculated by the minimum curvature method and shown separately in the <span class="tag calculated">calc</span> columns.',
+  viz: (rev, el) => {
+    const d = (v) => (blank(v) ? null : Units.fromCanonical(v, 'depth', uu('depth')));
+    const g = (v) => (blank(v) ? null : Units.fromCanonical(v, 'dogleg', uu('dogleg')));
+    const r = rev.rows;
+    const du = ul('depth');
+    const imp = r.some((x) => !blank(x.tvd_m));
+    el.innerHTML = `<div class="plots">
+      ${xyPlot({ title: 'Plan view', xLabel: `Easting (${du})`, yLabel: `Northing (${du})`, equal: true, series: [{ name: 'Calculated', color: '#0f6b5c', pts: r.map((x) => [d(x.easting_calc_m), d(x.northing_calc_m)]) }, ...(r.some((x) => !blank(x.northing_m)) ? [{ name: 'Imported', color: '#c2410c', dash: true, pts: r.map((x) => [d(x.easting_m), d(x.northing_m)]) }] : [])] })}
+      ${xyPlot({ title: 'Vertical section', xLabel: `Vertical section (${du})`, yLabel: `TVD (${du})`, invertY: true, series: [{ name: 'Calculated', color: '#0f6b5c', pts: r.map((x) => [d(x.vs_calc_m), d(x.tvd_calc_m)]) }, ...(imp && r.some((x) => !blank(x.vs_m)) ? [{ name: 'Imported', color: '#c2410c', dash: true, pts: r.map((x) => [d(x.vs_m), d(x.tvd_m)]) }] : [])] })}
+      ${xyPlot({ title: 'Inclination', xLabel: 'Inclination (deg)', yLabel: `MD (${du})`, invertY: true, series: [{ name: 'Inclination', color: '#2563eb', pts: r.map((x) => [x.inc_deg, d(x.md_m)]) }] })}
+      ${xyPlot({ title: 'Azimuth', xLabel: 'Azimuth (deg)', yLabel: `MD (${du})`, invertY: true, series: [{ name: 'Azimuth', color: '#7c3aed', pts: r.map((x) => [x.azi_deg, d(x.md_m)]) }] })}
+      ${xyPlot({ title: 'Dogleg severity', xLabel: `DLS (${ul('dogleg')})`, yLabel: `MD (${du})`, invertY: true, series: [{ name: 'Calculated', color: '#0f6b5c', pts: r.map((x) => [g(x.dls_calc_deg30m), d(x.md_m)]) }, ...(r.some((x) => !blank(x.dls_deg30m)) ? [{ name: 'Imported', color: '#c2410c', dash: true, pts: r.map((x) => [g(x.dls_deg30m), d(x.md_m)]) }] : [])] })}
+    </div>`;
+  },
+  below: (rev, el) => naPanel('survey', el, 'a vertical well with no directional plan'),
+};
+s1view('s1-survey', (id) => revisionPage(SV_CFG, id), 's1-survey');
+
+// ---------- 10. Formations ----------
+let LITHS = [];
+const FM_COLS = () => [
+  { k: 'formation_code', label: 'ID', w: 60 }, { k: 'name', label: 'Formation', w: 130 },
+  { k: 'top_md_m', label: 'Top', q: 'depth', w: 80 }, { k: 'base_md_m', label: 'Base', q: 'depth', w: 80 },
+  { k: 'thickness_m', label: 'Thickness', q: 'depth', calc: true },
+  { k: 'lithology_id', label: 'Lithology', type: 'select', options: LITHS.map((l) => [l.id, l.name]), w: 120 },
+  { k: 'lithology_text', label: 'Lithology as given', w: 120 }, { k: 'description', label: 'Geological description', w: 180 },
+  { k: 'challenges', label: 'Expected drilling challenges', w: 180 }, { k: 'expected_mud_system', label: 'Expected mud system', w: 120 },
+  { k: 'remarks', label: 'Remarks', w: 160 },
+];
+const FM_CFG = {
+  view: 's1-formations', title: 'Formation database', crumb: 'Well management · Step 10', module: 'formations', rowsTitle: 'Formations',
+  api: { list: 'listFormationRevisions', get: 'getFormationSet', current: 'currentFormationSet', create: 'createFormationRevision', save: 'saveFormations', approve: 'approveFormations', del: 'deleteFormationDraft' },
+  get cols() { return FM_COLS(); },
+  newRow: (rows = []) => { const last = rows[rows.length - 1]; return { source: 'manual', top_md_m: last ? last.base_md_m : null }; },
+  intro: 'Three ways in: extract from the imported PDDP, import formation tops from Excel, or enter them here. A missing base is taken from the next formation top.',
+  viz: (rev, el) => {
+    el.innerHTML = `<div class="split wide-left"><div class="panel"><h2>Formation column · revision ${rev.revision_no}</h2>${formationColumn(rev.rows)}</div>
+      <div class="panel"><h2>Lithology legend</h2>${lithLegend(LITHS)}${can('edit') ? '<button class="btn sm" id="liths" style="margin-top:10px">Edit lithologies</button>' : ''}</div></div>`;
+    if ($('#liths', el)) $('#liths', el).onclick = lithDialog;
+  },
+};
+async function lithDialog() {
+  const list = await call('listLithologies');
+  const pats = ['solid', 'dots', 'dash', 'dotdash', 'brick', 'brick-slant', 'brick-dash', 'hatch', 'cross', 'circles', 'v'];
+  const row = (l = {}) => `<tr data-id="${l.id || ''}"><td><input data-k="name" value="${esc(l.name || '')}"></td><td><input data-k="color" type="color" value="${esc(l.color || '#cccccc')}" style="width:60px;padding:0"></td><td><select data-k="pattern">${opt(pats, l.pattern || 'solid')}</select></td></tr>`;
+  openModal({
+    title: 'Lithologies', size: 'small',
+    body: `<table class="edit compact" id="lt"><thead><tr><th>Name</th><th>Colour</th><th>Pattern</th></tr></thead><tbody>${list.map(row).join('')}${row()}</tbody></table>`,
+    buttons: [{ label: 'Cancel' }, {
+      label: 'Save', cls: 'primary',
+      onClick: async (m) => {
+        for (const tr of $$('#lt tbody tr', m.body)) {
+          const v = readFields(tr); const id = Number(tr.dataset.id) || null;
+          const before = list.find((l) => l.id === id);
+          if (!v.name) continue;
+          if (before && before.name === v.name && before.color === v.color && before.pattern === v.pattern) continue;
+          await call('saveLithology', { id, ...v });
+        }
+        toast('Lithologies saved'); go('s1-formations');
+      },
+    }],
+  });
+}
+s1view('s1-formations', async (id) => {
+  LITHS = await call('listLithologies');
+  const rev = await revisionPage(FM_CFG, id);
+  const bar = $('#s1body .toolbar');
+  if (!bar || !can('edit')) return;
+  bar.insertAdjacentHTML('beforeend', '<button class="btn" id="extract">Extract from PDDP</button>');
+  $('#extract').onclick = async () => {
+    const ex = await call('extractFormationsFromPddp', S1.wellId);
+    openModal({
+      title: 'Formations found in the drilling programme', size: 'medium',
+      body: `<div class="notice ${ex.approximate ? 'warn' : 'info'}">${esc(ex.source)}.${ex.approximate ? ' Depths come from the hole sections, so check them against the geological prognosis.' : ''}</div>
+        ${dataTable([{ k: 'name', label: 'Formation' }, { k: 'top_md_m', label: 'Top', q: 'depth' }, { k: 'base_md_m', label: 'Base', q: 'depth' }, { k: 'lithology_text', label: 'Lithology' }, { k: 'remarks', label: 'Remarks', cls: 'wrap' }], ex.rows, { cls: 'data compact' })}
+        <p class="hint">These rows go into a new draft revision for you to check and complete. Nothing is approved automatically.</p>`,
+      buttons: [{ label: 'Cancel' }, {
+        label: 'Create draft from these', cls: 'primary',
+        onClick: async () => {
+          const draft = (await call('listFormationRevisions', S1.wellId)).find((r) => r.status === 'Draft');
+          const newId = draft ? draft.id : await call('createFormationRevision', S1.wellId, { source: 'extracted', title: ex.source });
+          if (draft && !confirm(`Replace the rows of draft revision ${draft.revision_no} with the extracted formations?`)) return false;
+          await call('saveFormations', newId, ex.rows);
+          toast('Draft created from the PDDP'); go('s1-formations', newId);
+          return true;
+        },
+      }],
+    });
+  };
+  void rev;
+}, 's1-formations');

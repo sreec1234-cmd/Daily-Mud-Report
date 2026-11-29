@@ -50,7 +50,7 @@ const methods = {
         add(prog.status === 'Approved', `Programme revision ${prog.revision_no} is approved`);
         const missing = secs.filter((s) => !isNum(s.hole_size_mm) || !isNum(s.td_md_m));
         add(missing.length === 0, missing.length ? `${missing.length} sections are missing hole size or section TD` : 'Every section has hole size and TD');
-        for (const i of checkIntervals(secs, { top: 'start_md_m', base: 'td_md_m', label: 'Section', name: (r) => r.hole_section })) add(false, i.message, i.severity);
+        for (const i of checkIntervals(secs, { top: 'start_md_m', base: 'td_md_m', label: 'Section', name: (r) => r.hole_section, depth: this._fmtDepth(wellId) })) add(false, i.message, i.severity);
         const w2 = w.planned_td_m;
         if (isNum(w2) && secs.length) {
           const deepest = Math.max(...secs.map((s) => Number(s.td_md_m) || 0));
@@ -77,7 +77,7 @@ const methods = {
         const st = this._all('SELECT * FROM survey_stations WHERE survey_id = ? ORDER BY seq', [sv.id]);
         add(st.length >= 2, `Survey has at least 2 stations (${st.length})`);
         add(sv.status === 'Approved', `Survey revision ${sv.revision_no} is approved`);
-        const iss = checkSurvey(st);
+        const iss = checkSurvey(st, { depth: this._fmtDepth(wellId) });
         add(iss.filter((x) => x.severity === 'error').length === 0, iss.length ? `${iss.length} station problems found` : 'Stations are in MD order with valid inclination and azimuth');
         iss.slice(0, 10).forEach((x) => add(false, x.message, x.severity));
         return { hasData: true, checks };
@@ -118,7 +118,7 @@ const methods = {
         const f = this._all('SELECT * FROM formations WHERE set_id = ? ORDER BY top_md_m', [set.id]);
         add(f.length > 0, `Formations are defined (${f.length})`);
         add(set.status === 'Approved', `Formation revision ${set.revision_no} is approved`);
-        for (const i of checkIntervals(f, { top: 'top_md_m', base: 'base_md_m', label: 'Formation', name: (r) => r.name })) add(false, i.message, i.severity);
+        for (const i of checkIntervals(f, { top: 'top_md_m', base: 'base_md_m', label: 'Formation', name: (r) => r.name, depth: this._fmtDepth(wellId) })) add(false, i.message, i.severity);
         return { hasData: true, checks };
       }
       case 'units': {

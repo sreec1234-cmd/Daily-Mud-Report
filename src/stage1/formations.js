@@ -38,9 +38,9 @@ function normalise(db, rows) {
 
 const rev = revisioned({
   module: 'formations', table: 'formation_sets', childTable: 'formations', fk: 'set_id', cols: COLS, order: 'top_md_m, sort', label: 'formation set',
-  prepareRows(rows) {
+  prepareRows(rows, h) {
     const out = normalise(this, rows);
-    const errs = checkIntervals(out, { top: 'top_md_m', base: 'base_md_m', label: 'Formation', name: (r) => r.name }).filter((x) => x.severity === 'error');
+    const errs = checkIntervals(out, { top: 'top_md_m', base: 'base_md_m', label: 'Formation', name: (r) => r.name, depth: this._fmtDepth(h.well_id) }).filter((x) => x.severity === 'error');
     if (errs.length) throw new Error(errs.map((e) => e.message).join(' '));
     return out;
   },
@@ -64,7 +64,7 @@ const methods = {
     if (!s) return s;
     const lith = Object.fromEntries(this.listLithologies().map((l) => [l.id, l]));
     s.rows.forEach((r) => { const l = lith[r.lithology_id]; r.color = l ? l.color : '#cccccc'; r.pattern = l ? l.pattern : 'solid'; });
-    s.issues = checkIntervals(s.rows, { top: 'top_md_m', base: 'base_md_m', label: 'Formation', name: (r) => r.name });
+    s.issues = checkIntervals(s.rows, { top: 'top_md_m', base: 'base_md_m', label: 'Formation', name: (r) => r.name, depth: this._fmtDepth(s.well_id) });
     return s;
   },
   createFormationRevision(wellId, opts = {}) { return rev.create.call(this, wellId, opts); },
@@ -109,9 +109,9 @@ const importSpecs = {
       { formation_code: 'F02', name: 'Lower Fars', top_md_m: 650, base_md_m: 1400, lithology_text: 'Shale', challenges: 'Reactive clays' },
       { formation_code: 'F03', name: 'Rus', top_md_m: 2900, base_md_m: 3350, lithology_text: 'Anhydrite', challenges: 'Total losses possible' },
     ],
-    validate(records) {
+    validate(records, ctx) {
       const ok = records.filter((r) => !r._errors.length).sort((a, b) => a.top_md_m - b.top_md_m);
-      for (const i of checkIntervals(ok, { top: 'top_md_m', base: 'base_md_m', label: 'Formation', name: (r) => `${r.name} (row ${r._row})` })) {
+      for (const i of checkIntervals(ok, { top: 'top_md_m', base: 'base_md_m', label: 'Formation', name: (r) => `${r.name} (row ${r._row})`, depth: this._fmtDepth(ctx && ctx.wellId) })) {
         if (ok[i.index]) (i.severity === 'error' ? ok[i.index]._errors : ok[i.index]._warnings).push({ type: 'depth', message: i.message });
       }
       return [];

@@ -41,6 +41,9 @@ const methods = {
         if (n >= MAX_SHAKERS) throw new Error(`A well can have at most ${MAX_SHAKERS} shale shakers.`);
       }
       const screens = (s.screens || []).filter((x) => !isBlank(x.mesh) || !isBlank(x.api_number) || !isBlank(x.opening_um));
+      if (!isBlank(s.number_of_screens) && !(Number.isInteger(Number(s.number_of_screens)) && Number(s.number_of_screens) >= 0 && Number(s.number_of_screens) <= 12)) {
+        throw new Error('Number of screens must be a whole number from 0 to 12.');
+      }
       if (!isBlank(s.number_of_screens) && Number(s.number_of_screens) < screens.length) throw new Error('More screens are listed than the number of screen decks.');
       const id = eq.saveRow(this, { table: 'shale_shakers', module: 'solids', wellId, row: { ...s, rated_capacity_m3min: num(s.rated_capacity_m3min), status: s.status || 'Active' }, cols: SHAKER_COLS, codeCol: 'shaker_code', label: 'Shaker' });
       this._run('DELETE FROM shaker_screens WHERE shaker_id = ?', [id]);

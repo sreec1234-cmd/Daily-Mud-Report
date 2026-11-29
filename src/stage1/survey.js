@@ -34,9 +34,9 @@ function recalc(db, surveyId) {
 
 const rev = revisioned({
   module: 'survey', table: 'directional_surveys', childTable: 'survey_stations', fk: 'survey_id', cols: COLS, order: 'seq', label: 'survey',
-  prepareRows(rows) {
+  prepareRows(rows, h) {
     const out = rows.map((r, i) => ({ ...r, seq: i + 1, source: r.source || 'manual' }));
-    const errs = checkSurvey(out).filter((x) => x.severity === 'error');
+    const errs = checkSurvey(out, { depth: this._fmtDepth(h.well_id) }).filter((x) => x.severity === 'error');
     if (errs.length) throw new Error(errs.slice(0, 5).map((e) => e.message).join(' '));
     return out;
   },
@@ -49,11 +49,12 @@ const methods = {
   currentSurvey(wellId) { return this._surveyOut(rev.current.call(this, wellId)); },
   _surveyOut(s) {
     if (!s) return s;
-    s.issues = checkSurvey(s.rows);
+    s.issues = checkSurvey(s.rows, { depth: this._fmtDepth(s.well_id) });
     // Where the file gave TVD / coordinates, show how far the recalculation differs.
+    const depth = this._fmtDepth(s.well_id);
     s.rows.forEach((r) => {
       r.tvd_diff_m = isNum(r.tvd_m) && isNum(r.tvd_calc_m) ? r.tvd_m - r.tvd_calc_m : null;
-      if (r.tvd_diff_m !== null && Math.abs(r.tvd_diff_m) > 1) s.issues.push({ severity: 'warning', message: `MD ${Math.round(r.md_m * 10) / 10} m: imported TVD differs from the minimum-curvature TVD by ${Math.round(r.tvd_diff_m * 100) / 100} m.` });
+      if (r.tvd_diff_m !== null && Math.abs(r.tvd_diff_m) > 1) s.issues.push({ severity: 'warning', message: `MD ${depth(r.md_m)}: imported TVD differs from the minimum-curvature TVD by ${depth(r.tvd_diff_m)}.` });
     });
     return s;
   },
@@ -77,8 +78,8 @@ const importSpecs = {
       { md_m: 3500, inc_deg: 15, azi_deg: 45 },
       { md_m: 4000, inc_deg: 30, azi_deg: 45 },
     ],
-    validate(records) {
-      for (const i of checkSurvey(records)) if (records[i.index]) (i.severity === 'error' ? records[i.index]._errors : records[i.index]._warnings).push({ type: 'survey', message: i.message });
+    validate(records, ctx) {
+      for (const i of checkSurvey(records, { depth: this._fmtDepth(ctx && ctx.wellId) })) if (records[i.index]) (i.severity === 'error' ? records[i.index]._errors : records[i.index]._warnings).push({ type: 'survey', message: i.message });
       return [];
     },
     commit(rows, ctx) {

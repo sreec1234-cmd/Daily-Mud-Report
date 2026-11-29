@@ -119,12 +119,12 @@ const importSpecs = {
       { hole_section: '17-1/2"', mud_system: 'Spud mud', start_md_m: 0, end_md_m: 1500, mw_min: 8.8, mw_max: 9.4, pv: '8-15', yp: '15-25', gel10s: '5-10', api_fl: 'N/C', total_solids: '<8', recommended_treatments: 'Pre-hydrate bentonite 25 ppb; Lime for pH 9.5-10' },
       { hole_section: '12-1/4"', mud_system: 'OBM', start_md_m: 1500, end_md_m: 6200, mw_min: 11.0, mw_max: 11.8, pv: '18-28', yp: '12-20', gel10s: '6-10', gel10m: '10-18', hthp_fl: '<4', es: '>500', owr: '80/20', calcium: '', chloride: '', total_solids: '<18', recommended_treatments: 'Maintain excess lime 3-5 ppb', contingency_treatments: 'LCM pill 30-50 ppb for seepage losses', operational_guidelines: 'Run 4 shakers with API 170 screens' },
     ],
-    validate(records) {
+    validate(records, ctx) {
       for (const r of records) {
         if (isNum(r.mw_min) && isNum(r.mw_max) && r.mw_min > r.mw_max) r._errors.push({ type: 'range', message: 'Mud weight minimum is above maximum' });
       }
       const ok = records.filter((r) => !r._errors.length && isNum(r.start_md_m));
-      for (const i of checkIntervals(ok, { top: 'start_md_m', base: 'end_md_m', label: 'Interval', name: (r) => `${r.hole_section} (row ${r._row})` })) {
+      for (const i of checkIntervals(ok, { top: 'start_md_m', base: 'end_md_m', label: 'Interval', name: (r) => `${r.hole_section} (row ${r._row})`, depth: this._fmtDepth(ctx && ctx.wellId) })) {
         if (ok[i.index]) (i.severity === 'error' ? ok[i.index]._errors : ok[i.index]._warnings).push({ type: 'depth', message: i.message });
       }
       return [];

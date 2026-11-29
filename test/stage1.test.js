@@ -315,6 +315,7 @@ test('Stage 1 acceptance workflow: create, import, configure, validate, approve,
   assert.equal(db.listPumps(wellId).totals.active, 1);
   for (let i = 1; i <= 10; i++) db.saveShaker(wellId, { shaker_code: `SHK-${i}`, name: `Shaker ${i}`, screens: [{ mesh: '170', api_number: 'API 170' }], number_of_screens: 4 });
   assert.throws(() => db.saveShaker(wellId, { shaker_code: 'SHK-11', name: 'Eleventh' }), /at most 10/);
+  assert.throws(() => db.saveShaker(wellId, { id: db.listSolids(wellId).shakers[0].id, shaker_code: 'SHK-1', name: 'Shaker 1', number_of_screens: 3170 }), /0 to 12/);
   assert.throws(() => db._run("INSERT INTO shale_shakers(well_id, shaker_code, name) VALUES (?, 'X', 'X')", [wellId]), /at most 10/);
   assert.equal(db.listSolids(wellId).shakers[0].screens.length, 4);
   db.saveSolidsEquipment(wellId, { category: 'Centrifuge', name: 'HS centrifuge', units: 2, rated_capacity_m3min: 0.3 });
