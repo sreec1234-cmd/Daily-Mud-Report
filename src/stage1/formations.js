@@ -80,7 +80,7 @@ const methods = {
     const h = this._get('SELECT extracted_formations FROM drilling_programmes WHERE id = ?', [p.id]);
     if (h && h.extracted_formations) {
       const ex = JSON.parse(h.extracted_formations);
-      return { source: `Formation tops sheet "${ex.sheet}" in the PDDP workbook`, programme_revision: p.revision_no, approximate: false, rows: ex.rows.map((r) => ({ ...r, source: 'extracted' })) };
+      return { source: ex.source || `Formation tops sheet "${ex.sheet}" in the PDDP workbook`, programme_revision: p.revision_no, approximate: false, rows: ex.rows.map((r) => ({ ...r, source: 'extracted' })) };
     }
     const rows = [];
     for (const s of p.rows) {
@@ -101,6 +101,7 @@ const importSpecs = {
     title: 'Formation and Lithology',
     sheetName: 'Formations',
     fields: FIELDS,
+    extract: (doc) => require('../services/extract').formationsForImport(doc),
     keyFields: ['name', 'top_md_m'],
     recordLabel: 'Formation',
     wellScoped: true,

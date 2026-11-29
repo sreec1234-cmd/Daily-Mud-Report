@@ -130,7 +130,7 @@ per 30 m.
 ## Import engine (src/services/importer.js, src/stage1/imports.js)
 
 1. `importStart(module, wellId, {name, bytes})` reads the workbook (ExcelJS for .xlsx, own parser for .csv; .xls is
-   refused with a message), keeps the file bytes in the session, detects the header row (best score of matched
+   refused with a message) or a PDF (see Programme documents below), keeps the file bytes in the session, detects the header row (best score of matched
    synonyms in the first 20 rows), maps columns by synonyms and guesses units from header text.
 2. `importSheetSetup` / `importPreview` rebuild records with the chosen sheet, header row, mapping, units and cell
    edits. Each record is typed (number, integer, date, enum, range), converted to canonical units with the original
@@ -140,6 +140,31 @@ per 30 m.
    failed batch. The original file is copied to `<database folder>/imports/<Well ID>/` with its SHA-256.
 4. `undoImport(batchId)` reverses a batch (removes the rows it added, restores the values it changed) unless its
    data has been approved since.
+
+### Programme documents (src/services/document.js, src/services/extract.js)
+
+`readDocument(name, bytes)` returns `{kind: 'pdf'|'excel'|'csv', sheets, doc}`. A PDF is read with pdfjs-dist
+(legacy build, `isEvalSupported: false`): text items are grouped into lines by baseline, text drawn twice for bold is
+removed, and each page becomes a block of lines with cells `{text, x0, x1}`. A worksheet becomes the same kind of block,
+with merged cells kept as spans. A PDF with fewer than 20 characters of text is refused as scanned.
+
+`findTables(doc, spec)` finds tables in the blocks: a header of up to 7 lines (2 for a worksheet) is matched against the
+spec's column patterns, a larger-font title above it is dropped, spanning header titles are added to every column they
+cover, data cells go to the column they overlap (nearest centre in a PDF, the titled column to the left in a sheet),
+wrapped lines are attached to the nearest row, and a repeated header on the next page continues the table.
+
+Each module with a document reader has `extract(doc)` in its import spec (`pddp`, `mudprog`, `formations`). The
+extractor turns the tables it finds into a sheet whose headers are the module's own field labels with the document's
+units (for example "Planned Section TD (ft)"), so mapping, unit conversion, validation, correction, commit and undo are
+the same code as for Excel. `importStart` puts extracted sheets first, keeps the original sheets for manual mapping,
+returns `kind` and `extraction: {notes, sheets}`, and refuses a PDF for a module without a reader or a PDF in which no
+table was found. `importSpecsList` reports `pdf: true` for the modules that read PDFs.
+
+PDDP rules: sections come from the hole-size table when it has depths (at least 2 rows; logging, sampling and coring
+tables are skipped), otherwise from the casing setting depths (tie-backs skipped). A missing hole size is the smallest
+listed hole size larger than the casing OD + 0.5 in, with a note in the remarks. The section mud weight is the highest
+formation mud weight in the section; the mud system comes from the formation mud types or the mud type table. The
+formation tops found in the PDDP are kept with the import, so **Extract from PDDP** uses the document's own table.
 
 Templates (`importTemplate`) list every field, mark mandatory ones, give the accepted units and include example
 rows; every template imports with no rejected rows (checked by the UI test).

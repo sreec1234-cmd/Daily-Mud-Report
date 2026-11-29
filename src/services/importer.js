@@ -43,20 +43,45 @@ async function readWorkbook(name, bytes) {
   const ext = String(name).toLowerCase().split('.').pop();
   if (ext === 'csv' || ext === 'txt') return [{ name: 'CSV', rows: parseCsv(buf.toString('utf8').replace(/^﻿/, '')) }];
   if (ext === 'xls') throw new Error('Old .xls files are not supported. Open the file in Excel and save it as .xlsx, then import again.');
-  if (ext !== 'xlsx' && ext !== 'xlsm') throw new Error('Pick an Excel .xlsx or .csv file.');
+  if (ext !== 'xlsx' && ext !== 'xlsm') throw new Error('Pick an Excel (.xlsx, .csv) or PDF file.');
   const wb = new ExcelJS.Workbook();
   try { await wb.xlsx.load(buf); } catch (err) { throw new Error(`This file could not be read as Excel: ${err.message}`); }
   return wb.worksheets.filter((ws) => ws.state !== 'veryHidden').map((ws) => {
     const rows = [];
     // Merged cells: ExcelJS repeats the master value into merged cells, which suits programme tables.
+    // The merge ranges are also kept (spans / covered) so documents can be read as laid out.
+    const spans = new Map(); const covered = new Set();
     ws.eachRow({ includeEmpty: true }, (r, n) => {
       const vals = [];
-      for (let c = 1; c <= ws.columnCount; c++) vals.push(cellValue(r.getCell(c).value));
+      for (let c = 1; c <= ws.columnCount; c++) {
+        const cell = r.getCell(c);
+        vals.push(cellValue(cell.value));
+        if (cell.isMerged && cell.master && cell.master.address !== cell.address) {
+          covered.add(`${n - 1}:${c - 1}`);
+          if (cell.master.row === n) spans.set(`${n - 1}:${cell.master.col - 1}`, c - cell.master.col + 1);
+        }
+      }
       rows[n - 1] = vals;
     });
     for (let i = 0; i < rows.length; i++) if (!rows[i]) rows[i] = [];
-    return { name: ws.name, rows };
+    return { name: ws.name, rows, spans, covered };
   });
+}
+
+// Excel, CSV or PDF. Returns { kind, sheets, doc } where doc is the layout model used to find tables.
+async function readDocument(name, bytes) {
+  const ext = String(name).toLowerCase().split('.').pop();
+  if (ext === 'pdf') {
+    const Doc = require('./document');
+    if (Buffer.from(bytes).length > MAX_BYTES) throw new Error('File is larger than 25 MB.');
+    const doc = await Doc.readPdf(bytes);
+    if (doc.chars < 20) throw new Error('This PDF has no readable text: it looks like a scanned image. Import the Excel version, or a PDF saved from the original document (not scanned).');
+    const sheets = doc.blocks.map((b) => ({ name: b.name, rows: Doc.blockToRows(b) }));
+    return { kind: 'pdf', sheets, doc };
+  }
+  const sheets = await readWorkbook(name, bytes);
+  const Doc = require('./document');
+  return { kind: ext === 'csv' || ext === 'txt' ? 'csv' : 'excel', sheets, doc: { kind: 'excel', blocks: sheets.map(Doc.sheetToBlock) } };
 }
 
 // ---------- mapping ----------
@@ -285,4 +310,4 @@ async function errorReportWorkbook({ title, fields, rejected, summary }) {
   return new Uint8Array(await wb.xlsx.writeBuffer());
 }
 
-module.exports = { readWorkbook, detectHeaderRow, autoMap, autoUnits, buildRecords, markDuplicates, summarize, templateWorkbook, errorReportWorkbook, cellValue, parseNumber, toDate, norm };
+module.exports = { readWorkbook, readDocument, detectHeaderRow, autoMap, autoUnits, buildRecords, markDuplicates, summarize, templateWorkbook, errorReportWorkbook, cellValue, parseNumber, toDate, norm };

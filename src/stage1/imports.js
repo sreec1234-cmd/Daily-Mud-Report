@@ -20,14 +20,14 @@ function specs() {
 }
 function specOrThrow(module) {
   const s = specs()[module];
-  if (!s) throw new Error(`No Excel import for ${module}.`);
+  if (!s) throw new Error(`No import for ${module}.`);
   return s;
 }
 const publicFields = (spec) => spec.fields.map(({ key, label, type, required, quantity, options, help }) => ({ key, label, type, required: !!required, quantity, options, help }));
 
 const methods = {
   importSpecsList() {
-    return Object.entries(specs()).map(([module, s]) => ({ module, title: s.title, wellScoped: !!s.wellScoped, fields: publicFields(s) }));
+    return Object.entries(specs()).map(([module, s]) => ({ module, title: s.title, wellScoped: !!s.wellScoped, pdf: !!s.extract, fields: publicFields(s) }));
   },
 
   async importStart(module, wellId, file) {
@@ -38,8 +38,19 @@ const methods = {
       if (w.archived_at) throw new Error('This well is archived.');
     }
     if (!file || !file.bytes || !file.name) throw new Error('No file received.');
-    const sheets = await engine.readWorkbook(file.name, file.bytes);
+    const isPdf = /\.pdf$/i.test(file.name);
+    if (isPdf && !spec.extract) throw new Error(`${spec.title} can be imported from Excel only. Use the Excel template.`);
+    const read = await engine.readDocument(file.name, file.bytes);
+    let sheets = read.sheets;
     if (!sheets.length) throw new Error('The workbook has no worksheets.');
+    // Programme documents: tables found in the layout (casing programme, formation tops, interval
+    // properties) are offered first as ready-mapped sheets; the original sheets or pages stay available.
+    let extraction = null;
+    if (spec.extract) {
+      try { extraction = spec.extract(read.doc); } catch (err) { extraction = { sheets: [], notes: [`The document could not be read automatically: ${err.message}`] }; }
+      if (extraction && extraction.sheets.length) sheets = [...extraction.sheets, ...sheets];
+      else if (isPdf) throw new Error(`No ${spec.title.toLowerCase()} tables were found in this PDF. ${extraction && extraction.notes.length ? extraction.notes.join(' ') : ''} Import the Excel version or the template instead.`.trim());
+    }
     const token = crypto.randomBytes(12).toString('hex');
     if (!this._importSessions) this._importSessions = new Map();
     // Drop sessions older than 2 hours.
@@ -49,8 +60,8 @@ const methods = {
       const map = engine.autoMap(sh.rows[hr] || [], spec.fields);
       return { sh, hr, hits: Object.values(map).filter((v) => v !== null).length };
     });
-    const best = scored.reduce((a, b) => (b.hits > a.hits ? b : a));
-    this._importSessions.set(token, { module, wellId: wellId || null, name: file.name, bytes: Buffer.from(file.bytes), sheets, started: Date.now() });
+    const best = scored.find((x) => x.sh.extracted) || scored.reduce((a, b) => (b.hits > a.hits ? b : a));
+    this._importSessions.set(token, { module, wellId: wellId || null, name: file.name, bytes: Buffer.from(file.bytes), sheets, kind: read.kind, extraction, started: Date.now() });
     const defaults = this.wellUnits(wellId || null).units;
     return {
       token,
@@ -59,7 +70,9 @@ const methods = {
       file: file.name,
       fields: publicFields(spec),
       unitChoices: Object.fromEntries(spec.fields.filter((f) => f.quantity).map((f) => [f.key, Object.keys(Units.QUANTITIES[f.quantity].units)])),
-      sheets: scored.map(({ sh, hits }) => ({ name: sh.name, rows: sh.rows.length, matched: hits })),
+      kind: read.kind,
+      extraction: extraction ? { notes: extraction.notes, sheets: extraction.sheets.map((x) => x.name) } : null,
+      sheets: scored.map(({ sh, hits }) => ({ name: sh.name, rows: sh.rows.length, matched: hits, extracted: !!sh.extracted })),
       ...this._sheetSetup(spec, best.sh, best.hr, defaults),
     };
   },
@@ -141,7 +154,7 @@ const methods = {
       return this._tx(() => {
         const fileId = this._storeImportFile(s, sha);
         const batchId = this._insertBatch({ ...baseBatch, file_id: fileId, status: 'committed' });
-        const res = spec.commit.call(this, valid, { ...ctx, batchId, fileId, file: s.name, sheets: s.sheets });
+        const res = spec.commit.call(this, valid, { ...ctx, batchId, fileId, file: s.name, sheets: s.sheets, sheet: ev.sh, extraction: s.extraction });
         this._run('UPDATE import_batches SET imported_records = ?, updated_records = ?, target_table = ?, target_id = ?, undo_data = ? WHERE id = ?',
           [res.imported || 0, res.updated || 0, res.target_table || null, res.target_id || null, res.undo ? JSON.stringify(res.undo) : null, batchId]);
         for (const r of records.filter((x) => x._errors.length)) {

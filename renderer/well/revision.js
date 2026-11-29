@@ -46,7 +46,7 @@ async function revisionPage(cfg, revId) {
       ${rev ? `${pill(rev.status)} ${tag(rev.source)} <span class="muted">${who}</span>` : ''}
       <span class="spacer"></span>
       <button class="btn" id="tpl">Download template</button>
-      ${can('edit') ? '<button class="btn" id="imp">Import from Excel</button>' : ''}
+      ${can('edit') ? `<button class="btn" id="imp">${(await importAcceptsPdf(cfg.module)) ? 'Import from Excel or PDF' : 'Import from Excel'}</button>` : ''}
       ${can('edit') && !revs.some((r) => r.status === 'Draft') ? `<button class="btn" id="newRev">${rev ? 'New revision from this' : 'Enter manually'}</button>` : ''}
       ${draft && can('edit') && cfg.api.del ? '<button class="btn danger" id="delRev">Delete draft</button>' : ''}
       ${draft && can('approve') ? '<button class="btn primary" id="appRev">Approve revision</button>' : ''}

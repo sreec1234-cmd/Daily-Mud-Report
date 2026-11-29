@@ -57,12 +57,14 @@ after a restart. Pick another well in the **Well** bar at the top of any step.
 If you change data on an approved well, the step goes back to **Validation required** and the
 setup must be approved again. Approved data is never changed without a new approval.
 
-## Importing from Excel
+## Importing from Excel or PDF
 
-Every import step has **Download template** and **Import from Excel**.
+Every import step has **Download template** and **Import from Excel**. The drilling programme (PDDP), the mud
+programme and the formation database also accept a PDF, so their button reads **Import from Excel or PDF**.
 
-1. **Choose file.** Drop an `.xlsx` or `.csv` file, or click to pick one. Old `.xls` files must be saved
-   as `.xlsx` in Excel first.
+1. **Choose file.** For the PDDP, mud programme and formations, pick **Excel file** or **PDF document** first
+   (the drop area takes either). Drop an `.xlsx`, `.csv` or `.pdf` file, or click to pick one. Old `.xls` files
+   must be saved as `.xlsx` in Excel first.
 2. **Map columns.** The program finds the sheet and the header row and matches columns by name. Change
    any mapping, pick the unit of each numeric column (it is guessed from the header, for example
    "MW (ppg)"), or choose another sheet or header row.
@@ -73,6 +75,33 @@ Every import step has **Download template** and **Import from Excel**.
 
 The original file is stored with the import. **Import history** on each screen lists every import with its
 error report, and an import that has not been approved yet can be **undone**.
+
+### Reading a programme document
+
+A PDDP or mud programme does not have to follow the template. The program reads the document's own tables, whether
+it is a PDF or a workbook laid out like the printed programme:
+
+- **PDDP**: the hole-size table (section, size, from, to), the casing table (size, weight, grade, setting depth,
+  formation) and the formation tops table (MD, TVD, mud weight, mud type). Each hole section gets its start and TD,
+  the casing set in it, the highest planned mud weight and the mud type of the formations it crosses. Tables that
+  continue on the next page are joined. A workbook with several programmes (for example pilot and horizontal) gives
+  one choice per sheet in **Table or page**.
+- **Mud programme**: each interval heading (for example `12¼" Hole Interval - OBM 95/5`) with its properties table
+  (MW, PV, YP, gels, API and HTHP fluid loss, ES, OWR, chlorides, calcium, pH, MBT, LGS and others).
+- **Formations**: the formation tops table of a PDDP or mud programme.
+
+Step 2 then shows **Read from the PDF** (or **Read from the workbook**) with what was found, and the table that was
+read is selected. Everything after that is the same as an Excel import: check the mapping and units, correct any
+cell, and the revision is created as a draft for review and approval.
+
+Things to check before approving:
+
+- When a casing table gives no hole size, the program uses the next larger hole size listed in the document and
+  says so in the section's remarks. If nothing fits, the hole size is left blank for you to fill in.
+- Wrapped names are joined from the lines around them; check long formation names.
+- A scanned PDF (a picture of the pages, with no text) cannot be read. The program says so; import the Excel
+  version or type the data in.
+- Other modules (inventory, OBM, survey) import from Excel only.
 
 Ranges in the mud programme can be written as `18-24`, `<4`, `>500`, `max 4` or a single value.
 `N/C` (no control) and `N/A` are read as no limit.

@@ -111,6 +111,8 @@ const importSpecs = {
   mudprog: {
     title: 'Approved Mud Programme',
     sheetName: 'Mud Programme',
+    // PDF or Excel mud programmes laid out per hole interval ("12¼" Hole Interval - OBM 95/5").
+    extract: (doc) => require('../services/extract').mudprogForImport(doc),
     fields: FIELDS,
     keyFields: ['hole_section', 'mud_system'],
     recordLabel: 'Interval',

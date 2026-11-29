@@ -1,11 +1,21 @@
 'use strict';
 /* global $, $$, esc, toast, call, openModal, opt, downloadBytes, Units, S1 */
-// Reusable Excel import wizard: 1 file → 2 sheet and column mapping → 3 preview and corrections → 4 result.
+// Reusable import wizard: 1 file (Excel, CSV or, for programme documents, PDF) → 2 sheet and column mapping
+// → 3 preview and corrections → 4 result.
 
 const IMPORT_OPTIONS = {
   inventory: [['updateExisting', 'Update products that already exist (matched by product code)', true], ['linkToWell', 'Also assign the imported products to the selected well', true]],
   obm: [['linkToWell', 'Select the imported formulations for the selected well', true]],
 };
+
+// Which modules read PDF documents (from the import specifications, asked once).
+let IMPORT_SPECS = null;
+async function importAcceptsPdf(module) {
+  if (!IMPORT_SPECS) {
+    try { IMPORT_SPECS = Object.fromEntries((await call('importSpecsList')).map((x) => [x.module, x])); } catch (err) { IMPORT_SPECS = {}; }
+  }
+  return !!(IMPORT_SPECS[module] && IMPORT_SPECS[module].pdf);
+}
 
 async function downloadTemplate(module, wellId) {
   const bytes = await call('importTemplate', module, wellId || null);
@@ -28,17 +38,26 @@ function openImport(module, { wellId = null, title = 'Import from Excel', onDone
   const bindOpts = () => $$('[data-opt]', m.body).forEach((el) => { el.onchange = () => { options[el.dataset.opt] = el.checked; }; });
 
   // ---------- step 1 ----------
-  function step1() {
+  const EXCEL_ACCEPT = '.xlsx,.xlsm,.csv,.xls';
+  async function step1() {
+    const pdf = await importAcceptsPdf(module);
     wiz.innerHTML = `${steps(1)}<div style="height:12px"></div>
-      <div class="dropzone" id="dz"><div style="font-size:28px">⇪</div><b>Drop an Excel file here</b> or click to choose one<div class="hint">.xlsx or .csv. Old .xls files: open in Excel and save as .xlsx first.</div></div>
-      <input type="file" id="fileIn" accept=".xlsx,.xlsm,.csv,.xls" class="hidden">
+      ${pdf ? `<div class="srcpick">
+        <button class="srccard" id="pickXl"><span class="ico">▦</span><b>Excel file</b><span class="hint">.xlsx or .csv: the template, or the original programme workbook</span></button>
+        <button class="srccard" id="pickPdf"><span class="ico">▤</span><b>PDF document</b><span class="hint">The PDDP or mud programme as issued (a PDF with text, not a scan)</span></button>
+      </div>` : ''}
+      <div class="dropzone" id="dz"><div style="font-size:28px">⇪</div><b>Drop ${pdf ? 'an Excel or PDF file' : 'an Excel file'} here</b> or click to choose one<div class="hint">${pdf ? '.xlsx, .csv or .pdf. ' : '.xlsx or .csv. '}Old .xls files: open in Excel and save as .xlsx first.</div></div>
+      <input type="file" id="fileIn" accept="${pdf ? `${EXCEL_ACCEPT},.pdf` : EXCEL_ACCEPT}" class="hidden">
+      ${pdf ? '<div class="hint" style="margin-top:8px">From a programme document the hole sections, casing points, mud weights and formation tops are found in its tables and shown for checking before anything is saved.</div>' : ''}
       <div style="margin-top:12px;display:flex;gap:10px;align-items:center"><button class="btn" id="tpl">Download Excel template</button><span class="hint">The template lists every column, which are mandatory, and the units accepted.</span></div>
       ${optsHtml() ? `<div class="panel" style="margin-top:12px"><h2>Options</h2>${optsHtml()}</div>` : ''}`;
     footer('<button class="btn" data-close2>Cancel</button>');
     $('[data-close2]', m.foot).onclick = m.close;
     bindOpts();
     const dz = $('#dz', wiz); const fi = $('#fileIn', wiz);
-    dz.onclick = () => fi.click();
+    const pick = (accept) => { fi.accept = accept; fi.click(); };
+    dz.onclick = () => pick(pdf ? `${EXCEL_ACCEPT},.pdf` : EXCEL_ACCEPT);
+    if (pdf) { $('#pickXl', wiz).onclick = () => pick(EXCEL_ACCEPT); $('#pickPdf', wiz).onclick = () => pick('.pdf,application/pdf'); }
     dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('over'); };
     dz.ondragleave = () => dz.classList.remove('over');
     dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove('over'); if (e.dataTransfer.files[0]) load(e.dataTransfer.files[0]); };
@@ -46,7 +65,7 @@ function openImport(module, { wellId = null, title = 'Import from Excel', onDone
     $('#tpl', wiz).onclick = () => downloadTemplate(module, wellId);
   }
   async function load(file) {
-    wiz.querySelector('#dz').innerHTML = `<b>Reading ${esc(file.name)}…</b>`;
+    wiz.querySelector('#dz').innerHTML = `<b>Reading ${esc(file.name)}…</b>${/\.pdf$/i.test(file.name) ? '<div class="hint">Finding the tables in the document</div>' : ''}`;
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       session = await call('importStart', module, wellId, { name: file.name, bytes });
@@ -63,10 +82,13 @@ function openImport(module, { wellId = null, title = 'Import from Excel', onDone
     const mappedCount = Object.values(setup.mapping).filter((v) => v !== null && v !== '').length;
     wiz.innerHTML = `${steps(2)}<div style="height:12px"></div>
       <div class="formrow">
-        <div class="field"><label>Worksheet</label><select id="sheet">${opt(s.sheets.map((x) => [x.name, `${x.name} (${x.rows} rows${x.matched ? `, ${x.matched} columns recognised` : ''})`]), setup.sheet)}</select></div>
+        <div class="field"><label>${s.kind === 'pdf' ? 'Table or page' : 'Worksheet'}</label><select id="sheet">${opt(s.sheets.map((x) => [x.name, x.extracted ? `${x.name} (${x.rows - 1} rows)` : `${x.name} (${x.rows} rows${x.matched ? `, ${x.matched} columns recognised` : ''})`]), setup.sheet)}</select></div>
         <div class="field"><label>Header row</label><select id="hdr">${opt(setup.top.map((r, i) => [i, `Row ${i + 1}: ${r.filter((v) => v !== null && v !== '').slice(0, 5).join(' | ').slice(0, 70)}`]), setup.headerRow)}</select></div>
         <div class="field wide"><label>File</label><div class="calc">${esc(s.file)} · ${mappedCount} of ${s.fields.length} fields matched automatically</div></div>
       </div>
+      ${s.extraction ? `<div class="notice ${s.extraction.sheets.length ? 'ok' : 'warn'}" style="margin-top:12px"><b>${s.extraction.sheets.length ? `Read from the ${s.kind === 'pdf' ? 'PDF' : 'workbook'}` : 'No programme tables recognised'}</b>
+        <ul style="margin:6px 0 0 18px;padding:0">${s.extraction.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>
+        ${s.extraction.sheets.length ? `<div class="hint" style="margin-top:6px">The sheets named "Read from document" are already mapped to the fields below. Check the values in the next step; every row can be corrected there. To map a table yourself, pick another ${s.kind === 'pdf' ? 'page' : 'worksheet'}.</div>` : ''}</div>` : ''}
       <h2 style="margin-top:16px">Column mapping</h2>
       <div class="hint" style="margin-bottom:8px">Check each field. Units come from the header where it names them (for example "(ft)"), otherwise from the well's unit settings. Change them if the file uses other units.</div>
       <div class="mapgrid">${s.fields.map((f) => {
@@ -76,7 +98,7 @@ function openImport(module, { wellId = null, title = 'Import from Excel', onDone
           <select data-map="${f.key}">${opt(colOpts, v, { blankLabel: '— not in file —' })}</select>
           ${units ? `<select data-unit="${f.key}">${opt(units.map((u) => [u, Units.label(u)]), setup.units[f.key])}</select>` : ''}</div>`;
       }).join('')}</div>
-      <h2 style="margin-top:16px">First rows of the sheet</h2>
+      <h2 style="margin-top:16px">First rows${s.kind === 'pdf' ? '' : ' of the sheet'}</h2>
       <div class="scroll" style="max-height:200px"><table class="compact"><tbody>${setup.top.map((r, i) => `<tr class="${i === Number(setup.headerRow) ? 'wrn' : ''}"><td class="muted">${i + 1}</td>${r.map((v) => `<td>${esc(v ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
     footer('<button class="btn" id="back1">Back</button><span class="spacer"></span><button class="btn primary" id="next2">Check data →</button>');
     $('#sheet', wiz).onchange = async (e) => { setup = { ...setup, ...(await call('importSheetSetup', s.token, { sheet: e.target.value })) }; step2(); };
@@ -107,7 +129,7 @@ function openImport(module, { wellId = null, title = 'Import from Excel', onDone
       </div>
       ${preview.general.length ? `<div class="notice warn">${preview.general.map((g) => esc(g.message)).join('<br>')}</div>` : ''}
       <div class="toolbar"><label style="display:flex;gap:6px;align-items:center;margin:0;font-size:12.5px;color:var(--ink)"><input type="checkbox" id="onlyP" style="width:auto" ${onlyProblems ? 'checked' : ''}> Show only rows with problems</label>
-        <span class="spacer"></span><span class="hint">Click a cell to correct it, then press Re-check. Corrections are applied to this import only; the Excel file is kept as it was.</span></div>
+        <span class="spacer"></span><span class="hint">Click a cell to correct it, then press Re-check. Corrections are applied to this import only; the original file is kept as it was.</span></div>
       <div class="scroll"><table class="compact data"><thead><tr><th>Row</th><th>Problems</th>${fieldsList.map((f) => `<th>${esc(f.label)}${session.unitChoices[f.key] ? ` <span class="u">(${esc(Units.label(setup.units[f.key]))})</span>` : ''}</th>`).join('')}</tr></thead>
         <tbody>${rows.slice(0, 1000).map((r) => {
           const bad = new Set(r.errors.map((e) => e.field).filter(Boolean));
@@ -187,3 +209,4 @@ function bindImportHistory(root, module, reload) {
   });
 }
 window.S1 = S1;
+window.importAcceptsPdf = importAcceptsPdf;

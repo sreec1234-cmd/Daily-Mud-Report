@@ -16,7 +16,7 @@ is not needed to run the program.
 
 | Suite | Result |
 |---|---|
-| `npm test` | 20 tests, 20 pass (9 existing daily-reporting tests unchanged, 11 Stage 1 tests) |
+| `npm test` | 25 tests, 25 pass (9 existing daily-reporting tests unchanged, 11 Stage 1 tests, 5 document import tests) |
 | `npm run test:ui` | Full workflow passes, no browser errors |
 
 ## What the tests cover
@@ -39,6 +39,22 @@ templates, costs and dashboards behave as before.
 | Templates | Every module's template is generated with all its columns (the UI test also re-imports each one) |
 | Acceptance workflow | All 12 steps, overlapping sections refused, approved revision refused for editing, pit and pump input checks, 10-shaker limit in code and in the database trigger, screen count 0 to 12, validation, approval, completion message, a later change sends the module back to Validation Required, data intact after closing and reopening the file |
 | Approval refusal and N/A | Approval refused while mandatory checks fail; only OBM and survey may be marked not applicable, and only with a reason; OBM marked not applicable counts as complete |
+
+**Document import (test/documents.test.js)**, with PDFs and workbooks made by the test (no real programme is
+stored in the repository):
+
+| Test | Checks |
+|---|---|
+| PDDP PDF | Multi-line headers, casing table with weights and grades, hole sizes inferred from the casing OD with a remark, wrapped formation names and mud types, a table continued on page 2 |
+| PDDP PDF import | The wizard path creates a draft with no rejected rows; **Extract from PDDP** then uses the document's formation table |
+| Mud programme PDF | Two interval headings with their property tables; ranges, gels and N/C read correctly; imported with no rejected rows |
+| PDDP workbook | A sheet laid out like a printed programme is read the same way, and formations import from it |
+| Refusals | Scanned PDF, inventory from PDF, a PDF with no mud programme tables; `importSpecsList` reports PDF for PDDP, mud programme and formations only |
+
+The readers were also run on nine real programmes supplied for the project (five PDDP PDFs, two PDDP workbooks, one
+mud programme PDF and one scanned PDDP). These files are not stored in the repository. Every text PDDP and both
+workbooks imported with no rejected rows (3 to 7 sections, 9 to 40 formations); the mud programme gave 7 intervals and
+26 formation tops; the scanned PDF was refused with the message.
 
 **Screens (test/ui/workflow.js)**, in a real browser against a new database:
 
@@ -73,3 +89,6 @@ editor work with the original units.
 - The Electron window itself (the tests use the same window code in Chromium through a small HTTP bridge that applies
   the same permission map). The Windows build should be opened once by hand after installing.
 - Old `.xls` files are refused with a message rather than read.
+- Scanned PDFs are refused; there is no text recognition (OCR).
+- Programme layouts that differ a lot from the ones tested may be read partly; the draft must be checked before
+  approval, as for any import.

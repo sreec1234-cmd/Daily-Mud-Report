@@ -4,6 +4,7 @@ const { revisioned, isBlank } = require('./core');
 const { checkIntervals, isNum } = require('./rules');
 const engine = require('../services/importer');
 const Units = require('../services/units');
+const extract = require('../services/extract');
 
 const COLS = ['phase_no', 'hole_section', 'hole_size_mm', 'start_md_m', 'td_md_m', 'casing_size_mm', 'mud_system', 'mud_weight_kgm3',
   'flow_rate_m3min', 'rop_mh', 'rheology', 'operational_params', 'formations', 'remarks', 'source', 'sort'];
@@ -86,6 +87,8 @@ const importSpecs = {
     title: 'PDDP / Two-Phase Drilling Programme',
     sheetName: 'Drilling Programme',
     fields: FIELDS,
+    // PDF or Excel PDDP documents: hole sections from the casing programme / hole-size table and formation tops.
+    extract: (doc) => extract.pddpForImport(doc),
     keyFields: ['hole_section', 'start_md_m'],
     recordLabel: 'Section',
     wellScoped: true,
@@ -111,7 +114,7 @@ const importSpecs = {
       return [];
     },
     commit(rows, ctx) {
-      const extracted = ctx.sheets ? findFormationSheet(ctx.sheets, this.wellUnits(ctx.wellId).units) : null;
+      const extracted = (ctx.sheet && ctx.sheet.formations) || (ctx.sheets ? findFormationSheet(ctx.sheets.filter((x) => !x.extracted), this.wellUnits(ctx.wellId).units) : null);
       const id = rev.create.call(this, ctx.wellId, { title: ctx.file, source: 'imported', importBatchId: ctx.batchId, fileId: ctx.fileId, extra: { extracted_formations: extracted ? JSON.stringify(extracted) : null } });
       const prepared = rows.map((r) => ({ ...r, source: 'imported' })).sort((a, b) => a.start_md_m - b.start_md_m);
       prepared.forEach((r, i) => {
