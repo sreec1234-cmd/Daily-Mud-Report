@@ -3,8 +3,11 @@
 A Windows desktop app for drilling fluids engineers to write daily mud reports,
 keep them in one database, and go back to view or edit any previous day.
 
-This is phase 1: the master database and report editor. Later phases add the
-Excel daily report, recap and well comparison outputs.
+It now includes **Stage 1: new well setup and master configuration**. Before the first daily report,
+a well is set up in 12 steps (well data, master inventory, OBM formulations, drilling programme, approved mud
+programme, planned survey, pits, pumps, solids control, formations, units, currency), validated, and approved.
+Approval saves the Well Master and shows **WELL SETUP COMPLETED SUCCESSFULLY** with a button that goes straight
+to daily mud reporting. See [the Stage 1 user manual](docs/stage1/USER_MANUAL.md).
 
 ## What it does
 
@@ -30,6 +33,24 @@ Excel daily report, recap and well comparison outputs.
 New reports carry forward the previous day's depth, section, mud type and engineer, and
 take the next report number and date.
 
+## Stage 1 at a glance
+
+- **Sign-in and roles**: administrator, approver, engineer, viewer. Every change is in the audit log.
+- **Excel import** for inventory, OBM, PDDP, mud programme, survey and formations: templates, drag and drop,
+  automatic sheet, header and column detection, unit selection, preview with corrections, error reports,
+  import history, original files kept, undo.
+- **Revisions**: programmes, survey and formations are drafts until approved; approved data is read-only and a
+  change always makes a new revision.
+- **Calculations**: pit capacity per shape, pump displacement per pump type, survey by minimum curvature
+  (calculated values kept apart from imported ones).
+- **Visuals**: well schematic, PDDP vs mud programme comparison, five survey plots, formation column, pit layout.
+- **Units**: Oilfield, SI or your own; everything stored in SI. **Currency** with exchange rate history.
+- **Light and dark themes.**
+
+Documentation: [user manual](docs/stage1/USER_MANUAL.md) · [technical](docs/stage1/TECHNICAL.md) ·
+[database and ER diagram](docs/stage1/DATABASE.md) · [API permissions](docs/stage1/API.md) ·
+[test report](docs/stage1/TEST_REPORT.md)
+
 ## Run it on Windows
 
 1. Install [Node.js](https://nodejs.org) LTS.
@@ -44,10 +65,16 @@ The database is a single file at `Documents\MudReport\mudreport.db`.
 Back it up from **Settings → Back up database**, or copy the file.
 Set the `MUDREPORT_DB` environment variable to use a different file.
 
+On the first start, create the administrator account. An existing database from the earlier version is
+upgraded automatically, after a backup copy is saved next to it (`mudreport.db.v1-backup-<date>`).
+Imported Excel files are kept in `Documents\MudReport\imports\<Well ID>\`.
+
 ## Tests
 
 ```
-npm test
+npm test          # database, calculations, imports, full Stage 1 workflow
+npm run test:ui   # the Stage 1 workflow through the screens in Chromium (needs Playwright)
+npm run dev:web   # developer: open the screens in a browser at http://127.0.0.1:5180
 ```
 
 ## Project layout
@@ -55,7 +82,10 @@ npm test
 ```
 main.js            Electron main process, opens the database, handles window requests
 preload.js         Safe bridge between the window and the database
-src/db.js          Database schema and all queries (SQLite through sql.js, no native build needed)
-renderer/          The user interface (HTML, CSS, JavaScript)
-test/              Database tests
+src/db.js          Database schema and daily-report queries (SQLite through sql.js, no native build needed)
+src/stage1/        Stage 1 modules: wells, imports, programmes, survey, equipment, validation, users
+src/services/      Units, engineering calculations, Excel import engine
+renderer/          The user interface (HTML, CSS, JavaScript); Stage 1 screens in renderer/well/
+docs/stage1/       Stage 1 documentation
+test/              Tests; test/ui/ has the browser harness and the screen test
 ```
