@@ -7,8 +7,9 @@
 const fs = require('fs');
 const path = require('path');
 const initSqlJs = require('sql.js');
+const { migrateV2 } = require('./stage1/core');
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (
@@ -198,7 +199,18 @@ class MudDatabase {
   static async open(file) {
     const SQL = await initSqlJs();
     const data = file && fs.existsSync(file) ? fs.readFileSync(file) : null;
+    if (data) {
+      // Copy the file before any schema upgrade, so a failed upgrade never costs field data.
+      const probe = new SQL.Database(data);
+      const v = probe.exec('PRAGMA user_version')[0].values[0][0];
+      probe.close();
+      if (v < SCHEMA_VERSION) {
+        const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+        fs.copyFileSync(file, `${file}.v${v}-backup-${stamp}`);
+      }
+    }
     const mdb = new MudDatabase(SQL, file, data);
+    if (data && mdb._migrated) mdb.save();
     if (!data) mdb.save();
     return mdb;
   }
@@ -217,6 +229,18 @@ class MudDatabase {
           );
         }
       }
+    }
+    if (v < 2) {
+      // Stage 1 well setup tables, in one transaction: all or nothing.
+      this.db.run('BEGIN');
+      try {
+        migrateV2(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 2 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
     }
     this.db.run(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   }
@@ -326,11 +350,28 @@ class MudDatabase {
       const params = PRODUCT_FIELDS.map((f) => (isBlank(vals[f]) && f !== 'unit_price' ? null : vals[f]));
       if (p.id) {
         this._run(`UPDATE products SET ${PRODUCT_FIELDS.map((f) => `${f} = ?`).join(', ')} WHERE id = ?`, [...params, p.id]);
+        this._syncProduct(p.id);
         return p.id;
       }
-      return this._run(`INSERT INTO products(${PRODUCT_FIELDS.join(', ')}) VALUES (${PRODUCT_FIELDS.map(() => '?').join(', ')})`, params);
+      const id = this._run(`INSERT INTO products(${PRODUCT_FIELDS.join(', ')}) VALUES (${PRODUCT_FIELDS.map(() => '?').join(', ')})`, params);
+      this._syncProduct(id);
+      return id;
     });
   }
+  // Keeps the Stage 1 product columns in step when the original product screen saves.
+  _syncProduct(id) {
+    this._run(`UPDATE products SET status = CASE WHEN active = 1 THEN 'Active' ELSE 'Inactive' END,
+      category_id = (SELECT c.id FROM product_categories c WHERE c.name = products.category),
+      packaging = COALESCE(packaging, unit_size), density_kgm3 = CASE WHEN sg IS NOT NULL THEN sg * 1000 ELSE density_kgm3 END,
+      created_at = COALESCE(created_at, datetime('now','localtime')), updated_at = datetime('now','localtime'), updated_by = ?, row_version = row_version + 1 WHERE id = ?`, [this._user(), id]);
+    const cat = this._scalar('SELECT category FROM products WHERE id = ?', [id]);
+    if (cat && !this._scalar('SELECT category_id FROM products WHERE id = ?', [id])) {
+      this._run('INSERT OR IGNORE INTO product_categories(name) VALUES (?)', [cat]);
+      this._run('UPDATE products SET category_id = (SELECT id FROM product_categories WHERE name = ?) WHERE id = ?', [cat, id]);
+    }
+    this._audit({ module: 'inventory', action: 'save-product', entity: 'products', entity_id: id });
+  }
+
   deleteProduct(id) {
     return this._tx(() => {
       const used = this._scalar('SELECT COUNT(*) FROM product_usage WHERE product_id = ?', [id]);
@@ -374,7 +415,10 @@ class MudDatabase {
         this._run(`UPDATE wells SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, [...params, id]);
       } else {
         id = this._run(`INSERT INTO wells(${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, params);
+        this._assignWellCode(id);
+        this._initWellDefaults(id);
       }
+      this._audit({ well_id: id, module: 'well', action: w.id ? 'update' : 'create', entity: 'wells', entity_id: id, details: { via: 'daily report well screen' } });
       if (Array.isArray(w.sections)) this._saveSections(id, w.sections);
       return id;
     });
@@ -399,6 +443,8 @@ class MudDatabase {
   }
   deleteWell(id) {
     return this._tx(() => {
+      const w = this._get('SELECT name, well_code FROM wells WHERE id = ?', [id]);
+      this._audit({ well_id: null, module: 'well', action: 'delete', entity: 'wells', entity_id: id, details: w });
       this._run('DELETE FROM wells WHERE id = ?', [id]);
       return true;
     });
@@ -607,5 +653,7 @@ class MudDatabase {
       [wellId, ref.report_date, ref.report_date, ref.report_no]));
   }
 }
+
+require('./stage1').install(MudDatabase);
 
 module.exports = { MudDatabase, calcRheology, CHECK_FIELDS, VOLUME_FIELDS, STARTER_PRODUCTS };

@@ -9,6 +9,7 @@
   },
   "license": "UNLICENSED",
   "dependencies": {
+    "exceljs": "^4.4.0",
     "sql.js": "^1.17.0"
   },
   "devDependencies": {

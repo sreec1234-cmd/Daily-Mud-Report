@@ -1,0 +1,31 @@
+'use strict';
+// Installs the Stage 1 modules onto MudDatabase and builds the permission map used by the window bridge.
+const { coreMethods, CORE_PERMS } = require('./core');
+
+const MODULE_FILES = ['wells', 'validation', 'settings', 'products', 'imports', 'obm', 'programme', 'mudprog', 'survey', 'pits', 'pumps', 'solids', 'formations', 'integration'];
+
+// Permissions for the daily-report methods that existed before Stage 1.
+const LEGACY_PERMS = {
+  getSettings: 'read', saveSettings: 'edit', listRigs: 'read',
+  listProducts: 'read', saveProduct: 'edit', deleteProduct: 'edit',
+  listWells: 'read', getWell: 'read', saveWell: 'edit', deleteWell: 'admin',
+  listReports: 'read', newReportTemplate: 'read', getReport: 'read', saveReport: 'edit', deleteReport: 'edit',
+  inventory: 'read', wellCostToDate: 'read', dashboard: 'read', recentReports: 'read',
+};
+
+const PERMS = { ...LEGACY_PERMS, ...CORE_PERMS };
+
+function install(MudDatabase) {
+  Object.assign(MudDatabase.prototype, coreMethods);
+  for (const f of MODULE_FILES) {
+    let mod;
+    try { mod = require(`./${f}`); } catch (err) {
+      if (err.code === 'MODULE_NOT_FOUND' && err.message.includes(`./${f}`)) continue;
+      throw err;
+    }
+    Object.assign(MudDatabase.prototype, mod.methods);
+    Object.assign(PERMS, mod.perms);
+  }
+}
+
+module.exports = { install, PERMS };
