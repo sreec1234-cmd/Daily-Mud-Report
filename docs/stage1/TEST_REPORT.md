@@ -16,7 +16,7 @@ is not needed to run the program.
 
 | Suite | Result |
 |---|---|
-| `npm test` | 25 tests, 25 pass (9 existing daily-reporting tests unchanged, 11 Stage 1 tests, 5 document import tests) |
+| `npm test` | 26 tests, 26 pass (9 existing daily-reporting tests unchanged, 12 Stage 1 tests, 5 document import tests) |
 | `npm run test:ui` | Full workflow passes, no browser errors |
 
 ## What the tests cover
@@ -34,6 +34,7 @@ templates, costs and dashboards behave as before.
 | Minimum curvature | Vertical section then a 30° build turning to east: TVD, easting and 3°/30 m DLS match the circular-arc solution |
 | v1 migration | A real version 1 file opens, is backed up, keeps its reports and units, wells get Well IDs and Legacy status |
 | Roles | Wrong password refused; viewer reads only; engineer edits but cannot approve or manage users; sign-ins are audited |
+| Password reset | Refused unless started in reset mode; only administrators; minimum length; one reset per start; old password stops working, new one works; audit row written; other users unchanged |
 | Wells | Unique Well IDs (also enforced by the database), duplicate names refused, stale copy refused, duplicate well copies equipment, archive hides and locks, search, history |
 | Product import | Sheet, header row and column detection; mandatory, duplicate and invalid rows counted; a cell correction makes a row valid; existing product updated; error report workbook; undo restores the old price and removes added products; "all or nothing" refuses a file with errors; .xls refused with a message |
 | Templates | Every module's template is generated with all its columns (the UI test also re-imports each one) |

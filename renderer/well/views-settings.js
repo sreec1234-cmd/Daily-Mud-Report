@@ -172,8 +172,44 @@ s1view('s1-audit', async (f = {}) => {
   $('#aw').onchange = re; $('#am').onchange = re;
 }, 's1-audit');
 
+// ---------- Password reset (program started with the Reset password shortcut) ----------
+function resetScreen() {
+  return new Promise((resolve) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'login-wrap';
+    wrap.innerHTML = `<form class="login" autocomplete="off"><div class="crumb">Daily Mud Report</div><h1>Reset administrator password</h1>
+      <div class="muted">The program was started with the Reset password shortcut. Choose the administrator and type a new password. The reset is recorded in the audit log.</div>
+      <div class="grid1"><div><label>Administrator</label><select name="username" required></select></div>
+        <div><label>New password</label><input name="password" type="password" required></div>
+        <div><label>Repeat new password</label><input name="password2" type="password" required></div></div>
+      <div class="errs" id="rerr" style="color:var(--danger);min-height:18px;margin-bottom:6px"></div>
+      <button class="btn primary" style="width:100%;padding:9px">Reset password</button>
+      <button type="button" class="btn" id="rskip" style="width:100%;padding:9px;margin-top:6px">Cancel and sign in</button></form>`;
+    document.body.appendChild(wrap);
+    const form = $('form', wrap);
+    const sel = $('select', form);
+    window.api.db('recoveryAdmins').then((list) => {
+      sel.innerHTML = list.map((a) => `<option value="${esc(a.username)}">${esc(a.username)} (${esc(a.full_name)})${a.active ? '' : ' - inactive'}</option>`).join('');
+    }).catch((err) => { $('#rerr', wrap).textContent = err.message; });
+    const done = (msg) => { wrap.parentNode.removeChild(wrap); resolve(msg); };
+    $('#rskip', wrap).onclick = () => done('');
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const v = Object.fromEntries(new FormData(form));
+      $('#rerr', wrap).textContent = '';
+      try {
+        if (v.password !== v.password2) throw new Error('The passwords do not match.');
+        await window.api.db('recoverPassword', { username: v.username, password: v.password });
+        done(`Password reset for ${v.username}. Sign in with the new password.`);
+      } catch (err) { $('#rerr', wrap).textContent = err.message; }
+    };
+  });
+}
+
 // ---------- Sign-in ----------
-function loginScreen(status) {
+async function loginScreen(status) {
+  let notice = '';
+  if (status.recovery && !status.needsSetup) notice = await resetScreen();
   return new Promise((resolve) => {
     const wrap = document.createElement('div');
     wrap.className = 'login-wrap';
@@ -184,9 +220,11 @@ function loginScreen(status) {
         <div><label>Username</label><input name="username" required autofocus></div><div><label>Password</label><input name="password" type="password" required></div>
         ${setup ? '<div><label>Repeat password</label><input name="password2" type="password" required></div>' : ''}</div>
       <div class="errs" id="lerr" style="color:var(--danger);min-height:18px;margin-bottom:6px"></div>
-      <button class="btn primary" style="width:100%;padding:9px">${setup ? 'Create and sign in' : 'Sign in'}</button></form>`;
+      <button class="btn primary" style="width:100%;padding:9px">${setup ? 'Create and sign in' : 'Sign in'}</button>
+      ${setup ? '' : '<div class="muted" style="margin-top:10px;font-size:12px">Forgot your password? An administrator can set a new one under Admin &gt; Users. If no administrator can sign in, close the program and start it with the <b>Reset password</b> shortcut in the program folder.</div>'}</form>`;
     document.body.appendChild(wrap);
     const form = $('form', wrap);
+    if (notice) { const n = document.createElement('div'); n.style.cssText = 'color:var(--ok, #2e7d32);margin-bottom:8px'; n.textContent = notice; $('.grid1', form).before(n); }
     form.onsubmit = async (e) => {
       e.preventDefault();
       const v = Object.fromEntries(new FormData(form));

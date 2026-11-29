@@ -125,6 +125,27 @@ test('roles: viewer reads only, engineer edits, approver approves', async () => 
   assert.ok(db.auditLog({}).some((a) => a.action === 'login' && a.username === 'eng'));
 });
 
+test('password reset works only when started with the Reset password shortcut, once, for an administrator', async () => {
+  const db = await adminDb();
+  db.saveUser({ username: 'eng', full_name: 'Eng', password: 'secret1', roles: ['engineer'] });
+  db.logout();
+  assert.equal(db.authStatus().recovery, false);
+  assert.throws(() => db.recoverPassword({ username: 'admin', password: 'newpass1' }), /Reset password shortcut/);
+  assert.throws(() => db.recoveryAdmins(), /not active/);
+  db._recovery = true; // what main.js does for --reset-password
+  assert.equal(db.authStatus().recovery, true);
+  assert.deepEqual(db.recoveryAdmins().map((a) => a.username), ['admin']);
+  assert.throws(() => db.recoverPassword({ username: 'eng', password: 'newpass1' }), /No administrator/);
+  assert.throws(() => db.recoverPassword({ username: 'admin', password: '123' }), /at least 6/);
+  db.recoverPassword({ username: 'admin', password: 'newpass1' });
+  assert.equal(db.authStatus().recovery, false);
+  assert.throws(() => db.recoverPassword({ username: 'admin', password: 'other12' }), /Reset password shortcut/);
+  assert.throws(() => db.login({ username: 'admin', password: 'secret1' }), /Wrong username/);
+  db.login({ username: 'admin', password: 'newpass1' });
+  assert.ok(db.auditLog({}).some((a) => a.action === 'password-reset' && a.username === 'recovery'));
+  db.login({ username: 'eng', password: 'secret1' });
+});
+
 // ---------------- well master ----------------
 test('wells get unique IDs, duplicates are refused, archive and duplicate work', async () => {
   const db = await adminDb();

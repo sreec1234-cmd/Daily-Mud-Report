@@ -84,7 +84,30 @@ const coreMethods = {
   },
 
   authStatus() {
-    return { needsSetup: this._scalar('SELECT COUNT(*) FROM users') === 0, user: this.session || null };
+    return { needsSetup: this._scalar('SELECT COUNT(*) FROM users') === 0, user: this.session || null, recovery: !!this._recovery };
+  },
+  // Password recovery: only when the program was started on this computer with --reset-password
+  // (the "Reset password" shortcut). The window cannot switch it on. One reset, then it switches off.
+  recoverPassword({ username, password }) {
+    if (!this._recovery) throw new Error('Password reset is only possible when the program is started with the Reset password shortcut.');
+    const u = this._get(`SELECT x.* FROM users x JOIN user_roles ur ON ur.user_id = x.id JOIN roles r ON r.id = ur.role_id
+      WHERE r.code = 'admin' AND x.username = ?`, [String(username || '').trim()]);
+    if (!u) throw new Error('No administrator has that username.');
+    this._checkPassword(password);
+    const h = hashPassword(password);
+    this._tx(() => {
+      this._run("UPDATE users SET password_hash = ?, password_salt = ?, active = 1, updated_at = datetime('now','localtime'), updated_by = 'recovery', row_version = row_version + 1 WHERE id = ?",
+        [h.hash, h.salt, u.id]);
+      this._run('INSERT INTO audit_log(user_id, username, module, action, entity, entity_id, details) VALUES (?,?,?,?,?,?,?)',
+        [u.id, 'recovery', 'users', 'password-reset', 'users', u.id, JSON.stringify({ username: u.username, method: 'reset-password start' })]);
+    });
+    this._recovery = false;
+    return true;
+  },
+  recoveryAdmins() {
+    if (!this._recovery) throw new Error('Password reset is not active.');
+    return this._all(`SELECT DISTINCT x.username, x.full_name, x.active FROM users x JOIN user_roles ur ON ur.user_id = x.id JOIN roles r ON r.id = ur.role_id
+      WHERE r.code = 'admin' ORDER BY x.username`);
   },
   createFirstAdmin({ username, full_name, password }) {
     if (this._scalar('SELECT COUNT(*) FROM users') > 0) throw new Error('An administrator already exists. Sign in instead.');
@@ -331,7 +354,7 @@ function revisioned({ module, table, childTable, fk, cols, order = 'sort, id', p
 }
 
 const CORE_PERMS = {
-  authStatus: 'public', createFirstAdmin: 'public', login: 'public', logout: 'public',
+  authStatus: 'public', createFirstAdmin: 'public', recoverPassword: 'public', recoveryAdmins: 'public', login: 'public', logout: 'public',
   listUsers: 'admin', listRoles: 'read', saveUser: 'admin', changeOwnPassword: 'read', auditLog: 'read',
 };
 

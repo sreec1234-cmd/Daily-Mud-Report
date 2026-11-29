@@ -69,6 +69,15 @@ Roles rank viewer (1) < engineer (2) < approver (3) < admin (4). A method needs 
 
 The full map is `PERMS` in `src/stage1/index.js` (133 methods); [API.md](API.md) lists it by permission.
 
+### Password recovery
+
+Started with `--reset-password` (the `Reset password.cmd` file shipped next to the program), `main.js` sets
+`db._recovery`. The window cannot set it, because methods and properties starting with `_` are refused by the bridge.
+In this mode `authStatus` reports `recovery: true`, and the sign-in screen offers a reset for one administrator
+account (`recoveryAdmins`, `recoverPassword`, both public and both refused when the flag is off). The reset re-activates
+the account, writes a `password-reset` row to the audit log as user `recovery`, and turns the flag off. Anyone who can
+start the program on the computer can also open the database file, so this does not lower security.
+
 ## Data rules
 
 - **Canonical units.** Every engineering value is stored in one SI-based unit per quantity (column names carry

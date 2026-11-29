@@ -20,6 +20,15 @@ The administrator then adds the other users under **Admin → Users and roles**.
 Every change is recorded with your name and the time (**Admin → Audit log**).
 Use **Sign out** and **Password** at the bottom of the menu. **Dark / Light** switches the theme.
 
+There is no built-in user name or password. On the first start the program asks you to create the administrator
+account (your name, a user name and a password of at least 6 characters).
+
+**Forgotten password.** An administrator can set a new password for any user under **Admin → Users**. If no
+administrator can sign in, close the program and double-click **Reset password** in the program folder (next to
+`Daily Mud Report.exe`). The program opens on **Reset administrator password**: pick the administrator, type the new
+password twice, then sign in with it. Only one reset is allowed per start, it is written to the audit log, and it does
+not change any well data.
+
 ## The workflow
 
 Open **Well management → New well**, fill in the form and press **Create well**. The program gives the

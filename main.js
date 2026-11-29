@@ -71,6 +71,8 @@ app.whenReady().then(async () => {
     app.quit();
     return;
   }
+  // Started with the "Reset password" shortcut: allow one administrator password reset from the sign-in screen.
+  if (process.argv.includes('--reset-password')) db._recovery = true;
   registerIpc();
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'File', submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'quit' }] },
