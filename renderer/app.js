@@ -339,7 +339,7 @@ async function viewReport({ id, wellId }) {
     <div class="cards">
       <div class="card"><div class="k">Daily cost</div><div class="v" id="cDaily">0</div></div>
       <div class="card"><div class="k">Cumulative cost</div><div class="v" id="cCum">0</div></div>
-      <div class="card"><div class="k">Total circulating vol.</div><div class="v" id="cVol">0</div></div>
+      <div class="card hidden"><div class="k">Total circulating vol.</div><div class="v" id="cVol">0</div></div>
     </div>
 
     <div class="panel" id="hdr">
@@ -364,7 +364,7 @@ async function viewReport({ id, wellId }) {
       <div class="checks"><table class="edit" id="checks"></table></div>
     </div>
 
-    <div class="panel" id="vol">
+    <div class="panel hidden" id="vol"><!-- Volumes are not entered on this screen; data of older reports is kept as it is. -->
       <h2>Volumes (${esc(s.volume_unit)})</h2>
       <div class="grid">
         ${VOLUME_ROWS.map(([k, l]) => field(l, k, vol[k], { type: 'number' })).join('')}

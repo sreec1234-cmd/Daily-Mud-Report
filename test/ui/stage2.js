@@ -78,6 +78,7 @@ async function tally(file) {
   await page.waitForTimeout(600);
   assert.equal(await tabsShown(), true, 'tabs shown once New daily report is clicked');
   assert.equal(await page.$eval('#mudProps', (el) => getComputedStyle(el).display), 'none', 'mud properties removed from the report');
+  assert.equal(await page.$eval('#vol', (el) => getComputedStyle(el).display), 'none', 'volumes removed from the report');
   await shot('00-new-report-tabs');
   await page.click('#repTabs [data-rt="s2-report"]');
   await page.waitForTimeout(300);
