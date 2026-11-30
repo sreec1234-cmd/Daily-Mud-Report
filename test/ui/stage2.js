@@ -67,6 +67,30 @@ async function tally(file) {
   db.saveReport({ well_id: wellId, report_no: 1, report_date: '2027-03-05', md: 1500 / FT });
   const r2 = db.saveReport({ well_id: wellId, report_no: 2, report_date: '2027-03-06', md: 1650 / FT });
 
+  // 0. The drill string and BHA menu appears only once a daily report is started or opened.
+  const s2navShown = () => page.$eval('#s2nav', (el) => !el.classList.contains('hidden'));
+  assert.equal(await s2navShown(), false, 'menu hidden before a daily report is started');
+  await page.click('.nav[data-view="reports"]');
+  await page.waitForTimeout(400);
+  assert.equal(await s2navShown(), false, 'menu hidden on the report list');
+  await page.click('#newRep');
+  await page.waitForTimeout(500);
+  assert.equal(await s2navShown(), true, 'menu shown once New daily report is clicked');
+  await shot('00-menu-new-report');
+  await page.click('.nav[data-view="s2-report"]');
+  await page.waitForTimeout(300);
+  assert.match(await page.textContent('#toast'), /Save the new daily report first/);
+  await page.click('.nav[data-view="s2-casing"]');
+  await page.waitForTimeout(400);
+  assert.equal(await s2navShown(), true, 'menu stays while in its screens');
+  await page.click('.nav[data-view="dashboard"]');
+  await page.waitForTimeout(300);
+  assert.equal(await s2navShown(), false, 'menu hidden after leaving daily reporting');
+  await go('report', { id: r2 });
+  await page.click('.nav[data-view="s2-report"]');
+  await page.waitForSelector('#s2tabs');
+  step('drill string and BHA menu: hidden until a daily report is started, then opens that report');
+
   // 1. Casing Master with the API 5CT sizes
   await go('s2-casing');
   await page.click('#api');

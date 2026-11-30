@@ -62,6 +62,12 @@ function go(view, arg) {
   const fn = VIEWS()[view];
   if (!fn) { toast(`Unknown screen ${view}`, true); return; }
   state.view = view;
+  // The drill string and BHA menu belongs to daily reporting: it appears once a daily report is started or opened,
+  // stays while the user works in those screens, and goes away when they leave daily reporting.
+  if (view === 'report' || (view === 's2-report' && arg && arg.id)) state.s2Report = arg && arg.id ? arg.id : null;
+  const s2ctx = view === 'report' || view.startsWith('s2-');
+  if (!s2ctx) state.s2Report = undefined;
+  $('#s2nav').classList.toggle('hidden', !s2ctx);
   $$('.nav').forEach((b) => b.classList.toggle('active', b.dataset.view === NAV_OF(view)));
   main.scrollTop = 0;
   Promise.resolve(fn(arg)).catch((err) => {
@@ -69,7 +75,12 @@ function go(view, arg) {
     console.error(err);
   });
 }
-$$('.nav').forEach((b) => b.addEventListener('click', () => go(b.dataset.view)));
+$$('.nav').forEach((b) => b.addEventListener('click', () => {
+  if (b.dataset.view !== 's2-report') { go(b.dataset.view); return; }
+  // Geometry & drill string of the report being worked on; a new report has to be saved first.
+  if (state.s2Report) go('s2-report', { id: state.s2Report });
+  else toast('Save the new daily report first, then open its well geometry and drill string.', true);
+}));
 
 // ---------- theme ----------
 function applyTheme(t) {
