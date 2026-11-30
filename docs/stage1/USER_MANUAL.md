@@ -39,7 +39,7 @@ the status of each and the overall completion.
 |---|---|---|
 | 1 | New well / well form | Well name, rig, client, contractor, field, location, country, type, onshore/offshore, spud date, planned TD, status, engineer, unit system |
 | 2 | Master inventory | Import the product list from Excel (the template or your own product master list), or add products by hand; assign the products used on this well and set well prices |
-| 3 | OBM Master | **Upload OBM Master (Excel)** fills the master list only. Tick the formulations this well uses (search, contract filter, tick-all box) and press **Add to well & approve** (or **Add to well** to approve later). They appear in **OBM inventory for this well**, where **Remove** takes one out after a confirmation. Or mark not applicable for a water-based well |
+| 3 | OBM Master | **Upload OBM Master (Excel)** fills the master list only. Tick all (header box) or some formulations and press **Add selected to well & approve**: they go into **OBM inventory for this well**, are approved and the step is validated straight away (Completed). If the well holds formulations that are not approved (older imports, or a newer revision), the screen shows **Approve all**, which approves drafts and moves the well to the current approved revision. **Remove** takes one out after a confirmation. Or mark not applicable for a water-based well |
 | 4 | Drilling programme (PDDP) | Import the PDDP or two-phase programme, check the schematic, approve the revision |
 | 5 | Approved mud programme | Import the mud programme, check the comparison with the PDDP, approve the revision |
 | 6 | Directional survey | Import the planned survey, check the plots, approve (or mark not applicable for a vertical well) |

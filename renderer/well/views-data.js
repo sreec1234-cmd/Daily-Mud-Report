@@ -204,14 +204,15 @@ s1view('s1-obm', async () => {
     { k: 'formulation_code', label: 'Formulation ID', fmt: (r) => `<b>${esc(r.formulation_code)}</b>` }, { k: 'name', label: 'Name' }, { k: 'revision_no', label: 'Revision', num: true },
     { k: 'status', label: 'Status', fmt: (r) => pill(r.status) }, { k: 'mud_weight_kgm3', label: 'Mud weight', q: 'mud_weight' }, { k: 'owr', label: 'OWR' }, { k: 'contract_type', label: 'Contract' },
     { k: 'unit_size', label: 'Unit size' }, { k: 'unit_price', label: 'Unit price', num: true, fmt: obmPrice },
-  ], chosen, { cls: 'data compact', tools: can('edit') ? (r) => `${r.status === 'Draft' && canAppr ? `<button class="btn sm" data-appr1="${r.revision_id}">Approve</button> ` : ''}<button class="btn sm danger" data-rmf="${r.revision_id}" data-name="${esc(r.formulation_code)}">Remove</button>` : null })
-    : '<div class="empty">No OBM added to this well yet. Select formulations in the OBM Master below and press "Add to well".</div>'}
-      ${chosen.some((c) => c.status !== 'Approved') ? `<div class="notice warn" style="margin-top:8px">Some formulations in this well are not approved yet.${canAppr ? ' Press Approve on each one.' : ' Ask a user with approval rights to approve them.'}</div>` : ''}</div>
+  ], chosen, { cls: 'data compact', tools: can('edit') ? (r) => `${r.status !== 'Approved' && canAppr ? '<button class="btn sm" data-apprw>Approve</button> ' : ''}<button class="btn sm danger" data-rmf="${r.revision_id}" data-name="${esc(r.formulation_code)}">Remove</button>` : null })
+    : '<div class="empty">No OBM added to this well yet. Tick formulations in the OBM Master below (or the box in the header for all of them) and press "Add selected to well".</div>'}
+      ${chosen.some((c) => c.status !== 'Approved') ? `<div class="notice warn" style="margin-top:8px;display:flex;align-items:center;gap:10px"><span>${chosen.filter((c) => c.status !== 'Approved').length} formulation(s) in this well are not approved yet, so the OBM step is not complete.${canAppr ? '' : ' Ask a user with approval rights to approve them.'}</span>${canAppr ? '<span class="spacer" style="flex:1"></span><button class="btn primary" id="apprAll">Approve all</button>' : ''}</div>`
+    : chosen.length ? '<div class="notice ok" style="margin-top:8px">OBM step complete: every formulation in this well is approved.</div>' : ''}</div>
     <div class="panel"><h2>OBM Master</h2>
       <div class="toolbar"><input id="obmFind" placeholder="Search ID, name, contract, mud weight" style="width:260px">
         <select id="obmContract" style="width:auto"><option value="">All contracts</option>${[...new Set(list.map((r) => r.contract_type).filter(Boolean))].sort().map((c) => `<option>${esc(c)}</option>`).join('')}</select>
         <span class="muted" id="obmCount"></span><span class="spacer"></span>
-        ${can('edit') ? `<button class="btn" id="addSel" disabled>Add to well</button>${canAppr ? '<button class="btn primary" id="addAppr" disabled>Add to well &amp; approve</button>' : ''}` : ''}</div>
+        ${can('edit') ? `<button class="btn primary" id="addSel" disabled>${canAppr ? 'Add selected to well &amp; approve' : 'Add selected to well'}</button>` : ''}</div>
       ${dataTable([
     { k: 'pick', label: 'Select', labelHtml: can('edit') ? '<input type="checkbox" id="obmHead" style="width:auto" title="Select all shown">' : '', fmt: (r) => (inWell.has(r.formulation_code) ? '<span class="tag approved" title="Already in this well">in well</span>' : `<input type="checkbox" style="width:auto" data-pick="${revOf(r)}" ${can('edit') ? '' : 'disabled'}>`) },
     { k: 'formulation_code', label: 'Formulation ID', fmt: (r) => `<b>${esc(r.formulation_code)}</b>` }, { k: 'name', label: 'Name' }, { k: 'mud_system', label: 'Mud system' },
@@ -232,7 +233,6 @@ s1view('s1-obm', async () => {
     const n = picked().length;
     $('#obmCount').textContent = `${shownRows().length} shown${n ? ` · ${n} selected` : ''}`;
     if ($('#addSel')) $('#addSel').disabled = !n;
-    if ($('#addAppr')) $('#addAppr').disabled = !n;
     const boxes = shownRows().map((tr) => $('[data-pick]', tr)).filter(Boolean);
     if ($('#obmHead')) $('#obmHead').checked = boxes.length > 0 && boxes.every((b) => b.checked);
   };
@@ -250,9 +250,10 @@ s1view('s1-obm', async () => {
     toast(`${res.added} added to this well${approve ? `, ${res.approved} approved` : ''}`);
     reload();
   };
-  if ($('#addSel')) $('#addSel').onclick = () => add(false);
-  if ($('#addAppr')) $('#addAppr').onclick = () => add(true);
-  $$('[data-appr1]').forEach((b) => { b.onclick = async () => { await call('approveObmRevision', Number(b.dataset.appr1)); toast('Approved'); reload(); }; });
+  if ($('#addSel')) $('#addSel').onclick = () => add(canAppr);
+  const apprAll = async () => { const r = await call('approveWellFormulations', S1.wellId); toast(`${r.approved + r.moved} formulation(s) approved`); reload(); };
+  if ($('#apprAll')) $('#apprAll').onclick = apprAll;
+  $$('[data-apprw]').forEach((b) => { b.onclick = apprAll; });
   $$('[data-rmf]').forEach((b) => {
     b.onclick = async () => {
       if (!window.confirm(`Remove ${b.dataset.name} from this well's OBM inventory? It stays in the OBM Master.`)) return;

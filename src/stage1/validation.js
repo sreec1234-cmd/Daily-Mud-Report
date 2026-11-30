@@ -37,9 +37,13 @@ const methods = {
         return { hasData: linked > 0, checks };
       }
       case 'obm': {
-        const sel = this._all(`SELECT r.status FROM well_formulations wf JOIN obm_formulation_revisions r ON r.id = wf.revision_id WHERE wf.well_id = ?`, [wellId]);
-        add(sel.length > 0, 'At least one OBM formulation is selected for this well');
-        add(sel.length > 0 && sel.every((r) => r.status === 'Approved'), 'Selected formulations are approved revisions');
+        const sel = this._all(`SELECT r.status, f.formulation_code FROM well_formulations wf JOIN obm_formulation_revisions r ON r.id = wf.revision_id
+          JOIN obm_formulations f ON f.id = r.formulation_id WHERE wf.well_id = ?`, [wellId]);
+        add(sel.length > 0, 'At least one OBM formulation is added to this well');
+        const notOk = sel.filter((r) => r.status !== 'Approved');
+        add(sel.length > 0 && !notOk.length, notOk.length
+          ? `${notOk.length} OBM formulation${notOk.length === 1 ? '' : 's'} in this well not approved (${notOk.slice(0, 3).map((r) => r.formulation_code).join(', ')}${notOk.length > 3 ? ', …' : ''}): open OBM Master and press "Approve all"`
+          : 'OBM formulations in this well are approved');
         return { hasData: sel.length > 0, checks };
       }
       case 'pddp': {
@@ -176,6 +180,17 @@ const methods = {
   },
 
   // Executes validation and records the result per module.
+  // Validates one module straight after a change made on its own screen (OBM add / approve / remove),
+  // so the step shows Completed without a separate trip to Validate and approve.
+  _validateModule(wellId, code) {
+    const m = this.wellSetupStatus(wellId).modules.find((x) => x.code === code);
+    if (!m || m.not_applicable) return m;
+    const at = nowIso();
+    this._run(`INSERT INTO well_config_status(well_id, module, last_validated_at, last_result, updated_by) VALUES (?,?,?,?,?)
+      ON CONFLICT(well_id, module) DO UPDATE SET last_validated_at = excluded.last_validated_at, last_result = excluded.last_result`,
+    [wellId, code, m.errors ? null : at, JSON.stringify({ errors: m.errors, warnings: m.warnings }), this._user()]);
+    return this.wellSetupStatus(wellId).modules.find((x) => x.code === code);
+  },
   runWellValidation(wellId) {
     return this._tx(() => {
       const res = this.wellSetupStatus(wellId);

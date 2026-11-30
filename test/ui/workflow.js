@@ -91,7 +91,7 @@ const { MudDatabase } = require('../../src/db');
   await importFile('obm', 's1-obm');
   assert.equal(await page.$$eval('[data-rmf]', (r) => r.length), 0, 'upload adds nothing to the well');
   await page.check('#obmHead');
-  await page.click('#addAppr');
+  await page.click('#addSel');
   await page.waitForTimeout(600);
   const inWell = await page.$$eval('[data-rmf]', (r) => r.length);
   assert.ok(inWell > 0, 'formulations added to the well');

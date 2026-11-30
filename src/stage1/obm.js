@@ -103,7 +103,13 @@ const methods = {
       this._run("UPDATE obm_formulation_revisions SET status = 'Superseded' WHERE formulation_id = ? AND status = 'Approved'", [r.formulation_id]);
       this._run("UPDATE obm_formulation_revisions SET status = 'Approved', approved_by = ?, approved_at = datetime('now','localtime') WHERE id = ?", [this._user(), id]);
       this._audit({ module: 'obm', action: 'approve', entity: 'obm_formulation_revisions', entity_id: id, details: { revision_no: r.revision_no } });
-      for (const w of this._all('SELECT DISTINCT wf.well_id FROM well_formulations wf JOIN obm_formulation_revisions x ON x.id = wf.revision_id WHERE x.formulation_id = ?', [r.formulation_id])) this._touchModule(w.well_id, 'obm');
+      // Wells that use this formulation move to the newly approved revision.
+      const wells = this._all('SELECT DISTINCT wf.well_id FROM well_formulations wf JOIN obm_formulation_revisions x ON x.id = wf.revision_id WHERE x.formulation_id = ?', [r.formulation_id]);
+      for (const w of wells) {
+        this._run('DELETE FROM well_formulations WHERE well_id = ? AND revision_id IN (SELECT id FROM obm_formulation_revisions WHERE formulation_id = ?)', [w.well_id, r.formulation_id]);
+        this._run('INSERT INTO well_formulations(well_id, revision_id) VALUES (?,?)', [w.well_id, id]);
+        this._touchModule(w.well_id, 'obm');
+      }
       return true;
     });
   },
@@ -146,7 +152,29 @@ const methods = {
       }
       this._audit({ well_id: wellId, module: 'obm', action: 'add-formulations', details: { revisions: revisionIds, approve, added, approved } });
       this._touchModule(wellId, 'obm');
-      return { added, approved, list: this.listWellFormulations(wellId) };
+      const step = this._validateModule(wellId, 'obm');
+      return { added, approved, list: this.listWellFormulations(wellId), step };
+    });
+  },
+  // One step for the well's whole OBM inventory: drafts are approved, superseded revisions move to the approved one.
+  approveWellFormulations(wellId) {
+    return this._tx(() => {
+      this._wellOrThrow(wellId);
+      let approved = 0; let moved = 0;
+      for (const w of this.listWellFormulations(wellId)) {
+        if (w.status === 'Approved') continue;
+        const r = this._get('SELECT * FROM obm_formulation_revisions WHERE id = ?', [w.revision_id]);
+        const current = this._get("SELECT id FROM obm_formulation_revisions WHERE formulation_id = ? AND status = 'Approved'", [r.formulation_id]);
+        if (r.status === 'Draft') { this.approveObmRevision(r.id); approved++; } else if (current) {
+          this._run('DELETE FROM well_formulations WHERE well_id = ? AND revision_id = ?', [wellId, r.id]);
+          this._run('INSERT OR IGNORE INTO well_formulations(well_id, revision_id) VALUES (?,?)', [wellId, current.id]);
+          moved++;
+        }
+      }
+      this._touchModule(wellId, 'obm');
+      this._audit({ well_id: wellId, module: 'obm', action: 'approve-well-formulations', details: { approved, moved } });
+      const step = this._validateModule(wellId, 'obm');
+      return { approved, moved, list: this.listWellFormulations(wellId), step };
     });
   },
   removeWellFormulation(wellId, revisionId) {
@@ -155,6 +183,7 @@ const methods = {
       this._run('DELETE FROM well_formulations WHERE well_id = ? AND revision_id = ?', [wellId, revisionId]);
       this._audit({ well_id: wellId, module: 'obm', action: 'remove-formulation', entity: 'obm_formulation_revisions', entity_id: revisionId });
       this._touchModule(wellId, 'obm');
+      this._validateModule(wellId, 'obm');
       return this.listWellFormulations(wellId);
     });
   },
@@ -238,7 +267,7 @@ const importSpecs = {
 
 const perms = {
   listObmFormulations: 'read', getObmRevision: 'read', getObmFormulation: 'read', saveObmFormulation: 'edit', approveObmRevision: 'approve',
-  compareObmRevisions: 'read', listWellFormulations: 'read', setWellFormulations: 'edit', addWellFormulations: 'edit', removeWellFormulation: 'edit',
+  compareObmRevisions: 'read', listWellFormulations: 'read', setWellFormulations: 'edit', addWellFormulations: 'edit', removeWellFormulation: 'edit', approveWellFormulations: 'approve',
 };
 
 module.exports = { methods, perms, importSpecs, REV_COLS };

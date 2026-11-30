@@ -379,3 +379,31 @@ test('mud programme laid out one interval per page: every table read and kept wi
   assert.equal(iv.treatments.filter((t) => t.kind === 'Recommended').length, 3);
   assert.equal(iv.treatments.filter((t) => t.kind === 'Contingency').length, 2);
 });
+
+test('OBM step completes: add & approve marks it Completed; a newer approved revision and "Approve all" fix unapproved ones', async () => {
+  const db = await adminDb();
+  const wellId = db.saveWellMaster(WELL);
+  db.saveObmFormulation({ formulation_code: 'OBM-A', name: 'OBM A', owr: '80/20', components: [] });
+  db.saveObmFormulation({ formulation_code: 'OBM-B', name: 'OBM B', owr: '70/30', components: [] });
+  const [a, b] = db.listObmFormulations();
+  const res = db.addWellFormulations(wellId, [a.latest_revision_id, b.latest_revision_id], { approve: true });
+  assert.equal(res.step.status, 'Completed');
+  assert.equal(res.step.errors, 0);
+  // A new revision of A is approved elsewhere: the well follows it and stays complete.
+  db.saveObmFormulation({ formulation_code: 'OBM-A', name: 'OBM A', owr: '85/15', components: [] });
+  const a2 = db.listObmFormulations().find((x) => x.formulation_code === 'OBM-A').latest_revision_id;
+  db.approveObmRevision(a2);
+  assert.ok(db.listWellFormulations(wellId).some((x) => x.revision_id === a2 && x.status === 'Approved'));
+  // Older data: the well points at a superseded revision and a draft one.
+  db._run('DELETE FROM well_formulations WHERE well_id = ?', [wellId]);
+  db._run('INSERT INTO well_formulations VALUES (?,?)', [wellId, a.latest_revision_id]);
+  db.saveObmFormulation({ formulation_code: 'OBM-C', name: 'OBM C', owr: '90/10', components: [] });
+  const c = db.listObmFormulations().find((x) => x.formulation_code === 'OBM-C').latest_revision_id;
+  db._run('INSERT INTO well_formulations VALUES (?,?)', [wellId, c]);
+  const before = db.wellSetupStatus(wellId).modules.find((m) => m.code === 'obm');
+  assert.ok(before.issues.some((i) => /2 OBM formulations in this well not approved .*Approve all/.test(i.message)), JSON.stringify(before.issues));
+  const fix = db.approveWellFormulations(wellId);
+  assert.deepEqual([fix.approved, fix.moved], [1, 1]);
+  assert.equal(fix.step.status, 'Completed');
+  assert.ok(fix.list.every((x) => x.status === 'Approved'));
+});
