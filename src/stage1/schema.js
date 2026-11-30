@@ -629,10 +629,33 @@ const LITHOLOGIES = [
   ['Conglomerate', '#d9a066', 'circles'], ['Volcanic', '#c46a5a', 'v'], ['Basement', '#a05050', 'cross'],
 ];
 
+// Migration v4: engineers' monthly rota, and import history lines that can be deleted.
+const V4_SQL = `
+CREATE TABLE engineer_rota (
+  id            INTEGER PRIMARY KEY,
+  personnel_id  INTEGER NOT NULL REFERENCES personnel(id) ON DELETE CASCADE,
+  year          INTEGER NOT NULL,
+  month         INTEGER NOT NULL CHECK (month BETWEEN 1 AND 12),
+  sheet_name    TEXT,
+  work_location TEXT,
+  position      TEXT,
+  days_json     TEXT,
+  totals_json   TEXT,
+  total_days    INTEGER,
+  remarks       TEXT,
+  legend_json   TEXT,
+  import_batch_id INTEGER REFERENCES import_batches(id) ON DELETE SET NULL,
+  created_at    TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  UNIQUE (personnel_id, year, month)
+);
+ALTER TABLE import_batches ADD COLUMN deleted_at TEXT;
+ALTER TABLE import_batches ADD COLUMN deleted_by TEXT;
+`;
+
 const MODULES = [
   ['well', 'New well information'],
   ['inventory', 'Master inventory'],
-  ['obm', 'OBM / mud master'],
+  ['obm', 'OBM Master'],
   ['pddp', 'Drilling programme (PDDP)'],
   ['mudprog', 'Approved mud programme'],
   ['survey', 'Planned directional survey'],
@@ -644,4 +667,4 @@ const MODULES = [
   ['currency', 'Currency'],
 ];
 
-module.exports = { V2_SQL, V3_SQL, FLUID_TYPES, ROLES, CURRENCIES, LITHOLOGIES, MODULES };
+module.exports = { V2_SQL, V3_SQL, V4_SQL, FLUID_TYPES, ROLES, CURRENCIES, LITHOLOGIES, MODULES };

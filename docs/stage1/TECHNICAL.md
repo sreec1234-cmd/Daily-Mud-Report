@@ -236,3 +236,15 @@ so it does not depend on page coordinates. Values written over several lines are
 the page text. Two pages with the same heading are one interval; each section is taken from the first page that
 has it, and the treatment plan from all pages. Treatment instructions are stored one per line
 (`mud_programme_treatments`); text typed on one line may still separate them with semicolons.
+
+## Schema version 4: engineers' monthly rota, deleting import history lines
+
+`migrateV4`: table `engineer_rota` (personnel, year, month, sheet, work location, position, `days_json` one code per
+day, `totals_json` by code, `total_days`, `remarks`, `legend_json`, `import_batch_id`; one row per engineer and
+month), and `import_batches.deleted_at` / `deleted_by`. `listImportHistory` leaves deleted lines out;
+`deleteImportHistory` marks the line and writes an audit entry, it does not touch imported records.
+
+`engineersForImport` merges the employee sheet with every roster sheet (by employee ID, then name, then a name
+within two letters), and rides the rota on the sheet (`sheet.rota`, keyed by row index) to `commit`, which writes
+each month with `_writeRota` (replacing that month; the replaced row goes into the undo data). Undo deletes the
+batch's months and restores replaced ones. The OBM screen is titled OBM Master.

@@ -79,25 +79,107 @@ test('engineers: roster workbook read from its hidden employee sheet, updated by
   const bytes = await rosterBook();
   const { s, preview, res } = await run(db, 'engineers', null, 'Engineers.xlsm', bytes);
   assert.match(s.sheet, /engineers \(Employee database\)/);
-  assert.ok(s.extraction.notes.some((n) => /Engineer Four/.test(n) && /November/.test(n)), 'people only on the visible roster are pointed out');
-  assert.deepEqual([preview.summary.total, preview.summary.valid], [3, 3]);
-  assert.equal(res.summary.imported, 3);
+  assert.ok(s.extraction.notes.some((n) => /Engineer Four/.test(n) && /only on the monthly sheets/.test(n)), 'people only on a roster sheet are added and named');
+  assert.deepEqual([preview.summary.total, preview.summary.valid], [4, 4]);
+  assert.equal(res.summary.imported, 4);
   const list = db.listEngineers();
-  assert.deepEqual(list.map((e) => [e.employee_id, e.full_name]), [['101', 'Engineer One'], [null, 'Engineer Three'], ['102', 'Engineer Two']]);
-  assert.equal(list[0].email, 'one@example.com');
+  assert.deepEqual(list.map((e) => [e.employee_id, e.full_name, e.position]), [[null, 'Engineer Four', 'Mud Engineer'], ['101', 'Engineer One', 'Mud Supervisor'], [null, 'Engineer Three', 'Operations Coordinator'], ['102', 'Engineer Two', 'Mud Engineer']]);
+  assert.equal(list.find((e) => e.employee_id === '101').email, 'one@example.com');
   // The well form offers them with their ID.
   assert.ok(db.wellLookups().personnel.some((p) => p.employee_id === '102'));
   // Same ID twice is refused; a second import updates instead of adding.
   assert.throws(() => db.saveEngineer({ employee_id: '101', full_name: 'Someone Else' }), /already used by Engineer One/);
   const again = await run(db, 'engineers', null, 'Engineers.xlsm', bytes);
-  assert.deepEqual([again.res.summary.imported, again.res.summary.updated], [0, 3]);
+  assert.deepEqual([again.res.summary.imported, again.res.summary.updated], [0, 4]);
   const two = list.find((e) => e.employee_id === '102');
   db.setEngineerActive(two.id, false);
-  assert.equal(db.listEngineers().length, 2);
-  assert.equal(db.listEngineers({ includeInactive: true }).length, 3);
+  assert.equal(db.listEngineers().length, 3);
+  assert.equal(db.listEngineers({ includeInactive: true }).length, 4);
   db.undoImport(again.res.batchId || db.listImportHistory({ module: 'engineers' })[0].id);
   db.undoImport(db.listImportHistory({ module: 'engineers' }).find((b) => b.status === 'committed').id);
   assert.equal(db.listEngineers({ includeInactive: true }).length, 0);
+});
+
+// Monthly rota sheets: title rows with month, year and the day-code legend, one column per day, totals and remarks.
+function rotaBook() {
+  return book((wb) => {
+    const db = wb.addWorksheet('Employee database');
+    db.state = 'hidden';
+    db.addRow(['S/No', 'Name ', 'Employee ID', 'Position', 'Work Location']);
+    db.addRow([1, 'Engineer Alpha Long', 701, 'Mud Supervisor', 'Rig']);
+    db.addRow([2, 'Engineer Bravo', 702, 'Operations Coordinator', 'Rig']);
+    const month = (name, monthText, year, people, withStb) => {
+      const ws = wb.addWorksheet(name); ws.state = 'hidden';
+      ws.addRow(['Department', 'Operations', 'MONTHLY CONSOLIDATION', 'KJ', 'Kuwait Job/Rig days']);
+      ws.addRow(['Month', monthText, null, 'KO', 'Kuwait Office/Training']);
+      ws.addRow(['Year', year, null, 'D', 'Days off']);
+      if (withStb) ws.addRow([null, null, null, 'STB', 'Kuwait Standby']);
+      const codes = withStb ? ['KJ', 'KO', 'STB', 'D'] : ['KJ', 'KO', 'D'];
+      // The name column is headed with a person's name, as in a copied sheet.
+      ws.addRow(['Sr.No.', 'Engineer Bravo', 'Work Location', 'ID', 'Position', ...Array.from({ length: 31 }, (_, i) => new Date(Date.UTC(1900, 0, i + 1))), ...codes, 'Total Days']);
+      people.forEach(([name, id, pos, days, remark], i) => {
+        const tot = codes.map((c) => days.filter((d) => d === c).length);
+        ws.addRow([i + 1, name, 'Rig', id, pos, ...days, ...tot, days.filter(Boolean).length, remark]);
+      });
+      ws.addRow([]);
+      ws.addRow([null, 'OPERATIONS MANAGER SIGNATURE', null, 'HR /ADMIN']);
+    };
+    const jan = [...Array(20).fill('KJ'), ...Array(11).fill('D')];
+    const feb = [...Array(10).fill('D'), ...Array(18).fill('KJ'), null, null, null];
+    month('Jan-24', 'January', 2024, [['Engineer Alpha Long', 701, 'Mud Supervisor', jan, 'Office support'], ['Engineer Charlie', 704, 'Mud Supervisor', jan]]);
+    // Copied sheet: title says January, the sheet name says February; a name typed another way.
+    month('February 2024', 'January', 2024, [['Engineer Alpha Lnog', null, 'Mud Supervisor', feb], ['Engineer Bravo', 702, 'Operations Coordinator', [...feb.slice(0, 27), 'STB']]], true);
+    const sum = wb.addWorksheet('Total Working Days'); sum.state = 'hidden';
+    sum.addRow(['Sr.No.', 'Engineer Name', null, 'KJ', 'KO', 'D', 'Total Days']);
+    sum.addRow([1, 'Engineer Alpha Long', null, 38, 0, 21, 59]);
+    const now = wb.addWorksheet('October-26');
+    now.addRow(['Sr.No.', 'Engineer Name', 'Work Location', 'ID', 'Position']);
+    now.addRow([1, 'Engineer Bravo', 'Rig', 702, 'Operations Coordinator']);
+    now.addRow([2, 'Engineer Delta', 'Rig', 'Mud Supervisor', null]);
+  });
+}
+
+test('engineers workbook: everyone on every sheet, and the rota of each month with day codes, totals and remarks', async () => {
+  const db = await adminDb();
+  const bytes = await rotaBook();
+  const { s, preview, res } = await run(db, 'engineers', null, 'Engineers.xlsm', bytes);
+  const notes = s.extraction.notes.join('\n');
+  assert.match(notes, /2 more people found only on the monthly sheets and added: Engineer Charlie \(704\), Engineer Delta \(no ID\)/);
+  assert.match(notes, /"Engineer Alpha Lnog" \(sheet February 2024\) taken as Engineer Alpha Long \(701\)/);
+  assert.match(notes, /Monthly rota read from 2 sheets, January 2024 to February 2024/);
+  assert.match(notes, /"February 2024" says January 2024 inside; taken as February 2024/);
+  assert.match(notes, /names only \(no daily rota\): October-26/);
+  assert.deepEqual([preview.summary.total, res.summary.imported], [4, 4]);
+  const eng = db.listEngineers();
+  const delta = eng.find((e) => e.full_name === 'Engineer Delta');
+  assert.deepEqual([delta.employee_id, delta.position], [null, 'Mud Supervisor'], 'a position typed in the ID column is the position');
+  const alpha = eng.find((e) => e.employee_id === '701');
+  assert.equal(alpha.rota_months, 2);
+  const rota = db.listEngineerRota(alpha.id);
+  assert.deepEqual(rota.map((r) => [r.year, r.month]), [[2024, 2], [2024, 1]]);
+  assert.equal(rota[1].days.length, 31);
+  assert.equal(rota[0].days.length, 29, 'February 2024 has 29 days');
+  assert.deepEqual(rota[1].totals, { KJ: 20, KO: 0, D: 11 });
+  assert.deepEqual([rota[1].total_days, rota[1].remarks, rota[1].sheet_name], [31, 'Office support', 'Jan-24']);
+  assert.deepEqual(rota[0].legend, { KJ: 'Kuwait Job/Rig days', KO: 'Kuwait Office/Training', D: 'Days off', STB: 'Kuwait Standby' });
+  const bravoFeb = db.listRotaMonth(2024, 2).find((r) => r.employee_id === '702');
+  assert.deepEqual([bravoFeb.days[27], bravoFeb.totals.STB], ['STB', 1]);
+  assert.deepEqual(db.listRotaMonths().map((m) => [m.year, m.month, m.engineers]), [[2024, 2, 2], [2024, 1, 2]]);
+  // Importing again replaces each month; undoing that brings the first import's months back.
+  const again = await run(db, 'engineers', null, 'Engineers.xlsm', bytes);
+  assert.equal(again.res.summary.updated, 4);
+  assert.equal(db._scalar('SELECT COUNT(*) FROM engineer_rota'), 4);
+  const hist = db.listImportHistory({ module: 'engineers' });
+  db.undoImport(hist[0].id);
+  assert.equal(db._scalar('SELECT COUNT(*) FROM engineer_rota WHERE import_batch_id = ?', [hist[1].id]), 4);
+  db.undoImport(hist[1].id);
+  assert.equal(db._scalar('SELECT COUNT(*) FROM engineer_rota'), 0);
+  assert.equal(db.listEngineers({ includeInactive: true }).length, 0);
+  // A line can be deleted from the import history; the audit trail keeps it.
+  db.deleteImportHistory(hist[1].id);
+  assert.deepEqual(db.listImportHistory({ module: 'engineers' }).map((b) => b.id), [hist[0].id]);
+  assert.ok(db._scalar("SELECT COUNT(*) FROM audit_log WHERE action = 'delete-import-history'") >= 1);
+  assert.throws(() => db.deleteImportHistory(hist[1].id), /not found/);
 });
 
 // ---------------- product list ----------------

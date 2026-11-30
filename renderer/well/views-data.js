@@ -106,7 +106,7 @@ s1view('s1-inventory', async (opt0 = {}) => {
   }
 }, 's1-inventory');
 
-// ---------- 3. OBM formulations ----------
+// ---------- 3. OBM Master ----------
 const OBM_FIELDS = [
   { k: 'formulation_code', label: 'Formulation ID', req: true }, { k: 'name', label: 'Formulation name', req: true, cls: 'wide' },
   { k: 'mud_system', label: 'Mud system' }, { k: 'base_oil', label: 'Base oil' }, { k: 'owr', label: 'Oil/water ratio' },
@@ -189,16 +189,21 @@ async function obmCompare(ids) {
 }
 
 s1view('s1-obm', async () => {
-  const h = await wellHeader('OBM formulations', 'Well management · Step 3', 's1-obm');
+  const h = await wellHeader('OBM Master', 'Well management · Step 3', 's1-obm');
   if (!h) return;
   const [list, chosen] = await Promise.all([call('listObmFormulations', {}), call('listWellFormulations', S1.wellId)]);
   const chosenRev = new Set(chosen.map((c) => c.revision_id));
   const reload = () => go('s1-obm');
   h.body.innerHTML = `
-    <div class="toolbar"><span class="muted">${list.length} formulations in the master. ${chosen.length} selected for this well.</span><input id="obmFind" placeholder="Search ID, name, contract" style="width:220px;margin-left:10px"><span class="spacer"></span>
+    <div class="toolbar"><span class="muted">${list.length} formulations in the master. ${chosen.length} selected for this well.</span><span class="spacer"></span>
       <button class="btn" id="tpl">Download template</button>${can('edit') ? '<button class="btn" id="imp">Import from Excel</button><button class="btn" id="newF">+ New formulation</button><button class="btn primary" id="saveSel">Save selection for this well</button>' : ''}</div>
+    <div class="toolbar"><input id="obmFind" placeholder="Search ID, name, contract, mud weight" style="width:260px">
+      <select id="obmContract" style="width:auto"><option value="">All contracts</option>${[...new Set(list.map((r) => r.contract_type).filter(Boolean))].sort().map((c) => `<option>${esc(c)}</option>`).join('')}</select>
+      <label style="display:flex;gap:6px;align-items:center;font-size:12.5px"><input type="checkbox" id="obmOnly" style="width:auto"> Ticked only</label>
+      ${can('edit') ? '<button class="btn sm" id="obmAll">Select all shown</button><button class="btn sm" id="obmNone">Clear selection</button>' : ''}
+      <span class="spacer"></span><span class="muted" id="obmCount"></span></div>
     <div class="panel" style="padding:0">${dataTable([
-    { k: 'pick', label: 'Use', fmt: (r) => { const revId = r.approved_revision_id || r.latest_revision_id; const on = chosen.some((c) => c.formulation_code === r.formulation_code); return `<input type="checkbox" style="width:auto" data-pick="${revId}" ${on ? 'checked' : ''} ${can('edit') ? '' : 'disabled'}>`; } },
+    { k: 'pick', label: 'Use', labelHtml: can('edit') ? '<input type="checkbox" id="obmHead" style="width:auto" title="Tick or untick all shown">' : '', fmt: (r) => { const revId = r.approved_revision_id || r.latest_revision_id; const on = chosen.some((c) => c.formulation_code === r.formulation_code); return `<input type="checkbox" style="width:auto" data-pick="${revId}" ${on ? 'checked' : ''} ${can('edit') ? '' : 'disabled'}>`; } },
     { k: 'formulation_code', label: 'Formulation ID', fmt: (r) => `<b>${esc(r.formulation_code)}</b>` }, { k: 'name', label: 'Name' }, { k: 'mud_system', label: 'Mud system' },
     { k: 'base_oil', label: 'Base oil' }, { k: 'owr', label: 'OWR' }, { k: 'mud_weight_kgm3', label: 'Mud weight', q: 'mud_weight' },
     { k: 'contract_type', label: 'Contract' }, { k: 'unit_size', label: 'Unit size' }, { k: 'unit_price', label: 'Unit price', num: true, fmt: obmPrice },
@@ -210,11 +215,37 @@ s1view('s1-obm', async () => {
     <div id="naSlot"></div>
     <div class="panel"><h2>Import history</h2><div id="histSlot"></div></div>`;
   $('#tpl').onclick = () => downloadTemplate('obm', S1.wellId);
-  if ($('#imp')) $('#imp').onclick = () => openImport('obm', { wellId: S1.wellId, title: 'Import OBM formulations', onDone: reload });
+  if ($('#imp')) $('#imp').onclick = () => openImport('obm', { wellId: S1.wellId, title: 'Import OBM Master', onDone: reload });
   if ($('#newF')) $('#newF').onclick = () => obmEditor(null, reload);
   if ($('#saveSel')) $('#saveSel').onclick = async () => { await call('setWellFormulations', S1.wellId, $$('[data-pick]:checked').map((c) => Number(c.dataset.pick))); toast('Selection saved'); reload(); };
   $$('tr[data-form]').forEach((tr) => tr.addEventListener('click', (e) => { if (e.target.closest('input')) return; obmDetail(Number(tr.dataset.form), reload); }));
-  $('#obmFind').oninput = (e) => { const t = e.target.value.trim().toLowerCase(); $$('tr[data-form]').forEach((tr) => { tr.style.display = !t || tr.textContent.toLowerCase().includes(t) ? '' : 'none'; }); };
+  // Selecting: tick rows, or tick every row the search / contract filter shows; Save keeps the selection for the well.
+  const rowsEl = () => $$('tr[data-form]');
+  const shownRows = () => rowsEl().filter((tr) => tr.style.display !== 'none');
+  const boxOf = (tr) => $('[data-pick]', tr);
+  const count = () => {
+    const ticked = $$('[data-pick]:checked').length;
+    $('#obmCount').textContent = `${ticked} ticked${ticked !== chosen.length || $$('[data-pick]:checked').some((c) => !chosen.some((x) => x.revision_id === Number(c.dataset.pick))) ? ' (not saved yet)' : ''} · ${shownRows().length} shown`;
+    const sh = shownRows();
+    if ($('#obmHead')) { $('#obmHead').checked = sh.length > 0 && sh.every((tr) => boxOf(tr) && boxOf(tr).checked); }
+  };
+  const applyFilter = () => {
+    const t = $('#obmFind').value.trim().toLowerCase(); const c = $('#obmContract').value; const only = $('#obmOnly').checked;
+    const byId = new Map(list.map((r) => [String(r.id), r]));
+    rowsEl().forEach((tr) => {
+      const r = byId.get(tr.dataset.form);
+      const ok = (!t || tr.textContent.toLowerCase().includes(t)) && (!c || (r && r.contract_type === c)) && (!only || (boxOf(tr) && boxOf(tr).checked));
+      tr.style.display = ok ? '' : 'none';
+    });
+    count();
+  };
+  $('#obmFind').oninput = applyFilter; $('#obmContract').onchange = applyFilter; $('#obmOnly').onchange = applyFilter;
+  const setShown = (on) => { shownRows().forEach((tr) => { const b = boxOf(tr); if (b && !b.disabled) b.checked = on; }); count(); };
+  if ($('#obmAll')) $('#obmAll').onclick = () => setShown(true);
+  if ($('#obmNone')) $('#obmNone').onclick = () => { $$('[data-pick]').forEach((b) => { b.checked = false; }); applyFilter(); };
+  if ($('#obmHead')) $('#obmHead').onchange = (e) => setShown(e.target.checked);
+  $$('[data-pick]').forEach((b) => { b.onchange = count; });
+  count();
   naPanel('obm', $('#naSlot'), 'a well drilled only with water-based mud');
   $('#histSlot').innerHTML = await importHistoryHtml('obm', null);
   bindImportHistory($('#histSlot'), 'obm', reload);

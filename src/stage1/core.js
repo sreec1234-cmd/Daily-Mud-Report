@@ -1,7 +1,7 @@
 'use strict';
 // Stage 1 core: migration v2, users and roles, audit log, revision and status helpers.
 const crypto = require('crypto');
-const { V2_SQL, V3_SQL, FLUID_TYPES, ROLES, CURRENCIES, LITHOLOGIES, MODULES } = require('./schema');
+const { V2_SQL, V3_SQL, V4_SQL, FLUID_TYPES, ROLES, CURRENCIES, LITHOLOGIES, MODULES } = require('./schema');
 const Units = require('../services/units');
 
 const isBlank = (v) => v === undefined || v === null || v === '';
@@ -32,6 +32,10 @@ function migrateV3(mdb) {
   const db = mdb.db;
   db.exec(V3_SQL);
   FLUID_TYPES.forEach(([name, code, color], i) => db.run('INSERT INTO fluid_types(name, code, color, sort, builtin) VALUES (?,?,?,?,1)', [name, code, color, i]));
+}
+
+function migrateV4(mdb) {
+  mdb.db.exec(V4_SQL);
 }
 
 function migrateV2(mdb) {
@@ -366,4 +370,4 @@ const CORE_PERMS = {
   listUsers: 'admin', listRoles: 'read', saveUser: 'admin', changeOwnPassword: 'read', auditLog: 'read',
 };
 
-module.exports = { revisioned, migrateV2, migrateV3, coreMethods, CORE_PERMS, hashPassword, isBlank, num, str, nowIso, MODULES, ROLE_RANK, PERM_RANK };
+module.exports = { revisioned, migrateV2, migrateV3, migrateV4, coreMethods, CORE_PERMS, hashPassword, isBlank, num, str, nowIso, MODULES, ROLE_RANK, PERM_RANK };

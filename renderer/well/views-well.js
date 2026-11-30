@@ -147,7 +147,7 @@ s1view('s1-master', async (opts = {}) => {
 function duplicateDialog(id, src) {
   openModal({
     title: `Duplicate ${src.name}`, size: 'small',
-    body: `<p class="hint">Rig equipment, products, OBM formulations, units and currency are copied. Well-specific data is copied only if you tick it, and arrives as a new draft that needs approval.</p>
+    body: `<p class="hint">Rig equipment, products, OBM Master formulations, units and currency are copied. Well-specific data is copied only if you tick it, and arrives as a new draft that needs approval.</p>
       <div class="formrow">${fields([{ k: 'name', label: 'Name of the new well', req: true, cls: 'full' }], { name: `${src.name} (copy)` })}
       ${[['programmes', 'Drilling and mud programmes'], ['survey', 'Planned survey'], ['formations', 'Formation tops']].map(([k, l]) => `<label class="full" style="display:flex;gap:6px;align-items:center;font-size:13px;color:var(--ink)"><input type="checkbox" data-inc="${k}" style="width:auto"> ${l}</label>`).join('')}</div>`,
     buttons: [{ label: 'Cancel' }, {

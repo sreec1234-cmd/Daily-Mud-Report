@@ -7,9 +7,9 @@
 const fs = require('fs');
 const path = require('path');
 const initSqlJs = require('sql.js');
-const { migrateV2, migrateV3 } = require('./stage1/core');
+const { migrateV2, migrateV3, migrateV4 } = require('./stage1/core');
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (
@@ -251,6 +251,18 @@ class MudDatabase {
       } catch (err) {
         this.db.run('ROLLBACK');
         throw new Error(`Database upgrade to version 3 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 4) {
+      // Engineers' monthly rota; import history lines that can be deleted. All or nothing.
+      this.db.run('BEGIN');
+      try {
+        migrateV4(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 4 failed, nothing was changed: ${err.message}`);
       }
       this._migrated = true;
     }

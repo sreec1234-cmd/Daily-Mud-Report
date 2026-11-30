@@ -194,7 +194,7 @@ const methods = {
   },
 
   listImportHistory({ wellId = null, module = null } = {}) {
-    const where = []; const p = [];
+    const where = ['b.deleted_at IS NULL']; const p = [];
     if (wellId) { where.push('b.well_id = ?'); p.push(wellId); }
     if (module) { where.push('b.module = ?'); p.push(module); }
     return this._all(`SELECT b.id, b.well_id, b.module, b.sheet_name, b.status, b.total_records, b.imported_records, b.updated_records,
@@ -230,6 +230,18 @@ const methods = {
     return engine.templateWorkbook(spec, this.wellUnits(wellId).units);
   },
 
+  // Removes a line from the import history. The data an import brought in stays; undo it first to remove that too.
+  deleteImportHistory(batchId) {
+    return this._tx(() => {
+      const b = this._get('SELECT b.*, f.original_name FROM import_batches b LEFT JOIN import_files f ON f.id = b.file_id WHERE b.id = ?', [batchId]);
+      if (!b || b.deleted_at) throw new Error('Import not found.');
+      this._run("UPDATE import_batches SET deleted_at = datetime('now','localtime'), deleted_by = ? WHERE id = ?", [this._user(), batchId]);
+      this._audit({ well_id: b.well_id, module: b.module, action: 'delete-import-history', entity: 'import_batches', entity_id: batchId,
+        details: { file: b.original_name, status: b.status, imported: b.imported_records, updated: b.updated_records, rejected: b.rejected_records, data_kept: b.status === 'committed' } });
+      return true;
+    });
+  },
+
   undoImport(batchId) {
     return this._tx(() => {
       const b = this._get('SELECT * FROM import_batches WHERE id = ?', [batchId]);
@@ -247,7 +259,7 @@ const methods = {
 
 const perms = {
   importSpecsList: 'read', importStart: 'edit', importSheetSetup: 'edit', importPreview: 'edit', importCommit: 'edit',
-  listImportHistory: 'read', importErrorReport: 'read', importPreviewErrorReport: 'edit', importTemplate: 'read', undoImport: 'edit',
+  listImportHistory: 'read', importErrorReport: 'read', importPreviewErrorReport: 'edit', importTemplate: 'read', undoImport: 'edit', deleteImportHistory: 'edit',
 };
 
 module.exports = { methods, perms };

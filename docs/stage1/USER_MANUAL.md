@@ -39,7 +39,7 @@ the status of each and the overall completion.
 |---|---|---|
 | 1 | New well / well form | Well name, rig, client, contractor, field, location, country, type, onshore/offshore, spud date, planned TD, status, engineer, unit system |
 | 2 | Master inventory | Import the product list from Excel (the template or your own product master list), or add products by hand; assign the products used on this well and set well prices |
-| 3 | OBM formulations | Import formulations or the whole-mud price list, approve them, and tick the ones used on this well (or mark not applicable for a water-based well) |
+| 3 | OBM Master | Import formulations or the whole-mud price list, approve them, and tick the ones used on this well: search, filter by contract, **Select all shown** / **Clear selection**, then **Save selection for this well** (or mark not applicable for a water-based well) |
 | 4 | Drilling programme (PDDP) | Import the PDDP or two-phase programme, check the schematic, approve the revision |
 | 5 | Approved mud programme | Import the mud programme, check the comparison with the PDDP, approve the revision |
 | 6 | Directional survey | Import the planned survey, check the plots, approve (or mark not applicable for a vertical well) |
@@ -83,7 +83,9 @@ programme and the formation database also accept a PDF, so their button reads **
 4. **Done.** The summary shows how many rows were imported, updated and rejected.
 
 The original file is stored with the import. **Import history** on each screen lists every import with its
-error report, and an import that has not been approved yet can be **undone**.
+error report, and an import that has not been approved yet can be **undone**. **Delete** removes a line from the
+history (for example a failed or superseded attempt); the records that import brought in stay, so use **Undo**
+first if they should go too. The deletion is kept in the audit log.
 
 ### Reading a programme document
 
@@ -132,16 +134,21 @@ Step 2 then offers **Read from workbook** first, already mapped; the original sh
   becomes one formulation with its mud system, oil/water ratio, weighting material, mud weight, fluid class,
   unit size, unit price and contract. The ID is made from contract, type and mud weight (for example
   `DEV-OBM-80/20-CACO3-MW7.4`) so a new price list updates the same formulations. A price list is not ticked
-  for the well as a whole; tick the mud types you use. The OBM formulations list and the "Selected for this well" table show contract, unit size and unit price; the search box above the list filters it. The price list states no currency, so the price is shown without one until a currency column or a "Price KWD" style header is given.
+  for the well as a whole; tick the mud types you use. The OBM Master list and the "Selected for this well" table show contract, unit size and unit price; the search box above the list filters it. The price list states no currency, so the price is shown without one until a currency column or a "Price KWD" style header is given.
 - **Planned wellpath report** (planning software export): the station table is found under the report header,
   with its units from the row under the headers (`[ft]`, `[°/100ft]`). TVDSS, grid coordinates, latitude and
   longitude, toolface and comments are kept. Two stations at the same depth (a casing point and a KOP marker)
   become one, keeping both comments. The section azimuth is set on the survey, and the report header (operator,
   datum, magnetic model...) and its tables (location, hole and casing sections, targets, survey programme) are
   shown under **Wellpath report details**.
-- **Engineers roster**: the employee sheet (even when hidden) is read: employee ID, name, position, work location,
-  company, email, phone, nationality. People listed on a visible monthly roster but missing from the employee sheet
-  are named in the notes.
+- **Engineers workbook**: every sheet is read, hidden ones too. The employee sheet gives employee ID, name,
+  position, work location (and company, email, phone, nationality when present). People who appear only on a
+  monthly sheet are added with their latest ID, position and location, and named in the notes; a name typed two
+  ways ("Andrie" / "Andrei") is joined to the same person and pointed out. Each monthly sheet ("Jan-24",
+  "January 2025", "May-2026") gives that month's rota for every engineer: the code for each day (KJ, KO, STB, D, as
+  explained in the sheet's legend), the day totals and the remarks ("Office support"). The month is taken from the
+  sheet name; when the month written inside the sheet differs, the notes say so. A sheet with names only (no day
+  columns) adds people but no rota.
 
 Ranges in the mud programme can be written as `18-24`, `<4`, `>500`, `max 4` or a single value.
 `N/C` (no control) and `N/A` are read as no limit.
@@ -179,7 +186,9 @@ and patterns can be changed with **Edit lithologies**.
 add, edit, deactivate (an engineer on a well is never deleted). **Import from Excel** reads the template or your
 roster workbook (see above); a second import updates people by employee ID, and blank cells keep what is there.
 The well form's engineer box offers the active engineers with their ID and position. A new engineer with an
-employee ID or name already in the list is refused.
+employee ID or name already in the list is refused. **Monthly rota** shows every engineer's days for a chosen month,
+coloured by code, with totals and remarks; opening an engineer shows their month-by-month totals. Importing the
+workbook again replaces the months it holds, and undoing that import brings the earlier months back.
 
 ## Equipment
 

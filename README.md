@@ -4,7 +4,7 @@ A Windows desktop app for drilling fluids engineers to write daily mud reports,
 keep them in one database, and go back to view or edit any previous day.
 
 It now includes **Stage 1: new well setup and master configuration**. Before the first daily report,
-a well is set up in 12 steps (well data, master inventory, OBM formulations, drilling programme, approved mud
+a well is set up in 12 steps (well data, master inventory, OBM Master, drilling programme, approved mud
 programme, planned survey, pits, pumps, solids control, formations, units, currency), validated, and approved.
 Approval saves the Well Master and shows **WELL SETUP COMPLETED SUCCESSFULLY** with a button that goes straight
 to daily mud reporting. See [the Stage 1 user manual](docs/stage1/USER_MANUAL.md).

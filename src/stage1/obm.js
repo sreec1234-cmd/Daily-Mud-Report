@@ -153,7 +153,7 @@ function groupRows(rows) {
 
 const importSpecs = {
   obm: {
-    title: 'OBM Formulation Master',
+    title: 'OBM Master',
     sheetName: 'OBM Formulations',
     // Whole-mud price lists ("OBM 80/20, MW-11.2 | Whole Mud | 1 bbl | price | contract") are read into
     // one formulation per mud type and weight, with its price.

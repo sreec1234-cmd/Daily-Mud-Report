@@ -60,7 +60,12 @@ const ENG_TESTS = [
 ];
 function engineerRows(sheet) {
   // A roster needs a name column and an ID or position column beside it.
-  const h = findHeader(sheet, ENG_TESTS, { maxRow: 8, accept: (c) => c.id !== undefined || c.position !== undefined });
+  let h = findHeader(sheet, ENG_TESTS, { maxRow: 8, accept: (c) => c.id !== undefined || c.position !== undefined });
+  if (!h) {
+    // A roster whose name column is headed with a person's name instead of "Name": the column after "Sr. No.".
+    const g = findHeader(sheet, [['sr', /^s\.? ?\/? ?no|^sr\b|^serial/], ...ENG_TESTS.slice(1, 4).map(([k, re]) => [k, re])], { maxRow: 8 });
+    if (g) h = { row: g.row, cols: { name: g.cols.sr + 1, id: g.cols.id, position: g.cols.position, location: g.cols.location } };
+  }
   if (!h || isTemplate(sheet, h.row, ['engineer name', 'employee id', 'status'])) return null;
   const out = [];
   for (let r = h.row + 1; r < sheet.rows.length; r++) {
@@ -70,12 +75,90 @@ function engineerRows(sheet) {
     // Signature blocks, totals and day codes under a roster are not engineers.
     if (/^\d+$/.test(name) || /signature|total|prepared by|approved by|operations manager$/i.test(name)) continue;
     const g = (k) => (h.cols[k] === undefined ? null : text(row[h.cols[k]]) || null);
-    let id = g('id');
-    if (id && !/\d/.test(id)) id = null;
-    out.push({ name, id, position: g('position'), location: g('location'), email: g('email'), phone: g('phone'), company: g('company'), nationality: g('nationality'), status: g('status'), notes: g('notes') });
+    let id = g('id'); let position = g('position');
+    // A position typed in the ID column (ID left out) is still the position.
+    if (id && !/\d/.test(id)) { if (!position || /^0$/.test(position)) position = id; id = null; }
+    if (position && !/[a-z]/i.test(position)) position = null;
+    out.push({ name, id, position, location: g('location'), email: g('email'), phone: g('phone'), company: g('company'), nationality: g('nationality'), status: g('status'), notes: g('notes'), r });
   }
   return { header: h, rows: out };
 }
+
+// ---------- engineers' monthly rota ----------
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const monthNo = (t) => { const m = lc(t).match(/^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?$/); return m ? MONTHS.findIndex((x) => x.toLowerCase().startsWith(m[1])) + 1 : 0; };
+const fullYear = (y) => (y < 100 ? 2000 + y : y);
+// Month of a roster sheet from its name ("Jan-24", "January 2025", "May-2026").
+function monthFromName(name) {
+  const m = lc(name).match(/^([a-z]+)[\s\-_.]*(\d{2}|\d{4})$/);
+  const mo = m ? monthNo(m[1]) : 0;
+  return mo ? { year: fullYear(Number(m[2])), month: mo } : null;
+}
+// Month and year written in the sheet's title rows ("Month | July", "Month: July", "Year | 2025").
+function monthFromCells(sheet, upto) {
+  let month = 0; let year = 0;
+  for (let r = 0; r < upto; r++) {
+    const row = cellsOf(sheet, r).map(text);
+    row.forEach((t, c) => {
+      const mm = t.match(/^month\s*:?\s*([a-z]*)$/i); const yy = t.match(/^year\s*:?\s*(\d{4})?$/i);
+      const next = row.slice(c + 1).find((x) => x) || '';
+      if (mm && !month) month = monthNo(mm[1]) || monthNo(next);
+      if (yy && !year) year = Number(yy[1] || (/^\d{4}$/.test(next) ? next : 0));
+    });
+  }
+  return month && year ? { year, month } : null;
+}
+// Day codes explained above the roster ("KJ | Kuwait Job/Rig", "D | Days off").
+function legendOf(sheet, upto) {
+  const legend = {};
+  for (let r = 0; r < upto; r++) {
+    const row = cellsOf(sheet, r).map(text);
+    row.forEach((t, c) => { if (/^[A-Z]{1,4}$/.test(t) && row[c + 1] && /[a-z]/.test(row[c + 1])) legend[t] = row[c + 1]; });
+  }
+  return legend;
+}
+const daysIn = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+// One roster sheet: per engineer row the code for each day, the sheet's day totals and remarks.
+function rotaOf(sheet, x) {
+  const hr = x.header.row;
+  const named = monthFromName(sheet.name); const written = monthFromCells(sheet, hr);
+  const when = named || written;
+  if (!when) return null;
+  const head = cellsOf(sheet, hr).map(text);
+  const legend = legendOf(sheet, hr);
+  const firstData = Math.max(...Object.values(x.header.cols)) + 1;
+  // Totals: columns headed with a day code, then "Total Days"; anything after that is a remark.
+  const codeCols = []; let totalCol = -1;
+  head.forEach((t, c) => {
+    if (c < firstData) return;
+    if (/^total/i.test(t)) { if (totalCol < 0) totalCol = c; } else if (totalCol < 0 && /^[A-Z]{1,4}$/.test(t)) codeCols.push(c);
+  });
+  if (!codeCols.length && totalCol < 0) return null; // a plain list, not a rota
+  const lastDay = (codeCols.length ? codeCols[0] : totalCol) - 1;
+  const nDays = Math.min(lastDay - firstData + 1, daysIn(when.year, when.month));
+  if (nDays < 28) return null;
+  const rota = new Map();
+  for (const e of x.rows) {
+    const row = sheet.rows[e.r] || [];
+    const days = Array.from({ length: nDays }, (_, i) => text(row[firstData + i]).toUpperCase() || null);
+    if (!days.some(Boolean)) continue;
+    const totals = {};
+    for (const c of codeCols) { const n = numOf(row[c]); totals[head[c]] = n ?? days.filter((d) => d === head[c]).length; }
+    for (const d of days) if (d && !(d in totals)) totals[d] = days.filter((x2) => x2 === d).length;
+    const remarks = row.slice((totalCol >= 0 ? totalCol : lastDay) + 1).map(text).filter((t) => t && /[a-z]/i.test(t)).join('; ') || null;
+    rota.set(e, { year: when.year, month: when.month, sheet: text(sheet.name), location: e.location, position: e.position, days, totals,
+      total: totalCol >= 0 ? numOf(row[totalCol]) : days.filter(Boolean).length, remarks, legend });
+  }
+  return { when, named, written, rota };
+}
+// Levenshtein distance, for names typed two ways ("Ionut Andrie Popa" / "Ionut Andrei Popa").
+function editDistance(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+
 function engineersForImport(sheets) {
   if (!sheets || !sheets.length) return { sheets: [], notes: [] };
   const found = sheets.map((s) => ({ s, x: engineerRows(s) })).filter((f) => f.x && f.x.rows.length);
@@ -83,20 +166,68 @@ function engineersForImport(sheets) {
   // The master list: a sheet named like an employee database, otherwise the one with the most engineers.
   const named = found.filter((f) => /employee|engineer|staff|personnel|master|database/i.test(f.s.name));
   const pick = (named.length ? named : found).reduce((a, b) => (b.x.rows.length > a.x.rows.length ? b : a));
-  const key = (e) => e.name.toLowerCase();
-  const have = new Set(pick.x.rows.map(key));
-  const headers = ['Employee ID', 'Engineer Name', 'Position', 'Work Location', 'Company', 'Email', 'Phone', 'Nationality', 'Status', 'Notes'];
-  const rows = pick.x.rows.map((e) => [e.id, e.name, e.position, e.location, e.company, e.email, e.phone, e.nationality,
-    e.status ? (/^(inactive|no|n|0|left|resigned)$/i.test(e.status) ? 'Inactive' : 'Active') : null, e.notes]);
+  const people = []; const byId = new Map(); const byName = new Map();
+  const nkey = (n) => lc(n);
+  const add = (e, from) => { const p = { ...e, from, rota: [] }; people.push(p); if (p.id) byId.set(p.id, p); byName.set(nkey(p.name), p); return p; };
+  pick.x.rows.forEach((e) => { if (!(e.id && byId.has(e.id)) && !byName.has(nkey(e.name))) add(e, pick.s.name); });
   const notes = [`${pick.x.rows.length} engineers on sheet "${pick.s.name}"${pick.s.hidden ? ' (hidden sheet)' : ''}.`];
-  const noId = pick.x.rows.filter((e) => !e.id).map((e) => e.name);
-  if (noId.length) notes.push(`No employee ID for: ${noId.join(', ')}.`);
-  // Visible sheets (for example the current month's roster) that list people the master list does not have.
-  for (const f of found.filter((x) => x !== pick && !x.s.hidden)) {
-    const extra = f.x.rows.filter((e) => !have.has(key(e)));
-    if (extra.length) notes.push(`Sheet "${f.s.name}" also lists ${extra.map((e) => `${e.name}${e.id ? ` (${e.id})` : ''}`).join(', ')}, not in "${pick.s.name}". Choose that sheet to import them.`);
+  // Every other sheet: monthly rosters (also hidden ones) add their people and each month's rota.
+  const months = []; const fuzzy = new Set(); const mismatch = [];
+  for (const f of found.filter((x) => x !== pick)) {
+    const ro = rotaOf(f.s, f.x);
+    if (ro) months.push({ f, ro });
+    else months.push({ f, ro: null });
   }
-  return { sheets: [{ name: `Read from workbook: engineers (${pick.s.name})`, rows: [headers, ...rows], extracted: true }], notes };
+  // Oldest month first, so the latest roster gives the current position and work location.
+  const order = (m) => (m.ro ? m.ro.when.year * 12 + m.ro.when.month : 1e9);
+  months.sort((a, b) => order(a) - order(b));
+  const added = [];
+  for (const { f, ro } of months) {
+    if (ro && ro.named && ro.written && (ro.named.month !== ro.written.month || ro.named.year !== ro.written.year)) {
+      mismatch.push(`"${f.s.name}" says ${MONTHS[ro.written.month - 1]} ${ro.written.year} inside; taken as ${MONTHS[ro.named.month - 1]} ${ro.named.year} from the sheet name`);
+    }
+    for (const e of f.x.rows) {
+      let p = (e.id && byId.get(e.id)) || byName.get(nkey(e.name));
+      if (!p) {
+        const close = people.find((q) => nkey(q.name).length > 8 && editDistance(nkey(q.name), nkey(e.name)) <= 2 && (!e.id || !q.id || e.id === q.id));
+        if (close) { p = close; fuzzy.add(`"${e.name}" (sheet ${f.s.name}) taken as ${close.name}${close.id ? ` (${close.id})` : ''}`); byName.set(nkey(e.name), p); }
+      }
+      if (!p) { p = add(e, f.s.name); added.push(p); }
+      if (!p.id && e.id && !byId.has(e.id)) { p.id = e.id; byId.set(e.id, p); }
+      if (p.from !== pick.s.name) { // people only on rosters take their latest details
+        if (e.position) p.position = e.position;
+        if (e.location) p.location = e.location;
+      } else {
+        if (!p.position && e.position) p.position = e.position;
+        if (!p.location && e.location) p.location = e.location;
+      }
+      const m = ro && ro.rota.get(e);
+      if (m) {
+        const i = p.rota.findIndex((x) => x.year === m.year && x.month === m.month);
+        if (i >= 0) p.rota[i] = m; else p.rota.push(m);
+      }
+    }
+  }
+  if (added.length) notes.push(`${added.length} more people found only on the monthly sheets and added: ${added.map((e) => `${e.name}${e.id ? ` (${e.id})` : ' (no ID)'}`).join(', ')}.`);
+  if (fuzzy.size) notes.push(`Names spelled another way were joined: ${[...fuzzy].join('; ')}. Check them in the preview.`);
+  const rotaSheets = months.filter((m) => m.ro);
+  if (rotaSheets.length) {
+    const first = rotaSheets[0].ro.when; const last = rotaSheets[rotaSheets.length - 1].ro.when;
+    notes.push(`Monthly rota read from ${rotaSheets.length} sheets, ${MONTHS[first.month - 1]} ${first.year} to ${MONTHS[last.month - 1]} ${last.year}: the code for each day, the day totals and remarks.`);
+    const dup = rotaSheets.map((m) => `${m.ro.when.year}-${m.ro.when.month}`).filter((k, i, a) => a.indexOf(k) !== i);
+    if (dup.length) notes.push(`Two sheets are for the same month (${[...new Set(dup)].join(', ')}); the later sheet is kept.`);
+  }
+  if (mismatch.length) notes.push(`Month written inside a sheet differs from its name: ${mismatch.join('; ')}.`);
+  const skipped = months.filter((m) => !m.ro && m.f.s !== pick.s).map((m) => m.f.s.name);
+  if (skipped.length) notes.push(`Sheets with names only (no daily rota): ${skipped.join(', ')}.`);
+  const noId = people.filter((e) => !e.id).map((e) => e.name);
+  if (noId.length) notes.push(`No employee ID for: ${noId.join(', ')}.`);
+  const headers = ['Employee ID', 'Engineer Name', 'Position', 'Work Location', 'Company', 'Email', 'Phone', 'Nationality', 'Status', 'Notes', 'Rota Months'];
+  const rows = people.map((e) => [e.id, e.name, e.position, e.location, e.company, e.email, e.phone, e.nationality,
+    e.status ? (/^(inactive|no|n|0|left|resigned)$/i.test(e.status) ? 'Inactive' : 'Active') : null, e.notes, e.rota.length || null]);
+  const sheet = { name: `Read from workbook: engineers (${pick.s.name}${rotaSheets.length ? ` and ${rotaSheets.length} monthly sheets` : ''})`, rows: [headers, ...rows], extracted: true };
+  sheet.rota = Object.fromEntries(people.map((e, i) => [i + 1, e.rota]).filter(([, r]) => r.length));
+  return { sheets: [sheet], notes };
 }
 
 // ---------- product master list ----------

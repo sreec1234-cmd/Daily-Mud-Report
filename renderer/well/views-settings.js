@@ -250,13 +250,30 @@ const ENGINEER_FIELDS = [
   { k: 'email', label: 'Email' }, { k: 'phone', label: 'Phone' },
   { k: 'notes', label: 'Notes', cls: 'full' },
 ];
-function engineerDialog(e, lists, onSaved) {
+// Day codes in a rota: colour per code, explained by the sheet's own legend.
+const ROTA_COLORS = { KJ: '#2e7d32', KO: '#1565c0', STB: '#ef6c00', D: '#9e9e9e' };
+const rotaColor = (c) => ROTA_COLORS[c] || '#6d4c41';
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const rotaCell = (c) => (c ? `<td title="${esc(c)}" style="padding:2px 0;text-align:center;font-size:10px;color:#fff;background:${rotaColor(c)}">${esc(c)}</td>` : '<td></td>');
+const legendHtml = (legend) => Object.entries(legend).map(([c, t]) => `<span style="display:inline-flex;align-items:center;gap:4px;margin-right:12px"><span style="width:12px;height:12px;border-radius:2px;background:${rotaColor(c)}"></span><b>${esc(c)}</b> ${esc(t)}</span>`).join('');
+function rotaTotals(r, codes) { return codes.map((c) => `<td class="num">${r.totals[c] ?? ''}</td>`).join(''); }
+async function engineerRotaHtml(id) {
+  const rota = await call('listEngineerRota', id);
+  if (!rota.length) return '';
+  const codes = [...new Set(rota.flatMap((r) => Object.keys(r.totals)))];
+  const legend = Object.assign({}, ...rota.map((r) => r.legend));
+  return `<h2 style="margin-top:14px">Monthly rota</h2><div class="hint">${legendHtml(legend)}</div>
+    <div class="scroll" style="max-height:320px;margin-top:6px"><table class="compact data"><thead><tr><th>Month</th>${codes.map((c) => `<th class="num">${esc(c)}</th>`).join('')}<th class="num">Total days</th><th>Position</th><th>Location</th><th>Remarks</th></tr></thead>
+    <tbody>${rota.map((r) => `<tr><td>${MONTH_NAMES[r.month - 1]} ${r.year}</td>${rotaTotals(r, codes)}<td class="num">${r.total_days ?? ''}</td><td>${esc(r.position || '')}</td><td>${esc(r.work_location || '')}</td><td>${esc(r.remarks || '')}</td></tr>`).join('')}</tbody></table></div>`;
+}
+async function engineerDialog(e, lists, onSaved) {
+  const rotaHtml = e.id ? await engineerRotaHtml(e.id) : '';
   openModal({
     title: e.id ? e.full_name : 'New engineer', size: 'medium',
     body: `<div class="formrow" id="ef">${fields(ENGINEER_FIELDS, e)}</div>
       <datalist id="dlPos">${lists.positions.map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
       <datalist id="dlLoc">${lists.locations.map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
-      ${e.wells ? `<p class="hint">Responsible engineer on ${e.wells} well${e.wells === 1 ? '' : 's'}.</p>` : ''}`,
+      ${e.wells ? `<p class="hint">Responsible engineer on ${e.wells} well${e.wells === 1 ? '' : 's'}.</p>` : ''}${rotaHtml}`,
     buttons: [{ label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (m) => {
       await call('saveEngineer', { ...readFields($('#ef', m.body)), id: e.id || null, row_version: e.row_version, active: e.id ? e.active : 1 });
       toast('Engineer saved'); onSaved();
@@ -275,7 +292,7 @@ s1view('s1-engineers', async (o = {}) => {
   main.innerHTML = `<div class="page-head"><div><div class="crumb">Well management · Master data</div><h1>Engineers</h1></div><span class="spacer"></span>
       <button class="btn" id="tpl">Download template</button>${can('edit') ? '<button class="btn" id="imp">Import from Excel</button><button class="btn primary" id="newE">+ New engineer</button>' : ''}</div>
     <div class="kpis">${kpi('Active engineers', list.filter((e) => e.active).length)}${byPos.map(([p, n]) => kpi(esc(p), n)).join('')}${kpi('Inactive', list.filter((e) => !e.active).length)}</div>
-    <div class="toolbar"><div class="tabs" style="margin:0;border:0"><button data-tab="list" class="${tab === 'list' ? 'on' : ''}">Engineers</button><button data-tab="hist" class="${tab === 'hist' ? 'on' : ''}">Import history</button></div></div>
+    <div class="toolbar"><div class="tabs" style="margin:0;border:0"><button data-tab="list" class="${tab === 'list' ? 'on' : ''}">Engineers</button><button data-tab="rota" class="${tab === 'rota' ? 'on' : ''}">Monthly rota</button><button data-tab="hist" class="${tab === 'hist' ? 'on' : ''}">Import history</button></div></div>
     <div id="tabBody" class="panel" style="padding:0"></div>`;
   $$('[data-tab]').forEach((b) => { b.onclick = () => reopen({ tab: b.dataset.tab }); });
   $('#tpl').onclick = () => downloadTemplate('engineers', null);
@@ -288,12 +305,30 @@ s1view('s1-engineers', async (o = {}) => {
     bindImportHistory(body, 'engineers', () => reopen());
     return;
   }
+  if (tab === 'rota') {
+    const months = await call('listRotaMonths');
+    body.style.padding = '12px';
+    if (!months.length) { body.innerHTML = '<div class="empty">No monthly rota yet. Import the engineers workbook with its monthly sheets.</div>'; return; }
+    const key = o.month || `${months[0].year}-${months[0].month}`;
+    const [y, mo] = key.split('-').map(Number);
+    const rows = await call('listRotaMonth', y, mo);
+    const n = Math.max(0, ...rows.map((r) => r.days.length));
+    const codes = [...new Set(rows.flatMap((r) => Object.keys(r.totals)))];
+    const legend = Object.assign({}, ...rows.map((r) => r.legend));
+    body.innerHTML = `<div class="toolbar"><label>Month <select id="rm" style="width:auto">${months.map((m) => `<option value="${m.year}-${m.month}" ${`${m.year}-${m.month}` === key ? 'selected' : ''}>${MONTH_NAMES[m.month - 1]} ${m.year} (${m.engineers})</option>`).join('')}</select></label>
+        <span class="muted">${rows.length} engineers. Sheet: ${esc((rows[0] && rows[0].sheet_name) || '')}</span></div>
+      <div class="hint" style="margin:6px 0">${legendHtml(legend)}</div>
+      <div class="scroll" style="max-height:600px"><table class="compact data" style="font-size:12px"><thead><tr><th>ID</th><th>Engineer</th>${Array.from({ length: n }, (_, i) => `<th style="text-align:center;padding:2px 1px;min-width:22px">${i + 1}</th>`).join('')}${codes.map((c) => `<th class="num">${esc(c)}</th>`).join('')}<th class="num">Total</th><th>Remarks</th></tr></thead>
+      <tbody>${rows.map((r) => `<tr><td>${esc(r.employee_id || '')}</td><td style="white-space:nowrap">${esc(r.full_name)}</td>${Array.from({ length: n }, (_, i) => rotaCell(r.days[i])).join('')}${rotaTotals(r, codes)}<td class="num">${r.total_days ?? ''}</td><td>${esc(r.remarks || '')}</td></tr>`).join('')}</tbody></table></div>`;
+    $('#rm').onchange = () => reopen({ tab: 'rota', month: $('#rm').value });
+    return;
+  }
   body.innerHTML = `<div class="toolbar" style="padding:10px 12px 0"><input id="eq" placeholder="Search name, ID, position, location" value="${esc(filter.search)}" style="max-width:300px">
       <label style="display:flex;gap:6px;align-items:center;font-size:12.5px;color:var(--ink)"><input type="checkbox" id="einc" style="width:auto" ${filter.includeInactive ? 'checked' : ''}> Show inactive</label></div>
     <div class="scroll" style="max-height:640px;border:0;margin-top:8px">${dataTable([
     { k: 'employee_id', label: 'Employee ID', fmt: (r) => `<b>${esc(r.employee_id || '')}</b>` }, { k: 'full_name', label: 'Name' },
     { k: 'position', label: 'Position' }, { k: 'work_location', label: 'Location' }, { k: 'company', label: 'Company' },
-    { k: 'email', label: 'Email' }, { k: 'phone', label: 'Phone' }, { k: 'wells', label: 'Wells', num: true },
+    { k: 'email', label: 'Email' }, { k: 'phone', label: 'Phone' }, { k: 'rota_months', label: 'Rota months', num: true }, { k: 'wells', label: 'Wells', num: true },
     { k: 'active', label: 'Status', fmt: (r) => pill(r.active ? 'Active' : 'Inactive') },
   ], shown, { empty: list.length ? 'No engineers match.' : 'No engineers yet. Import your engineers list from Excel, or add them one by one.', cls: 'data compact',
     rowAttr: (r) => `class="clickable ${r.active ? '' : 'inactive'}" data-eng="${r.id}"`,

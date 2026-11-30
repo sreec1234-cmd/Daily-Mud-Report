@@ -141,6 +141,6 @@ async function wellHeader(title, crumb, viewName, extra = '') {
 // Generic row table. cols: [{ k, label, q, d, num, fmt(row), cls }]
 function dataTable(cols, rows, { empty = 'Nothing here yet.', rowAttr = () => '', tools = null, cls = 'data' } = {}) {
   if (!rows.length) return `<div class="empty">${esc(empty)}</div>`;
-  return `<div class="tablewrap"><table class="${cls}"><thead><tr>${cols.map((c) => `<th class="${c.num || c.q ? 'num' : ''}">${uh(c.label, c.q)}</th>`).join('')}${tools ? '<th></th>' : ''}</tr></thead>
+  return `<div class="tablewrap"><table class="${cls}"><thead><tr>${cols.map((c) => `<th class="${c.num || c.q ? 'num' : ''}">${c.labelHtml || uh(c.label, c.q)}</th>`).join('')}${tools ? '<th></th>' : ''}</tr></thead>
     <tbody>${rows.map((r, i) => `<tr ${rowAttr(r, i)}>${cols.map((c) => `<td class="${c.num || c.q ? 'num' : ''} ${c.cls || ''}">${c.fmt ? c.fmt(r, i) : c.q ? dv(r[c.k], c.q, c.d) : c.num ? dv(r[c.k], null, c.d) : esc(r[c.k] ?? '')}</td>`).join('')}${tools ? `<td class="rowtools">${tools(r, i)}</td>` : ''}</tr>`).join('')}</tbody></table></div>`;
 }

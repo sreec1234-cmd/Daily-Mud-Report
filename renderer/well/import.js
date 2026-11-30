@@ -1,5 +1,5 @@
 'use strict';
-/* global $, $$, esc, toast, call, openModal, opt, downloadBytes, Units, S1 */
+/* global $, $$, can, esc, toast, call, openModal, opt, downloadBytes, Units, S1 */
 // Reusable import wizard: 1 file (Excel, CSV or, for programme documents, PDF) → 2 sheet and column mapping
 // → 3 preview and corrections → 4 result.
 
@@ -195,7 +195,7 @@ async function importHistoryHtml(module, wellId) {
   return `<div class="scroll" style="max-height:300px">${rows.length ? `<table class="compact data"><thead><tr><th>Date</th><th>File</th><th>By</th><th>Status</th><th class="num">Total</th><th class="num">Imported</th><th class="num">Updated</th><th class="num">Rejected</th><th></th></tr></thead><tbody>
     ${rows.map((b) => `<tr><td>${esc(b.created_at)}</td><td>${esc(b.original_name || '')}</td><td>${esc(b.created_by || '')}</td><td>${b.status === 'committed' ? '<span class="pill s-completed">Committed</span>' : b.status === 'undone' ? '<span class="pill s-superseded">Undone</span>' : `<span class="pill s-in-progress" title="${esc(b.message || '')}">Failed, rolled back</span>`}</td>
       <td class="num">${b.total_records}</td><td class="num">${b.imported_records}</td><td class="num">${b.updated_records}</td><td class="num">${b.rejected_records}</td>
-      <td class="rowtools">${b.rejected_records ? `<button class="btn sm" data-rep="${b.id}">Error report</button>` : ''}${b.can_undo ? ` <button class="btn sm danger" data-undo="${b.id}">Undo</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No imports yet.</div>'}</div>`;
+      <td class="rowtools">${b.rejected_records ? `<button class="btn sm" data-rep="${b.id}">Error report</button>` : ''}${b.can_undo ? ` <button class="btn sm danger" data-undo="${b.id}">Undo</button>` : ''}${can('edit') ? ` <button class="btn sm" data-delh="${b.id}" data-st="${esc(b.status)}" title="Delete this line from the import history">Delete</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No imports yet.</div>'}</div>`;
 }
 function bindImportHistory(root, module, reload) {
   $$('[data-rep]', root).forEach((b) => { b.onclick = async () => downloadBytes(await call('importErrorReport', Number(b.dataset.rep)), `${module}-import-${b.dataset.rep}-errors.xlsx`); });
@@ -204,6 +204,15 @@ function bindImportHistory(root, module, reload) {
       if (!confirm('Undo this import? Records it added are removed and records it changed get their earlier values back.')) return;
       await call('undoImport', Number(b.dataset.undo));
       toast('Import undone');
+      reload();
+    };
+  });
+  $$('[data-delh]', root).forEach((b) => {
+    b.onclick = async () => {
+      const kept = b.dataset.st === 'committed' ? ' The records this import brought in stay in the program; use Undo first if you also want them removed.' : '';
+      if (!confirm(`Delete this line from the import history?${kept}`)) return;
+      await call('deleteImportHistory', Number(b.dataset.delh));
+      toast('Import history line deleted');
       reload();
     };
   });

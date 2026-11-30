@@ -16,7 +16,7 @@ is not needed to run the program.
 
 | Suite | Result |
 |---|---|
-| `npm test` | 32 tests, 32 pass (9 existing daily-reporting tests unchanged, 12 Stage 1 tests, 5 document import tests, 6 master list and pit colour tests) |
+| `npm test` | 33 tests, 33 pass (9 existing daily-reporting tests unchanged, 12 Stage 1 tests, 5 document import tests, 7 master list and pit colour tests) |
 | `npm run test:ui` | Full workflow passes, no browser errors |
 
 ## What the tests cover
@@ -63,6 +63,7 @@ workbooks imported with no rejected rows (3 to 7 sections, 9 to 40 formations); 
 |---|---|
 | Pit colours | Default colours (OBM #5c3a1e, SBM #c49a6c, WBM #fff3a3, completion #add8e6); a pit takes its fluid's colour; changing the fluid colour recolours its pits but not a pit with its own colour; bad colour codes refused; a new fluid type added |
 | Engineers | Roster workbook with a hidden employee sheet and a visible monthly sheet: the employee sheet is read, names cleaned, IDs kept as text, people only on the monthly sheet named in the notes; the well form lists them with ID; a duplicate employee ID refused; second import updates by ID; deactivate; both imports undone |
+| Engineers workbook with monthly rota | Synthetic workbook: name column headed with a person's name, people only on monthly sheets added, a misspelt name joined, sheet name vs month inside, a summary sheet ignored, a names-only sheet; day codes, totals (February 2024 has 29 days), remarks and legend stored; re-import replaces months, undo restores them; import history line deleted and audited |
 | Product list | No codes, "Unit" and "Size" merged over two columns, "Price KWD", SG `--`: codes made from names, unit and pack size split, currency KWD, missing SG listed; a second import updates by name |
 | OBM price list | "OBM 80/20 CaCO3, MW-7.4": ID from contract, type and weight; mud weight in canonical units; OWR, weighting material, fluid class, unit size, price and contract stored |
 | Wellpath report | Header values, a targets table with a units row, station units row, duplicate station joined with both comments, TVDSS, section azimuth set; report details copied to a new revision |

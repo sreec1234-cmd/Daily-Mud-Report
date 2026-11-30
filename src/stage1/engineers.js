@@ -31,7 +31,8 @@ const cleanId = (v) => {
 const methods = {
   listEngineers({ search = '', includeInactive = false } = {}) {
     const q = `%${String(search || '').trim()}%`;
-    return this._all(`SELECT p.*, (SELECT COUNT(*) FROM wells w WHERE w.engineer_id = p.id AND w.archived_at IS NULL) AS wells
+    return this._all(`SELECT p.*, (SELECT COUNT(*) FROM wells w WHERE w.engineer_id = p.id AND w.archived_at IS NULL) AS wells,
+        (SELECT COUNT(*) FROM engineer_rota er WHERE er.personnel_id = p.id) AS rota_months
       FROM personnel p WHERE (p.full_name LIKE ?1 OR COALESCE(p.employee_id,'') LIKE ?1 OR COALESCE(p.position,'') LIKE ?1 OR COALESCE(p.work_location,'') LIKE ?1)
       ${includeInactive ? '' : 'AND p.active = 1'} ORDER BY p.active DESC, p.full_name`, [q]);
   },
@@ -45,6 +46,32 @@ const methods = {
       if (byName) throw new Error(`${cleanName(e.full_name)} is already in the list${byName.employee_id ? ` with employee ID ${byName.employee_id}` : ''}.`);
     }
     return this._tx(() => this._writeEngineer(e, null).id);
+  },
+  // Monthly rota of one engineer, newest month first: the code for each day, day totals and remarks.
+  listEngineerRota(personnelId) {
+    return this._all('SELECT * FROM engineer_rota WHERE personnel_id = ? ORDER BY year DESC, month DESC', [personnelId]).map((r) => ({
+      ...r, days: JSON.parse(r.days_json || '[]'), totals: JSON.parse(r.totals_json || '{}'), legend: JSON.parse(r.legend_json || '{}'),
+    }));
+  },
+  // Months held in the rota, newest first, with how many engineers each has.
+  listRotaMonths() {
+    return this._all('SELECT year, month, COUNT(*) AS engineers FROM engineer_rota GROUP BY year, month ORDER BY year DESC, month DESC');
+  },
+  // Every engineer's rota for one month.
+  listRotaMonth(year, month) {
+    return this._all(`SELECT er.*, p.full_name, p.employee_id, p.active FROM engineer_rota er JOIN personnel p ON p.id = er.personnel_id
+      WHERE er.year = ? AND er.month = ? ORDER BY p.full_name`, [year, month]).map((r) => ({
+      ...r, days: JSON.parse(r.days_json || '[]'), totals: JSON.parse(r.totals_json || '{}'), legend: JSON.parse(r.legend_json || '{}'),
+    }));
+  },
+  // A month already held for the engineer is replaced; returns the row it replaced (for undo) or null.
+  _writeRota(personnelId, m, batchId) {
+    const before = this._get('SELECT * FROM engineer_rota WHERE personnel_id = ? AND year = ? AND month = ?', [personnelId, m.year, m.month]);
+    if (before) this._run('DELETE FROM engineer_rota WHERE id = ?', [before.id]);
+    this._run(`INSERT INTO engineer_rota(personnel_id, year, month, sheet_name, work_location, position, days_json, totals_json, total_days, remarks, legend_json, import_batch_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, [personnelId, m.year, m.month, str(m.sheet), str(m.location), str(m.position), JSON.stringify(m.days || []),
+      JSON.stringify(m.totals || {}), m.total ?? null, str(m.remarks), JSON.stringify(m.legend || {}), batchId]);
+    return before || null;
   },
   setEngineerActive(id, active) {
     return this._tx(() => {
@@ -114,15 +141,28 @@ const importSpecs = {
       return [];
     },
     commit(rows, ctx) {
-      let imported = 0; let updated = 0;
-      const undo = { inserted: [], updated: [] };
+      let imported = 0; let updated = 0; let months = 0;
+      const undo = { inserted: [], updated: [], rotaReplaced: [] };
+      const rota = (ctx.sheet && ctx.sheet.rota) || {};
       for (const r of rows) {
         const res = this._writeEngineer(r, ctx.batchId);
         if (res.created) { imported++; undo.inserted.push(res.id); } else { updated++; undo.updated.push(res.before); }
+        for (const m of rota[r._index] || []) {
+          const before = this._writeRota(res.id, m, ctx.batchId);
+          if (before) undo.rotaReplaced.push(before);
+          months++;
+        }
       }
+      undo.rota = months > 0;
       return { imported, updated, target_table: 'personnel', undo };
     },
-    undo(u) {
+    undo(u, batch) {
+      // Rota months this import wrote go; months it replaced come back.
+      if (batch) this._run('DELETE FROM engineer_rota WHERE import_batch_id = ?', [batch.id]);
+      for (const b of u.rotaReplaced || []) {
+        const cols = Object.keys(b);
+        this._run(`INSERT OR REPLACE INTO engineer_rota(${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, cols.map((c) => b[c]));
+      }
       for (const id of u.inserted || []) {
         const used = this._scalar('SELECT COUNT(*) FROM wells WHERE engineer_id = ?', [id]);
         if (used) this._run('UPDATE personnel SET active = 0 WHERE id = ?', [id]);
@@ -135,6 +175,6 @@ const importSpecs = {
   },
 };
 
-const perms = { listEngineers: 'read', saveEngineer: 'edit', setEngineerActive: 'edit' };
+const perms = { listRotaMonths: 'read', listRotaMonth: 'read', listEngineerRota: 'read', listEngineers: 'read', saveEngineer: 'edit', setEngineerActive: 'edit' };
 
 module.exports = { methods, perms, importSpecs, FIELDS, cleanName, cleanId };
