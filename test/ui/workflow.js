@@ -87,18 +87,25 @@ const { MudDatabase } = require('../../src/db');
   await shot('02-inventory');
   assert.ok(await page.$$eval('[data-pid]', (r) => r.length) > 0, 'products assigned to the well');
 
-  // 3. OBM: import, approve each formulation, keep the selection
+  // 3. OBM: upload the master, select formulations, add them to the well and approve in one step; remove asks first
   await importFile('obm', 's1-obm');
-  for (const id of await page.$$eval('tr[data-form]', (r) => r.map((x) => x.dataset.form))) {
-    await page.click(`tr[data-form="${id}"]`);
-    await page.click('[data-appr]');
-    await page.waitForTimeout(400);
-    await page.click('.modal footer button:has-text("Close")');
-  }
-  await go('s1-obm');
+  assert.equal(await page.$$eval('[data-rmf]', (r) => r.length), 0, 'upload adds nothing to the well');
+  await page.check('#obmHead');
+  await page.click('#addAppr');
+  await page.waitForTimeout(600);
+  const inWell = await page.$$eval('[data-rmf]', (r) => r.length);
+  assert.ok(inWell > 0, 'formulations added to the well');
+  assert.ok(!(await page.$('.notice.warn')), 'added formulations are approved');
   await shot('03-obm');
-  assert.ok(!(await page.$('.notice.warn')), 'selected formulations are approved');
-  step('OBM formulations imported, approved and selected');
+  page.removeAllListeners('dialog');
+  let asked = '';
+  page.once('dialog', (d) => { asked = d.message(); d.dismiss(); });
+  await page.click('[data-rmf]');
+  await page.waitForTimeout(300);
+  assert.match(asked, /Remove .* OBM inventory/);
+  assert.equal(await page.$$eval('[data-rmf]', (r) => r.length), inWell, 'nothing removed when cancelled');
+  page.on('dialog', (d) => d.accept());
+  step(`OBM master uploaded, ${inWell} formulations added to the well and approved; remove asks for confirmation`);
 
   // 4-6, 10. Revisioned imports, then approval
   for (const [module, view] of [['pddp', 's1-pddp'], ['mudprog', 's1-mudprog'], ['survey', 's1-survey'], ['formations', 's1-formations']]) {

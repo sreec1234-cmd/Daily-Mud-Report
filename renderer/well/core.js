@@ -24,6 +24,8 @@ const uh = (label, q) => (q ? `${esc(label)} <span class="u">(${esc(ul(q))})</sp
 const pct = (v, d = 0) => (blank(v) ? '' : `${(Number(v) * 100).toFixed(d)} %`);
 
 // ---------- small pieces ----------
+// Every delete or remove asks first.
+const askDelete = (what) => window.confirm(`Delete ${what}?`);
 const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
 const pill = (s) => `<span class="pill s-${slug(s)}">${esc(s)}</span>`;
 const tag = (s) => (s ? `<span class="tag ${slug(s)}">${esc(s)}</span>` : '');

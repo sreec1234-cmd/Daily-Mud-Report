@@ -123,7 +123,7 @@ function bhaComponentGrid(root, comps, { readOnly = false, master = [], holeSize
         onChange(); render();
       };
     });
-    $$('[data-rm]', root).forEach((b) => { b.onclick = () => { comps.splice(Number(b.dataset.rm), 1); onChange(); render(); }; });
+    $$('[data-rm]', root).forEach((b) => { b.onclick = () => { if (!askDelete(`component ${Number(b.dataset.rm) + 1}${comps[Number(b.dataset.rm)].description ? ` (${comps[Number(b.dataset.rm)].description})` : ''}`)) return; comps.splice(Number(b.dataset.rm), 1); onChange(); render(); }; });
     $$('[data-up]', root).forEach((b) => { b.onclick = () => { const i = Number(b.dataset.up); if (i < comps.length - 1) { [comps[i], comps[i + 1]] = [comps[i + 1], comps[i]]; onChange(); render(); } }; });
     $$('[data-down]', root).forEach((b) => { b.onclick = () => { const i = Number(b.dataset.down); if (i > 0) { [comps[i], comps[i - 1]] = [comps[i - 1], comps[i]]; onChange(); render(); } }; });
     $('#addComp', root).onclick = () => { comps.push({ component_type: 'Other', description: '', quantity: 1 }); onChange(); render(); };
@@ -335,7 +335,7 @@ s1view('s2-report', async (o = {}) => {
             <td style="text-align:center"><input type="checkbox" data-ck="liner" style="width:auto" ${c.liner ? 'checked' : ''}></td><td><button class="x" data-rm="${i}">×</button></td></tr>`).join('') || `<tr><td colspan="11" class="empty">No casing on this report yet.</td></tr>`}</tbody></table>
           <div class="toolbar" style="margin-top:8px"><button class="btn" id="addCas">+ Add new casing</button>${L.holeSizes.some((h) => h.casing_size_mm) ? '<span class="muted">Shoe depths can come from the approved drilling programme: pick the casing and the shoe is suggested.</span>' : ''}</div>`;
         $$('[data-ck]', body).forEach((el) => { el.onchange = () => { const c = st.casing[Number(el.closest('tr').dataset.i)]; c[el.dataset.ck] = el.type === 'checkbox' ? el.checked : cv(el.value, 'depth'); changed(); draw(); }; });
-        $$('[data-rm]', body).forEach((b) => { b.onclick = () => { st.casing.splice(Number(b.dataset.rm), 1); changed(); draw(); }; });
+        $$('[data-rm]', body).forEach((b) => { b.onclick = () => { if (!askDelete(`casing ${st.casing[Number(b.dataset.rm)].description || ''}`)) return; st.casing.splice(Number(b.dataset.rm), 1); changed(); draw(); }; });
         $('#addCas').onclick = () => addCasing();
       };
       // Add New Casing: search the Casing Master, pick, then top and shoe depth.
@@ -389,7 +389,7 @@ s1view('s2-report', async (o = {}) => {
       bind($('#bt'), st.bit);
       const bindNoz = () => {
         $$('[data-zk]', body).forEach((el) => { el.onchange = () => { st.bit.nozzles[Number(el.closest('tr').dataset.z)][el.dataset.zk] = el.value === '' ? null : Number(el.value); changed(); }; });
-        $$('[data-zrm]', body).forEach((b) => { b.onclick = () => { st.bit.nozzles.splice(Number(b.dataset.zrm), 1); $('#noz').innerHTML = drawNoz(); bindNoz(); changed(); }; });
+        $$('[data-zrm]', body).forEach((b) => { b.onclick = () => { if (!askDelete('this nozzle line')) return; st.bit.nozzles.splice(Number(b.dataset.zrm), 1); $('#noz').innerHTML = drawNoz(); bindNoz(); changed(); }; });
         $('#addZ').onclick = () => { st.bit.nozzles.push({ count: null, size_32nd: null }); $('#noz').innerHTML = drawNoz(); bindNoz(); };
       };
       bindNoz();
@@ -476,7 +476,7 @@ s1view('s2-report', async (o = {}) => {
           const a = mm(t.from_time); let b2 = mm(t.to_time); if (a !== null && b2 !== null) { if (b2 <= a) b2 += 1440; t.hours = (b2 - a) / 60; }
           changed(); draw();
         }; });
-        $$('[data-rm]', body).forEach((b) => { b.onclick = () => { st.time.splice(Number(b.dataset.rm), 1); changed(); draw(); }; });
+        $$('[data-rm]', body).forEach((b) => { b.onclick = () => { if (!askDelete('this time row')) return; st.time.splice(Number(b.dataset.rm), 1); changed(); draw(); }; });
         $('#addT').onclick = () => { const last = st.time[st.time.length - 1]; st.time.push({ from_time: last ? last.to_time : '00:00', to_time: '', category: '', description: '', npt: false }); draw(); };
         renderCalc();
       };

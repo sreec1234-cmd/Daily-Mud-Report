@@ -229,9 +229,33 @@ test('whole-mud price list: one formulation per mud type and weight, with price,
   assert.deepEqual([r.owr, r.weighting_material, r.fluid_class, r.unit_size, r.unit_price, r.contract_type], ['80/20', 'CaCO3', 'Whole Mud', '1 bbl', 20.5, 'Dev Wells']);
   // The price reaches the lists the screens show (master list and the well's selection).
   assert.deepEqual([f.unit_price, f.unit_size, f.contract_type], [20.5, '1 bbl', 'Dev Wells']);
-  db.setWellFormulations(wellId, [f.latest_revision_id]);
-  const w = db.listWellFormulations(wellId)[0];
+  // Uploading the master adds nothing to the well; the user selects, adds and approves in one step.
+  assert.equal(db.listWellFormulations(wellId).length, 0);
+  const all = db.listObmFormulations().sort((a, b) => (a.id === f.id ? -1 : b.id === f.id ? 1 : 0));
+  const res2 = db.addWellFormulations(wellId, all.slice(0, 2).map((x) => x.latest_revision_id), { approve: true });
+  assert.deepEqual([res2.added, res2.approved], [2, 2]);
+  assert.ok(res2.list.every((x) => x.status === 'Approved'));
+  assert.equal(db.addWellFormulations(wellId, [all[0].latest_revision_id], { approve: true }).added, 0, 'adding again changes nothing');
+  const w = db.listWellFormulations(wellId).find((x) => x.formulation_code === f.formulation_code);
   assert.deepEqual([w.unit_price, w.unit_size, w.contract_type], [20.5, '1 bbl', 'Dev Wells']);
+  // Add without approving keeps the draft; removing takes it out of the well, not the master.
+  const third = all[2].latest_revision_id;
+  db.addWellFormulations(wellId, [third]);
+  assert.equal(db.listWellFormulations(wellId).find((x) => x.revision_id === third).status, 'Draft');
+  db.removeWellFormulation(wellId, third);
+  assert.equal(db.listWellFormulations(wellId).length, 2);
+  assert.equal(db.listObmFormulations().length, 3);
+});
+
+test('adding and approving OBM needs the approve permission', async () => {
+  const db = await adminDb();
+  const wellId = db.saveWellMaster(WELL);
+  const id = db.saveObmFormulation({ formulation_code: 'OBM-X', name: 'OBM X', owr: '80/20', components: [] });
+  const rev = db.listObmFormulations()[0].latest_revision_id;
+  db._can = (p) => p !== 'approve';
+  assert.throws(() => db.addWellFormulations(wellId, [rev], { approve: true }), /permission/);
+  assert.equal(db.addWellFormulations(wellId, [rev]).added, 1);
+  void id;
 });
 
 // ---------------- wellpath report ----------------

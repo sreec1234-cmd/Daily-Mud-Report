@@ -72,7 +72,7 @@ async function revisionPage(cfg, revId) {
     if (!editable) return;
     const sync = () => { work = $$('#gridWrap tr[data-i]').map((tr) => readGridRow(tr, work[Number(tr.dataset.i)], cfg.cols)); };
     wrap.oninput = () => { state.dirty = true; };
-    $$('[data-del]', wrap).forEach((b) => { b.onclick = () => { sync(); work.splice(Number(b.dataset.del), 1); state.dirty = true; drawGrid(); }; });
+    $$('[data-del]', wrap).forEach((b) => { b.onclick = () => { if (!askDelete('this row')) return; sync(); work.splice(Number(b.dataset.del), 1); state.dirty = true; drawGrid(); }; });
     $$('[data-up]', wrap).forEach((b) => { b.onclick = () => { sync(); const i = Number(b.dataset.up); if (i > 0) [work[i - 1], work[i]] = [work[i], work[i - 1]]; state.dirty = true; drawGrid(); }; });
     $$('[data-dn]', wrap).forEach((b) => { b.onclick = () => { sync(); const i = Number(b.dataset.dn); if (i < work.length - 1) [work[i + 1], work[i]] = [work[i], work[i + 1]]; state.dirty = true; drawGrid(); }; });
     // Paste a block copied from Excel: fills cells to the right and below, adding rows when needed.

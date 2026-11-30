@@ -39,7 +39,7 @@ the status of each and the overall completion.
 |---|---|---|
 | 1 | New well / well form | Well name, rig, client, contractor, field, location, country, type, onshore/offshore, spud date, planned TD, status, engineer, unit system |
 | 2 | Master inventory | Import the product list from Excel (the template or your own product master list), or add products by hand; assign the products used on this well and set well prices |
-| 3 | OBM Master | Import formulations or the whole-mud price list, approve them, and tick the ones used on this well: search, filter by contract, **Select all shown** / **Clear selection**, then **Save selection for this well** (or mark not applicable for a water-based well) |
+| 3 | OBM Master | **Upload OBM Master (Excel)** fills the master list only. Tick the formulations this well uses (search, contract filter, tick-all box) and press **Add to well & approve** (or **Add to well** to approve later). They appear in **OBM inventory for this well**, where **Remove** takes one out after a confirmation. Or mark not applicable for a water-based well |
 | 4 | Drilling programme (PDDP) | Import the PDDP or two-phase programme, check the schematic, approve the revision |
 | 5 | Approved mud programme | Import the mud programme, check the comparison with the PDDP, approve the revision |
 | 6 | Directional survey | Import the planned survey, check the plots, approve (or mark not applicable for a vertical well) |
@@ -134,7 +134,7 @@ Step 2 then offers **Read from workbook** first, already mapped; the original sh
   becomes one formulation with its mud system, oil/water ratio, weighting material, mud weight, fluid class,
   unit size, unit price and contract. The ID is made from contract, type and mud weight (for example
   `DEV-OBM-80/20-CACO3-MW7.4`) so a new price list updates the same formulations. A price list is not ticked
-  for the well as a whole; tick the mud types you use. The OBM Master list and the "Selected for this well" table show contract, unit size and unit price; the search box above the list filters it. The price list states no currency, so the price is shown without one until a currency column or a "Price KWD" style header is given.
+  for the well as a whole; tick the mud types you use. The OBM Master list and the "OBM inventory for this well" table show contract, unit size and unit price; the search box above the list filters it. The price list states no currency, so the price is shown without one until a currency column or a "Price KWD" style header is given.
 - **Planned wellpath report** (planning software export): the station table is found under the report header,
   with its units from the row under the headers (`[ft]`, `[°/100ft]`). TVDSS, grid coordinates, latitude and
   longitude, toolface and comments are kept. Two stations at the same depth (a casing point and a KOP marker)
@@ -240,3 +240,10 @@ currency into a new well; programmes, survey and formations are copied only if t
 Existing wells and reports are kept. When the new version first opens the database it makes a backup copy
 next to it (`mudreport.db.v1-backup-<date>`), gives each well a Well ID and marks it **Legacy**.
 Their daily reports keep their original units.
+
+
+## Deleting
+
+Every delete or remove (reports, wells, products, import history lines, pits, pumps, shakers, equipment,
+unit profiles, draft revisions, grid rows, mud checks, BHAs, BHA components, casing, nozzle and time rows, OBM in a
+well) asks for confirmation first; Cancel leaves the record as it was.

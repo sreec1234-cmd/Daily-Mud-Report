@@ -353,7 +353,7 @@ async function viewReport({ id, wellId }) {
         return `<tr><td class="prop">${esc(label)}${u ? ` <span style="color:var(--muted)">(${esc(u)})</span>` : ''}</td>
           ${checks.map((c, i) => `<td class="${kind === 'calc' ? 'calc' : ''}"><input data-c="${i}" data-k="${k}" ${kind === 'text' ? '' : 'type="number" step="any"'} value="${esc(c[k])}"></td>`).join('')}</tr>`;
       }).join('')}</tbody>`;
-    $$('[data-rmcheck]', t).forEach((b) => b.addEventListener('click', () => { checks.splice(Number(b.dataset.rmcheck), 1); markDirty(); renderChecks(); }));
+    $$('[data-rmcheck]', t).forEach((b) => b.addEventListener('click', () => { if (!askDelete(`mud check ${Number(b.dataset.rmcheck) + 1} from this report`)) return; checks.splice(Number(b.dataset.rmcheck), 1); markDirty(); renderChecks(); }));
   }
   $('#checks').addEventListener('input', (e) => {
     const el = e.target;
@@ -402,7 +402,7 @@ async function viewReport({ id, wellId }) {
           <td class="num" data-cum></td>
           <td><button class="x" data-rm="${i}" title="Remove from this report">×</button></td></tr>`;
       }).join('')}</tbody>`;
-    $$('[data-rm]', t).forEach((b) => b.addEventListener('click', () => { usage.splice(Number(b.dataset.rm), 1); markDirty(); renderUsage(); }));
+    $$('[data-rm]', t).forEach((b) => b.addEventListener('click', () => { if (!askDelete('this product line from the report')) return; usage.splice(Number(b.dataset.rm), 1); markDirty(); renderUsage(); }));
     updateTotals();
   }
   $('#usage').addEventListener('input', (e) => {
@@ -535,7 +535,7 @@ async function viewWell(id) {
     $('#secs').innerHTML = sections.length
       ? `<thead><tr>${SEC_COLS.map((c) => `<th>${c[1]}</th>`).join('')}<th></th></tr></thead><tbody>${sections.map((sec, i) => `<tr data-i="${i}">${SEC_COLS.map(([k, , t]) => `<td><input data-s="${k}" type="${t || 'text'}" ${t === 'number' ? 'step="any"' : ''} value="${esc(sec[k])}"></td>`).join('')}<td><button class="x" data-rm="${i}">×</button></td></tr>`).join('')}</tbody>`
       : '<tbody><tr><td class="empty">No sections yet, for example 17 1/2", 12 1/4", 8 1/2".</td></tr></tbody>';
-    $$('[data-rm]', $('#secs')).forEach((b) => b.addEventListener('click', () => { sections.splice(Number(b.dataset.rm), 1); renderSecs(); }));
+    $$('[data-rm]', $('#secs')).forEach((b) => b.addEventListener('click', () => { if (!askDelete('this hole section')) return; sections.splice(Number(b.dataset.rm), 1); renderSecs(); }));
   }
   $('#secs').addEventListener('input', (e) => { const tr = e.target.closest('tr[data-i]'); if (tr) sections[Number(tr.dataset.i)][e.target.dataset.s] = e.target.value; });
   $('#addSec').onclick = () => { sections.push({}); renderSecs(); };

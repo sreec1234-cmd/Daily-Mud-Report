@@ -5,7 +5,7 @@
 
 const IMPORT_OPTIONS = {
   inventory: [['updateExisting', 'Update products that already exist (matched by product code)', true], ['linkToWell', 'Also assign the imported products to the selected well', true]],
-  obm: [['linkToWell', 'Select the imported formulations for the selected well', true]],
+  obm: [['linkToWell', 'Also add every imported formulation to this well (normally you select them after the upload)', false]],
   bha: [['dp_to_surface', 'The drill pipe at the top reaches surface: its length follows the bit depth on each report', true]],
 };
 

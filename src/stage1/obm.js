@@ -126,6 +126,38 @@ const methods = {
       FROM well_formulations wf JOIN obm_formulation_revisions r ON r.id = wf.revision_id JOIN obm_formulations f ON f.id = r.formulation_id
       WHERE wf.well_id = ? ORDER BY f.formulation_code`, [wellId]);
   },
+  // Adds formulations (by revision) to the well's OBM inventory, replacing another revision of the same formulation;
+  // with approve, draft revisions are approved in the same step (needs the approve permission).
+  addWellFormulations(wellId, revisionIds, { approve = false } = {}) {
+    if (approve && !this._can('approve')) throw new Error('You do not have permission to approve formulations.');
+    return this._tx(() => {
+      this._wellOrThrow(wellId);
+      let added = 0; let approved = 0;
+      for (const id of new Set(revisionIds.map(Number))) {
+        const r = this._get('SELECT * FROM obm_formulation_revisions WHERE id = ?', [id]);
+        if (!r) throw new Error('Formulation revision not found.');
+        if (approve && r.status === 'Draft') { this.approveObmRevision(id); approved++; }
+        const had = this._get(`SELECT wf.revision_id FROM well_formulations wf JOIN obm_formulation_revisions x ON x.id = wf.revision_id
+          WHERE wf.well_id = ? AND x.formulation_id = ?`, [wellId, r.formulation_id]);
+        if (had && had.revision_id === id) continue;
+        if (had) this._run('DELETE FROM well_formulations WHERE well_id = ? AND revision_id = ?', [wellId, had.revision_id]);
+        this._run('INSERT INTO well_formulations(well_id, revision_id) VALUES (?,?)', [wellId, id]);
+        added++;
+      }
+      this._audit({ well_id: wellId, module: 'obm', action: 'add-formulations', details: { revisions: revisionIds, approve, added, approved } });
+      this._touchModule(wellId, 'obm');
+      return { added, approved, list: this.listWellFormulations(wellId) };
+    });
+  },
+  removeWellFormulation(wellId, revisionId) {
+    return this._tx(() => {
+      this._wellOrThrow(wellId);
+      this._run('DELETE FROM well_formulations WHERE well_id = ? AND revision_id = ?', [wellId, revisionId]);
+      this._audit({ well_id: wellId, module: 'obm', action: 'remove-formulation', entity: 'obm_formulation_revisions', entity_id: revisionId });
+      this._touchModule(wellId, 'obm');
+      return this.listWellFormulations(wellId);
+    });
+  },
   setWellFormulations(wellId, revisionIds) {
     return this._tx(() => {
       this._wellOrThrow(wellId);
@@ -187,7 +219,7 @@ const importSpecs = {
         const res = this._writeObm(g, 'imported', ctx.batchId);
         if (res.created) { imported++; created.push(res.revision_id); } else unchanged++;
         // A price list holds every mud type and weight; it is not linked to the well as a whole.
-        if (ctx.wellId && ctx.options.linkToWell !== false && !(ctx.sheet && ctx.sheet.extracted)) this._run('INSERT OR IGNORE INTO well_formulations(well_id, revision_id) VALUES (?,?)', [ctx.wellId, res.revision_id]);
+        if (ctx.wellId && ctx.options.linkToWell === true && !(ctx.sheet && ctx.sheet.extracted)) this._run('INSERT OR IGNORE INTO well_formulations(well_id, revision_id) VALUES (?,?)', [ctx.wellId, res.revision_id]);
       }
       return { imported, updated: 0, unchanged, target_table: 'obm_formulation_revisions', undo: { revisions: created } };
     },
@@ -206,7 +238,7 @@ const importSpecs = {
 
 const perms = {
   listObmFormulations: 'read', getObmRevision: 'read', getObmFormulation: 'read', saveObmFormulation: 'edit', approveObmRevision: 'approve',
-  compareObmRevisions: 'read', listWellFormulations: 'read', setWellFormulations: 'edit',
+  compareObmRevisions: 'read', listWellFormulations: 'read', setWellFormulations: 'edit', addWellFormulations: 'edit', removeWellFormulation: 'edit',
 };
 
 module.exports = { methods, perms, importSpecs, REV_COLS };

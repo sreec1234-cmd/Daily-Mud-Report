@@ -256,7 +256,10 @@ test('Stage 1 acceptance workflow: create, import, configure, validate, approve,
     ['OBM-1', 'OBM 80/20', 'LTMO', '80/20', 'Primary emulsifier', 8, 11.5],
   ] }));
   assert.equal(obm.res.summary.imported, 1);
-  const rev1 = db.listWellFormulations(wellId)[0].revision_id;
+  // Uploading the master does not add formulations to the well; the user selects them.
+  assert.equal(db.listWellFormulations(wellId).length, 0);
+  const rev1 = db.listObmFormulations()[0].latest_revision_id;
+  assert.equal(db.addWellFormulations(wellId, [rev1]).added, 1);
   near(db.getObmRevision(rev1).components[0].concentration_kgm3, 6 * 2.853010174, 1e-6);
   // Re-importing changed values creates revision 2; revision 1 stays as imported.
   await importFile(db, 'obm', null, 'obm2.xlsx', await xlsx({ OBM: [
