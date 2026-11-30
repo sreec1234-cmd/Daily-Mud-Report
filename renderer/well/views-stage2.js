@@ -226,31 +226,19 @@ s1view('s2-bha', async (o = {}) => {
   bindImportHistory($('#bh'), 'bha', reopen);
 }, 's2-bha');
 
-// ---------- daily report, Stage 2 ----------
+// ---------- daily report sections 2.1 to 2.10 ----------
 const S2_TABS = [
   ['2.1', 'Well information'], ['2.2', 'Cased hole'], ['2.3', 'Open hole'], ['2.4', 'Bit information'], ['2.5', 'Drill string'],
-  ['2.6', 'BHA import'], ['2.7', 'BHA visualization'], ['2.8', 'Drilling parameters'], ['2.9', 'Time distribution'],
+  ['2.6', 'BHA import'], ['2.7', 'BHA visualization'], ['2.8', 'Drilling parameters'], ['2.9', 'Time distribution'], ['2.10', 'Mud properties'],
 ];
 
-s1view('s2-report', async (o = {}) => {
-  // No report chosen: pick the well and the report.
-  if (!o.id) {
-    const wells = await call('listWellMasters', {});
-    if (!wells.length) { main.innerHTML = '<div class="panel empty">No wells yet.</div>'; return; }
-    if (!wells.some((w) => w.id === S1.wellId)) setWell(wells[0].id);
-    const reps = await call('listReports', S1.wellId);
-    main.innerHTML = `<div class="page-head"><div><div class="crumb">Daily reporting · Stage 2</div><h1>Well geometry & drill string</h1></div></div>
-      <div class="wellbar"><span class="muted">Well</span><select id="rw">${wells.map((w) => `<option value="${w.id}" ${w.id === S1.wellId ? 'selected' : ''}>${esc(w.name)} · ${esc(w.well_code)}</option>`).join('')}</select>
-        <span style="flex:1"></span><button class="btn primary" id="newR">+ New daily report</button></div>
-      <div class="panel" style="padding:0">${dataTable([{ k: 'report_no', label: 'No.', num: true }, { k: 'report_date', label: 'Date' }, { k: 'activity', label: 'Activity' }, { k: 'updated_at', label: 'Last edited' }],
-        reps, { empty: 'No daily reports for this well yet. Start one with "New daily report".', rowAttr: (r) => `class="clickable" data-r="${r.id}"` })}</div>`;
-    $('#rw').onchange = (e) => { setWell(e.target.value); go('s2-report'); };
-    $('#newR').onclick = () => go('report', { wellId: S1.wellId });
-    $$('tr[data-r]').forEach((tr) => { tr.onclick = () => go('s2-report', { id: Number(tr.dataset.r) }); });
-    return;
-  }
-  const data = await call('getReportS2', o.id);
-  setWell(data.report.well_id);
+// The sections used to have a screen of their own; they are now part of the Daily report window.
+s1view('s2-report', async (o = {}) => { if (o.id) go('report', { id: o.id, tab: o.tab }); else go('reports'); }, 's2-report');
+
+// Sections 2.1 to 2.10 of a saved daily report, drawn inside the Daily report window (host).
+// o: { id, tab, onDirty }. Returns { save(strict), validate(), tab(), dirty() }.
+async function mountReportSections(host, o) {
+  const [data, mud0] = await Promise.all([call('getReportS2', o.id), call('getReportMud', o.id)]);
   await loadUnits(data.report.well_id);
   const L = data.lookups;
   // Working copy of every section.
@@ -258,26 +246,33 @@ s1view('s2-report', async (o = {}) => {
     s2: { ...data.s2 }, casing: data.casing.map((c) => ({ ...c })), openhole: { ...data.openhole }, bit: { ...data.bit, nozzles: (data.bit.nozzles || []).map((z) => ({ ...z })) },
     time: data.time.map((t) => ({ ...t })), bha: data.bha,
   };
+  const md = { ...mud0, checks: mud0.checks.map((c) => ({ ...c })) };
+  delete md.check;
+  if (!md.checks.length) md.checks.push({});
   if (!st.time.length) st.time.push({ from_time: '00:00', to_time: '', category: '', description: '', npt: false });
   if (!st.bit.nozzles.length) st.bit.nozzles.push({ count: null, size_32nd: null });
-  let tab = o.tab || '2.1';
+  let tab = S2_TABS.some((t) => t[0] === o.tab) ? o.tab : '2.1';
   let check = data.check;
+  let mudCheck = MudCalc.evaluate(md);
   let dirty = false;
   const payload = () => ({ ...st.s2, casing: st.casing, openhole: st.openhole, bit: st.bit, time: st.time.filter((t) => t.to_time || t.hours || t.category || t.description) });
-  main.innerHTML = `<div class="page-head"><div><div class="crumb">Daily report · Stage 2 · ${esc(data.well ? data.well.name : '')}</div><h1>Report #${esc(data.report.report_no)} · ${esc(data.report.report_date)}</h1></div><span class="spacer"></span>
-      <span class="dirty-flag hidden" id="dirty2">Unsaved changes</span>
-      <button class="btn" id="toRep">Mud report ›</button><button class="btn" id="val">Validate</button>${can('edit') ? '<button class="btn" id="sv">Save</button><button class="btn primary" id="svv">Validate & save</button>' : ''}</div>
+  const mudPayload = () => ({ ...md, checks: md.checks });
+  host.innerHTML = `<div class="toolbar" style="margin-bottom:6px"><h2 style="margin:0">Report sections</h2><span class="spacer"></span>
+      <button class="btn" id="val">Validate</button>${can('edit') ? '<button class="btn primary" id="svv">Validate & save</button>' : ''}</div>
     ${data.carried ? `<div class="notice">Started from report #${esc(data.prev.report_no)}: casing, open hole, bit, BHA and people are carried forward. Check them and save.</div>` : ''}
+    ${mud0.legacy ? '<div class="notice">The mud checks of this report were entered on the old mud properties screen: they are shown in 2.10. Check the fluid type and save.</div>' : ''}
     ${data.s2.validated_at ? `<div class="notice ok">Validated and saved by ${esc(data.s2.validated_by)} at ${esc(data.s2.validated_at)}.</div>` : ''}
     <div class="tabs" id="s2tabs">${S2_TABS.map(([k, l]) => `<button data-t="${k}">${k} ${esc(l)}</button>`).join('')}</div>
-    <div class="panel" id="s2body"></div>
-    <div class="panel"><h2>Checks</h2><div id="s2check"></div></div>`;
-  const markDirty = () => { dirty = true; $('#dirty2').classList.remove('hidden'); };
+    <div id="s2body"></div>
+    <h3>Checks</h3><div id="s2check"></div>`;
+  const markDirty = () => { dirty = true; if (o.onDirty) o.onDirty(); };
+  const allChecks = () => ({ errors: [...check.errors, ...mudCheck.errors], warnings: [...check.warnings, ...mudCheck.warnings] });
   const showCheck = () => {
-    const items = [...check.errors.map((e) => ({ severity: 'error', message: `[${e.section}] ${e.message}` })), ...check.warnings.map((e) => ({ severity: 'warning', message: `[${e.section}] ${e.message}` }))];
-    $('#s2check').innerHTML = issuesList(items, 'Well geometry and drill string check out.');
+    const a = allChecks();
+    const items = [...a.errors.map((e) => ({ severity: 'error', message: `[${e.section}] ${e.message}` })), ...a.warnings.map((e) => ({ severity: 'warning', message: `[${e.section}] ${e.message}` }))];
+    $('#s2check').innerHTML = issuesList(items, 'All sections check out.');
     $$('#s2tabs [data-t]').forEach((b) => {
-      const n = check.errors.filter((e) => e.section === b.dataset.t || (b.dataset.t === '2.5' && e.section === '2.5')).length;
+      const n = a.errors.filter((e) => e.section === b.dataset.t).length;
       b.classList.toggle('on', b.dataset.t === tab);
       b.innerHTML = `${b.dataset.t} ${esc(S2_TABS.find((x) => x[0] === b.dataset.t)[1])}${n ? ` <span class="badge bad">${n}</span>` : ''}`;
     });
@@ -484,18 +479,196 @@ s1view('s2-report', async (o = {}) => {
       draw();
     },
   };
+  tabs['2.10'] = () => mudTab(body, md, {
+    getCheck: () => mudCheck,
+    changed: (full) => { markDirty(); mudCheck = MudCalc.evaluate(md); showCheck(); if (full) tabs['2.10'](); },
+  });
   const openTab = async (t) => { tab = t; showCheck(); await tabs[t](); renderCalc(); };
   $$('#s2tabs [data-t]').forEach((b) => { b.onclick = () => openTab(b.dataset.t); });
-  $('#val').onclick = async () => { check = await call('validateReportS2', o.id, payload()); showCheck(); renderCalc(); toast(check.errors.length ? `${check.errors.length} problems to correct` : 'Well geometry and drill string check out'); };
+  const validate = async () => {
+    [check, mudCheck] = await Promise.all([call('validateReportS2', o.id, payload()), call('validateReportMud', o.id, mudPayload())]);
+    showCheck(); renderCalc();
+    return allChecks().errors.length;
+  };
+  $('#val').onclick = async () => { const n = await validate(); toast(n ? `${n} problems to correct` : 'All sections check out'); };
+  if ($('#svv') && o.onValidateSave) $('#svv').onclick = () => o.onValidateSave();
   const save = async (strict) => {
     const r = await call('saveReportS2', o.id, payload(), { strict });
-    dirty = false; $('#dirty2').classList.add('hidden');
-    toast(strict ? 'Validated and saved' : 'Saved');
-    check = r; showCheck();
-    if (strict) go('s2-report', { id: o.id, tab: tab === '2.7' || tab === '2.6' || tab === '2.5' ? '2.8' : tab });
+    const m = await call('saveReportMud', o.id, mudPayload(), { strict });
+    check = r; mudCheck = m; dirty = false; showCheck();
   };
-  if ($('#sv')) $('#sv').onclick = () => save(false).catch(() => {});
-  if ($('#svv')) $('#svv').onclick = () => save(true).catch(() => {});
-  $('#toRep').onclick = () => { if (dirty && !confirm('Leave without saving the Stage 2 changes?')) return; go('report', { id: o.id }); };
   await openTab(tab);
-}, 's2-report');
+  return { save, validate, tab: () => tab, dirty: () => dirty };
+}
+
+// 2.10 Mud properties: fluid type, salt of the water phase, up to six checks with their calculated values, and the
+// rheological models fitted to the dial readings. md is the working copy; cb.changed(full) after every change.
+const MUD_SOURCES = ['Flowline', 'Active pit', 'Suction pit', 'Reserve pit', 'Premix', 'Possum belly'];
+function mudRows(md) {
+  const F = MudCalc.FLUIDS[md.fluid_type] || MudCalc.FLUIDS.OBM; const S = MudCalc.SALTS[md.salt_type] || MudCalc.SALTS.CaCl2;
+  const wbm = md.fluid_type === 'WBM';
+  return [
+    ['Sample'],
+    { k: 'time', l: 'Time (hh:mm)', text: true }, { k: 'source', l: 'Sample from', text: true, list: 'dlMudSrc' },
+    { k: 'depth', l: 'Depth', q: 'depth' }, { k: 'flowline_temp', l: 'Flowline temperature', q: 'temperature' },
+    ['Density and viscosity'],
+    { k: 'mw', l: 'Mud weight', q: 'mud_weight' }, { k: 'mw_temp', l: 'Mud weight temperature', q: 'temperature' }, { k: 'fv', l: 'Funnel viscosity', q: 'funnel_viscosity' },
+    ['Rheology'],
+    { k: 'rheo_temp', l: 'Rheology temperature', q: 'temperature' },
+    ...MudCalc.SPEEDS.map((s) => ({ k: `r${s}`, l: `${s} rpm dial reading` })),
+    { c: 'pv', l: 'PV = θ600 − θ300', q: 'viscosity' }, { c: 'yp', l: 'YP = θ300 − PV', q: 'stress' }, { c: 'lsryp', l: 'LSRYP = 2 × θ3 − θ6', q: 'stress' },
+    { k: 'gel10s', l: 'Gel 10 sec', q: 'stress' }, { k: 'gel10m', l: 'Gel 10 min', q: 'stress' }, { k: 'gel30m', l: 'Gel 30 min', q: 'stress' },
+    ['Filtration'],
+    ...(wbm ? [{ k: 'api_fl', l: 'API filtrate', q: 'fluid_loss' }, { k: 'api_cake', l: 'API cake', q: 'cake_thickness' }] : []),
+    { k: 'hthp_fl', l: 'HTHP filtrate', q: 'fluid_loss' }, { k: 'hthp_temp', l: 'HTHP temperature', q: 'temperature' }, { k: 'hthp_cake', l: 'HTHP cake', q: 'cake_thickness' },
+    ['Retort'],
+    { k: 'oil', l: `${F.base} content`, q: 'percent' }, { k: 'water', l: 'Water content', q: 'percent' },
+    { c: 'total_solids', l: `Total solids = 100 − ${F.base.toLowerCase()} − water`, u: '%vol' },
+    ...(wbm ? [{ k: 'sand', l: 'Sand content', q: 'percent' }] : [{ c: 'ratio', l: `${F.ratio} ratio`, text: true }]),
+    ['Chemistry'],
+    ...(wbm ? [
+      { k: 'ph', l: 'pH' }, { k: 'pm', l: 'Mud alkalinity (Pm)', q: 'titration' }, { k: 'pf', l: 'Filtrate alkalinity (Pf)', q: 'titration' }, { k: 'mf', l: 'Filtrate alkalinity (Mf)', q: 'titration' },
+      { k: 'cl', l: 'Filtrate chlorides', q: 'concentration_ion' }, { k: 'ca', l: 'Calcium', q: 'concentration_ion' }, { k: 'hardness', l: 'Total hardness', q: 'concentration_ion' },
+      { k: 'mbt', l: 'MBT (bentonite equivalent)', q: 'concentration' }, { k: 'kcl', l: 'KCl', q: 'percent' },
+    ] : [
+      { k: 'pom', l: 'Whole mud alkalinity (POM)', q: 'titration' }, { c: 'lime', l: 'Excess lime = 1.295 × POM', q: 'concentration' },
+      { k: 'es', l: 'Electrical stability', q: 'voltage' }, { k: 'cl', l: 'Whole mud chlorides', q: 'concentration_ion' },
+    ]),
+    [`Water phase · ${S.label}`],
+    ...(S.clFactor ? [
+      { c: 'salt_mgl', l: `${S.short} = ${S.clFactor} × chlorides${wbm ? ' (filtrate)' : ' (whole mud)'}`, q: 'concentration_ion' },
+      { c: 'salt_wt', l: `${S.short} in the water phase`, u: '%wt', d: 2 }, { c: 'brine_sg', l: 'Brine density', q: 'density', sg: true },
+    ] : [
+      { k: 'salt_wt', l: 'Sodium formate in the brine (measured)', u: '%wt' }, { k: 'brine_sg', l: 'Brine SG (measured)', u: 'SG' },
+    ]),
+    { c: 'wps_ppm', l: 'Water phase salinity', u: 'ppm', d: 0 }, { c: 'wps_mgl', l: 'Water phase salinity', q: 'concentration_ion', d: 0 },
+    { c: 'brine_vol', l: 'Brine = water ÷ (brine SG × (1 − %wt/100))', u: '%vol' },
+    ['Solids analysis'],
+    { c: 'corrected_solids', l: `Corrected solids = 100 − ${F.base.toLowerCase()} − brine`, u: '%vol' },
+    { c: 'solids_sg', l: 'Average solids density', q: 'density', sg: true },
+    { c: 'lgs_vol', l: 'Low gravity solids (LGS)', u: '%vol' }, { c: 'hgs_vol', l: 'High gravity solids (HGS)', u: '%vol' },
+    { c: 'lgs_kgm3', l: 'Low gravity solids (LGS)', q: 'concentration' }, { c: 'hgs_kgm3', l: 'High gravity solids (HGS)', q: 'concentration' },
+  ];
+}
+
+function mudTab(body, md, cb) {
+  const F = MudCalc.FLUIDS[md.fluid_type]; const S = MudCalc.SALTS[md.salt_type];
+  const rows = mudRows(md);
+  const n = md.checks.length;
+  const unitOf = (r) => (r.q ? ul(r.q) : r.u || (r.k && r.k.startsWith('r') && /^r\d+$/.test(r.k) ? 'θ' : ''));
+  const inVal = (r, c) => (r.text ? (c[r.k] ?? '') : r.q ? dn(c[r.k], r.q) : (c[r.k] ?? ''));
+  const calcVal = (r, x) => {
+    if (!x) return '';
+    let v = x[r.c];
+    if (v === null || v === undefined) return '';
+    if (r.text) return v;
+    if (r.sg) v *= 1000;
+    return r.q ? dv(v, r.q, r.d ?? (r.sg ? undefined : 2)) : Number(v).toLocaleString('en-US', { maximumFractionDigits: r.d ?? 1 });
+  };
+  const sel = (k, list, cur) => `<select data-ms="${k}">${list.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+  body.innerHTML = `<h2>2.10 Mud properties</h2>
+    <div class="formrow" id="mudSet">
+      <div class="field"><label>Fluid type</label>${sel('fluid_type', Object.entries(MudCalc.FLUIDS).map(([k, f]) => [k, f.label]), md.fluid_type)}</div>
+      <div class="field"><label>Salt of the brine (water phase)</label>${sel('salt_type', Object.entries(MudCalc.SALTS).map(([k, s]) => [k, s.label]), md.salt_type)}</div>
+      <div class="field"><label>${esc(F.base)} SG</label><input type="number" step="any" data-ms="base_sg" value="${esc(md.base_sg ?? '')}"></div>
+      <div class="field"><label>LGS SG</label><input type="number" step="any" data-ms="lgs_sg" value="${esc(md.lgs_sg ?? '')}"></div>
+      <div class="field"><label>HGS SG</label><input type="number" step="any" data-ms="hgs_sg" value="${esc(md.hgs_sg ?? '')}"></div>
+      <div class="field"><label>Rheological model for the report</label>${sel('rheo_model', Object.entries(MudCalc.MODELS), md.rheo_model)}</div>
+    </div>
+    <div class="toolbar" style="margin:8px 0"><button class="btn sm" id="addMc" ${n >= MudCalc.MAX_CHECKS ? 'disabled' : ''}>+ Add check</button>
+      <span class="muted">${n} of ${MudCalc.MAX_CHECKS} checks · grey rows are calculated</span></div>
+    <div class="checks"><table class="edit" id="mudT"><thead><tr><th class="prop">Property</th>${md.checks.map((_, i) => `<th class="num">Check ${i + 1}${n > 1 ? ` <button class="x" data-rmc="${i}" title="Remove check">×</button>` : ''}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map((r) => {
+        if (Array.isArray(r)) return `<tr class="group"><td class="prop" colspan="${n + 1}">${esc(r[0])}</td></tr>`;
+        const u = unitOf(r);
+        const label = `${esc(r.l)}${u ? ` <span class="u">(${esc(u)})</span>` : ''}`;
+        if (r.c) return `<tr><td class="prop">${label}</td>${md.checks.map((_, i) => `<td class="calc"><input readonly tabindex="-1" data-cc="${i}" data-cr="${r.c}" value="${esc(calcVal(r, cb.getCheck().calc[i]))}"></td>`).join('')}</tr>`;
+        return `<tr><td class="prop">${label}</td>${md.checks.map((c, i) => `<td><input data-mc="${i}" data-mk="${r.k}" ${r.text ? '' : 'type="number" step="any"'} ${r.list ? `list="${r.list}"` : ''} value="${esc(inVal(r, c))}"></td>`).join('')}</tr>`;
+      }).join('')}</tbody></table></div>
+    <datalist id="dlMudSrc">${MUD_SOURCES.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+    <h3>Rheological models</h3><div id="mudModels"></div>
+    <div class="toolbar" style="margin-top:8px"><span class="muted">Chart of check</span><select id="mudChartSel" style="width:auto">${md.checks.map((_, i) => `<option value="${i}">${i + 1}</option>`).join('')}</select></div>
+    <div id="mudChart"></div>
+    <ul class="hint" style="line-height:1.6">
+      <li>${S.clFactor ? `All chlorides are taken as ${esc(S.short)} (${S.clFactor} × Cl⁻, API RP ${md.fluid_type === 'WBM' ? '13B-1' : '13B-2'}); brine density from the API RP 13B-2 ${esc(S.short)} table.` : 'Sodium formate has no chloride titration: enter its %wt and the brine SG measured on the filtrate or the retort water.'}</li>
+      <li>Corrected solids, average solids density and the LGS / HGS split come from a material balance of the mud weight, the retort and the brine (API RP 13B). They stay blank until the inputs they need are entered.</li>
+      <li>Power law (API RP 13D): pipe n = 3.32 log(θ600/θ300), K = 5.11 θ600 / 1022ⁿ; annulus n = 0.657 log(θ100/θ3), K = 5.11 θ100 / 170.2ⁿ. Herschel-Bulkley: τy = 2θ3 − θ6, n = 3.32 log((θ600 − τy)/(θ300 − τy)), K = (θ300 − τy)/511ⁿ. Fit = RMS difference between the model and the dial readings.</li>
+    </ul>`;
+  const refresh = () => {
+    const calc = cb.getCheck().calc;
+    $$('[data-cc]', body).forEach((el) => { const r = rows.find((x) => x.c === el.dataset.cr); el.value = calcVal(r, calc[Number(el.dataset.cc)]); });
+    drawModels();
+  };
+  const drawModels = () => {
+    const calc = cb.getCheck().calc;
+    const f = (v, q, d) => (v === null || v === undefined ? '' : q ? dv(v, q, d) : Number(v).toFixed(d ?? 3));
+    const M = [
+      ['bingham', [['PV', (m) => f(m.pv_cp, 'viscosity', 1), ul('viscosity')], ['YP', (m) => f(m.yp_pa, 'stress', 1), ul('stress')]]],
+      ['powerlaw', [['n pipe (600/300)', (m) => f(m.n_pipe)], ['K pipe', (m) => f(m.k_pipe, 'consistency'), ul('consistency')], ['n annulus (100/3)', (m) => f(m.n_ann)], ['K annulus', (m) => f(m.k_ann, 'consistency'), ul('consistency')]]],
+      ['hb', [['τy', (m) => f(m.tau_y_pa, 'stress', 1), ul('stress')], ['n', (m) => f(m.n)], ['K', (m) => f(m.k, 'consistency'), ul('consistency')]]],
+    ];
+    $('#mudModels').innerHTML = `<div class="checks"><table class="data compact"><thead><tr><th>Model</th><th>Parameter</th>${md.checks.map((_, i) => `<th class="num">Check ${i + 1}</th>`).join('')}</tr></thead><tbody>
+      ${M.map(([k, ps]) => [...ps, ['Fit (RMS, dial units)', (m) => (m.rms === null ? '' : m.rms.toFixed(2))]].map(([p, fn, u], j) => `<tr class="${k === md.rheo_model ? 'sel-model' : ''}">${j === 0 ? `<td rowspan="${ps.length + 1}"><b>${esc(MudCalc.MODELS[k])}</b>${k === md.rheo_model ? ' <span class="tag">used in the report</span>' : ''}</td>` : ''}<td>${esc(p)}${u ? ` <span class="u">(${esc(u)})</span>` : ''}</td>
+        ${calc.map((x) => `<td class="num">${x && x.models[k] ? esc(fn(x.models[k])) : ''}</td>`).join('')}</tr>`).join('')).join('')}
+      <tr><td colspan="2"><b>Best fit</b></td>${calc.map((x) => `<td class="num">${x && x.models.best ? esc(MudCalc.MODELS[x.models.best]) : ''}</td>`).join('')}</tr>
+      </tbody></table></div>`;
+    $('#mudChart').innerHTML = rheoChart(md.checks[Number($('#mudChartSel').value) || 0], calc[Number($('#mudChartSel').value) || 0], md.rheo_model);
+  };
+  $$('[data-ms]', body).forEach((el) => {
+    el.onchange = () => {
+      const k = el.dataset.ms;
+      md[k] = el.tagName === 'SELECT' ? el.value : (el.value === '' ? null : Number(el.value));
+      if (k === 'fluid_type' && (md.base_sg === null || md.base_sg === undefined)) md.base_sg = MudCalc.DEFAULTS.base_sg[md.fluid_type];
+      cb.changed(el.tagName === 'SELECT');
+      if (el.tagName !== 'SELECT') refresh();
+    };
+  });
+  $('#mudT').addEventListener('input', (e) => {
+    const el = e.target;
+    if (!el.dataset.mk) return;
+    const r = rows.find((x) => x.k === el.dataset.mk);
+    const c = md.checks[Number(el.dataset.mc)];
+    c[r.k] = r.text ? el.value : r.q ? cv(el.value, r.q) : (el.value === '' ? null : Number(el.value));
+    cb.changed(false);
+    refresh();
+  });
+  $$('[data-rmc]', body).forEach((b) => { b.onclick = () => { if (!askDelete(`mud check ${Number(b.dataset.rmc) + 1} from this report`)) return; md.checks.splice(Number(b.dataset.rmc), 1); cb.changed(true); }; });
+  $('#addMc').onclick = () => {
+    if (md.checks.length >= MudCalc.MAX_CHECKS) return;
+    const last = md.checks[md.checks.length - 1] || {};
+    md.checks.push({ source: last.source || null });
+    cb.changed(true);
+  };
+  $('#mudChartSel').onchange = drawModels;
+  drawModels();
+}
+
+// Dial readings against shear rate with the three model curves (selected model drawn solid).
+function rheoChart(c, x, model) {
+  if (!c || !x) return '';
+  const pts = MudCalc.SPEEDS.filter((s) => c[`r${s}`] !== null && c[`r${s}`] !== undefined && c[`r${s}`] !== '').map((s) => [s * MudCalc.RPM_TO_RATE, Number(c[`r${s}`])]);
+  if (pts.length < 2) return '<div class="empty">Enter the dial readings to see the models.</div>';
+  const m = x.models; const LB = MudCalc.LB100FT2;
+  const curves = [
+    ['bingham', 'var(--info)', m.bingham && ((g) => m.bingham.yp_pa / LB + m.bingham.pv_cp * g / 511)],
+    ['powerlaw', 'var(--warn)', m.powerlaw && ((g) => (m.powerlaw.k_pipe / 0.1) * g ** m.powerlaw.n_pipe / 5.11)],
+    ['hb', 'var(--accent)', m.hb && ((g) => m.hb.tau_y_pa / LB + (m.hb.k / LB) * g ** m.hb.n)],
+  ].filter((k) => k[2]);
+  const W = 560; const H = 260; const pl = 44; const pr = 12; const pt = 12; const pb = 36;
+  const xMax = 1100;
+  const yTop = Math.max(...pts.map((p) => p[1])) * 1.12 || 10;
+  const step = [1, 2, 5, 10, 20, 25, 50, 100, 200].find((s) => yTop / s <= 6) || 500;
+  const X = (g) => pl + (W - pl - pr) * g / xMax; const Y = (v) => H - pb - (H - pt - pb) * Math.min(Math.max(v, 0), yTop) / yTop;
+  const grid = [];
+  for (let v = 0; v <= yTop; v += step) grid.push(`<line x1="${pl}" x2="${W - pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/><text x="${pl - 6}" y="${Y(v) + 4}" text-anchor="end" font-size="10" fill="var(--muted)">${v}</text>`);
+  for (let g = 0; g <= 1000; g += 200) grid.push(`<text x="${X(g)}" y="${H - pb + 14}" text-anchor="middle" font-size="10" fill="var(--muted)">${g}</text>`);
+  const path = (fn) => Array.from({ length: 61 }, (_, i) => { const g = Math.max(0.5, 1022 * i / 60); return `${i ? 'L' : 'M'}${X(g).toFixed(1)},${Y(fn(g)).toFixed(1)}`; }).join('');
+  const legend = curves.map(([k, col], i) => `<g transform="translate(${pl + 10 + i * 150},${pt + 4})"><line x1="0" x2="18" y1="0" y2="0" stroke="${col}" stroke-width="${k === model ? 3 : 1.5}" ${k === model ? '' : 'stroke-dasharray="4 3"'}/><text x="24" y="4" font-size="11" fill="var(--ink)">${esc(MudCalc.MODELS[k])}</text></g>`).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;height:auto" role="img" aria-label="Dial readings and rheological models">
+    ${grid.join('')}<line x1="${pl}" x2="${pl}" y1="${pt}" y2="${H - pb}" stroke="var(--line)"/><line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="var(--line)"/>
+    ${curves.map(([k, col, fn]) => `<path d="${path(fn)}" fill="none" stroke="${col}" stroke-width="${k === model ? 3 : 1.5}" ${k === model ? '' : 'stroke-dasharray="4 3"'}/>`).join('')}
+    ${pts.map(([g, v]) => `<circle cx="${X(g)}" cy="${Y(v)}" r="4" fill="var(--panel)" stroke="var(--ink)" stroke-width="1.5"/>`).join('')}
+    ${legend}
+    <text x="${(pl + W - pr) / 2}" y="${H - 4}" text-anchor="middle" font-size="11" fill="var(--muted)">Shear rate (1/s)</text>
+    <text x="12" y="${(pt + H - pb) / 2}" text-anchor="middle" font-size="11" fill="var(--muted)" transform="rotate(-90 12 ${(pt + H - pb) / 2})">Dial reading</text></svg>`;
+}

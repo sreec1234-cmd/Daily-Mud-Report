@@ -1,0 +1,113 @@
+'use strict';
+// Daily report section 2.10: mud properties. Up to six checks per report, the fluid type (OBM, SBM, WBM), the salt
+// of the water phase and the solids densities. Values are canonical; calculations come from services/mudcalc.js.
+const { isBlank, num, str } = require('../stage1/core');
+const Units = require('../services/units');
+const MudCalc = require('../services/mudcalc');
+
+const TEXT_KEYS = ['time', 'source'];
+const NUM_KEYS = ['depth', 'flowline_temp', 'mw', 'mw_temp', 'fv', 'rheo_temp', 'r600', 'r300', 'r200', 'r100', 'r6', 'r3',
+  'gel10s', 'gel10m', 'gel30m', 'api_fl', 'api_cake', 'hthp_fl', 'hthp_temp', 'hthp_cake', 'ph', 'oil', 'water', 'sand',
+  'pom', 'es', 'cl', 'salt_wt', 'brine_sg', 'pm', 'pf', 'mf', 'ca', 'hardness', 'mbt', 'kcl'];
+const CHECK_KEYS = [...TEXT_KEYS, ...NUM_KEYS];
+
+// The old daily report kept its checks in the units of the general settings (mud weight and depth) and in the
+// oilfield units of its column headings (°F, lb/100ft², 1/32 in, lb/bbl).
+function fromLegacy(c, settings) {
+  const mwU = Units.resolveUnit('mud_weight', settings.mw_unit || 'pcf') || 'pcf';
+  const dU = Units.resolveUnit('depth', settings.depth_unit || 'ft') || 'ft';
+  const st = (v) => (num(v) === null ? null : v * MudCalc.LB100FT2);
+  const t = (v) => Units.toCanonical(num(v), 'temperature', 'degF');
+  return {
+    time: c.time, source: c.source, depth: Units.toCanonical(num(c.depth), 'depth', dU), flowline_temp: t(c.flowline_temp),
+    mw: Units.toCanonical(num(c.mw), 'mud_weight', mwU), fv: num(c.fv),
+    r600: num(c.r600), r300: num(c.r300), r200: num(c.r200), r100: num(c.r100), r6: num(c.r6), r3: num(c.r3),
+    gel10s: st(c.gel10s), gel10m: st(c.gel10m), gel30m: st(c.gel30m),
+    api_fl: num(c.api_fl), hthp_fl: num(c.hthp_fl), hthp_temp: t(c.hthp_temp), api_cake: Units.toCanonical(num(c.cake), 'cake_thickness', '1/32in'),
+    ph: num(c.ph), pm: num(c.pm), pf: num(c.pf), mf: num(c.mf), cl: num(c.cl), ca: num(c.ca), hardness: num(c.hardness),
+    mbt: Units.toCanonical(num(c.mbt), 'concentration', 'ppb'), sand: num(c.sand), oil: num(c.oil), water: num(c.water), es: num(c.es),
+  };
+}
+
+function clean(m) {
+  const fluid = MudCalc.FLUIDS[m.fluid_type] ? m.fluid_type : 'OBM';
+  const salt = MudCalc.SALTS[m.salt_type] ? m.salt_type : 'CaCl2';
+  const model = MudCalc.MODELS[m.rheo_model] ? m.rheo_model : 'bingham';
+  const checks = (m.checks || []).map((c) => Object.fromEntries(CHECK_KEYS.map((k) => [k, TEXT_KEYS.includes(k) ? str(c[k]) : num(c[k])])))
+    .filter((c) => CHECK_KEYS.some((k) => !isBlank(c[k])));
+  return { fluid_type: fluid, salt_type: salt, rheo_model: model, base_sg: num(m.base_sg), lgs_sg: num(m.lgs_sg), hgs_sg: num(m.hgs_sg), checks };
+}
+
+const methods = {
+  getReportMud(reportId) {
+    const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
+    if (!report) throw new Error('Report not found.');
+    const row = this._get('SELECT * FROM report_mud WHERE report_id = ?', [reportId]);
+    let m; let carried = false; let legacy = false;
+    if (row) {
+      m = { ...row, checks: JSON.parse(row.checks_json || '[]') };
+    } else {
+      const prev = this._get(`SELECT m.* FROM report_mud m JOIN reports r ON r.id = m.report_id WHERE r.well_id = ? AND (r.report_date < ? OR (r.report_date = ? AND r.report_no < ?))
+        ORDER BY r.report_date DESC, r.report_no DESC LIMIT 1`, [report.well_id, report.report_date, report.report_date, report.report_no]);
+      const fluid = prev ? prev.fluid_type : MudCalc.fluidOf(report.mud_type);
+      m = prev ? { fluid_type: prev.fluid_type, salt_type: prev.salt_type, base_sg: prev.base_sg, lgs_sg: prev.lgs_sg, hgs_sg: prev.hgs_sg, rheo_model: prev.rheo_model }
+        : { fluid_type: fluid, salt_type: fluid === 'WBM' ? 'NaCl' : 'CaCl2', base_sg: MudCalc.DEFAULTS.base_sg[fluid], lgs_sg: MudCalc.DEFAULTS.lgs_sg, hgs_sg: MudCalc.DEFAULTS.hgs_sg, rheo_model: 'bingham' };
+      carried = !!prev;
+      const old = this._all('SELECT * FROM mud_checks WHERE report_id = ? ORDER BY seq', [reportId]);
+      legacy = old.length > 0;
+      const settings = this.getSettings();
+      m.checks = old.slice(0, MudCalc.MAX_CHECKS).map((c) => fromLegacy(c, settings));
+    }
+    const out = clean(m);
+    return { ...out, saved: !!row, carried, legacy, updated_at: row ? row.updated_at : null, updated_by: row ? row.updated_by : null, check: MudCalc.evaluate(out) };
+  },
+
+  validateReportMud(reportId, m) {
+    if (!this._scalar('SELECT COUNT(*) FROM reports WHERE id = ?', [reportId])) throw new Error('Report not found.');
+    return MudCalc.evaluate(clean(m));
+  },
+
+  // strict: refuse when the checks find errors (Validate & save).
+  saveReportMud(reportId, m, { strict = false } = {}) {
+    const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
+    if (!report) throw new Error('Report not found.');
+    if ((m.checks || []).length > MudCalc.MAX_CHECKS) throw new Error(`At most ${MudCalc.MAX_CHECKS} mud checks per report.`);
+    const v = clean(m);
+    const res = MudCalc.evaluate(v);
+    if (strict && res.errors.length) throw new Error(`Correct these before saving: ${res.errors.map((e) => `[${e.section}] ${e.message}`).join(' ')}`);
+    return this._tx(() => {
+      this._run(`INSERT INTO report_mud(report_id, fluid_type, salt_type, base_sg, lgs_sg, hgs_sg, rheo_model, checks_json, updated_at, updated_by)
+        VALUES (?,?,?,?,?,?,?,?, datetime('now','localtime'), ?)
+        ON CONFLICT(report_id) DO UPDATE SET fluid_type = excluded.fluid_type, salt_type = excluded.salt_type, base_sg = excluded.base_sg, lgs_sg = excluded.lgs_sg,
+          hgs_sg = excluded.hgs_sg, rheo_model = excluded.rheo_model, checks_json = excluded.checks_json, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+      [reportId, v.fluid_type, v.salt_type, v.base_sg, v.lgs_sg, v.hgs_sg, v.rheo_model, JSON.stringify(v.checks), this._user()]);
+      // The report list and the dashboard read the old check table, in the units of the general settings: keep it in step.
+      const settings = this.getSettings();
+      const mwU = Units.resolveUnit('mud_weight', settings.mw_unit || 'pcf') || 'pcf';
+      const dU = Units.resolveUnit('depth', settings.depth_unit || 'ft') || 'ft';
+      const lb = (pa) => (pa === null || pa === undefined ? null : pa / MudCalc.LB100FT2);
+      const f = (c) => (c === null ? null : c * 9 / 5 + 32);
+      this._run('DELETE FROM mud_checks WHERE report_id = ?', [reportId]);
+      v.checks.forEach((c, i) => {
+        const x = res.calc[i];
+        const row = {
+          time: c.time, source: c.source, depth: Units.fromCanonical(c.depth, 'depth', dU), flowline_temp: f(c.flowline_temp),
+          mw: Units.fromCanonical(c.mw, 'mud_weight', mwU), fv: c.fv, r600: c.r600, r300: c.r300, r200: c.r200, r100: c.r100, r6: c.r6, r3: c.r3,
+          pv: x.pv, yp: lb(x.yp), gel10s: lb(c.gel10s), gel10m: lb(c.gel10m), gel30m: lb(c.gel30m),
+          api_fl: c.api_fl, hthp_fl: c.hthp_fl, hthp_temp: f(c.hthp_temp), cake: Units.fromCanonical(v.fluid_type === 'WBM' ? c.api_cake : c.hthp_cake, 'cake_thickness', '1/32in'),
+          ph: c.ph, pm: c.pm, pf: c.pf, mf: c.mf, cl: c.cl, ca: c.ca, hardness: c.hardness, mbt: Units.fromCanonical(c.mbt, 'concentration', 'ppb'), sand: c.sand,
+          solids: x.total_solids, oil: c.oil, water: c.water, es: c.es, owr: x.ratio, lgs: x.lgs_vol, hgs: x.hgs_vol,
+        };
+        const keys = Object.keys(row);
+        this._run(`INSERT INTO mud_checks(report_id, seq, ${keys.join(', ')}) VALUES (?, ?, ${keys.map(() => '?').join(', ')})`,
+          [reportId, i + 1, ...keys.map((k) => (row[k] === undefined ? null : row[k]))]);
+      });
+      this._run("UPDATE reports SET updated_at = datetime('now','localtime') WHERE id = ?", [reportId]);
+      this._audit({ well_id: report.well_id, module: 'dmr', action: strict ? 'validate-save-mud' : 'save-mud', entity: 'reports', entity_id: reportId, details: { fluid: v.fluid_type, salt: v.salt_type, checks: v.checks.length, errors: res.errors.length } });
+      return { saved: true, ...res };
+    });
+  },
+};
+
+const perms = { getReportMud: 'read', validateReportMud: 'read', saveReportMud: 'edit' };
+module.exports = { methods, perms, CHECK_KEYS };

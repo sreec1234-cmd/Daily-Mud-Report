@@ -157,3 +157,7 @@ table.edit td.num input { text-align: right; }
 .chart-head { display: flex; align-items: baseline; gap: 4px; margin-bottom: 6px; }
 .legend { margin-left: auto; font-size: 11px; color: var(--muted); }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 4px 0 10px; vertical-align: -1px; }
+
+/* 2.10 mud properties: the rheological model used in the report */
+tr.sel-model td { background: var(--accent-soft); }
+.checks td.calc input[readonly] { color: var(--ink); cursor: default; }

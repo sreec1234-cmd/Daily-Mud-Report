@@ -41,6 +41,13 @@ function migrateV5(mdb) {
   if (si) for (const [q, u] of SI_UNITS) mdb.db.run('INSERT OR IGNORE INTO unit_profile_items(profile_id, quantity, unit) VALUES (?,?,?)', [si, q, u]);
 }
 
+function migrateV6(mdb) {
+  const { V6_SQL, SI_UNITS_V6 } = require('../stage2/schema');
+  mdb.db.exec(V6_SQL);
+  const si = mdb._scalar("SELECT id FROM unit_profiles WHERE kind = 'si' AND builtin = 1");
+  if (si) for (const [q, u] of SI_UNITS_V6) mdb.db.run('INSERT OR IGNORE INTO unit_profile_items(profile_id, quantity, unit) VALUES (?,?,?)', [si, q, u]);
+}
+
 function migrateV4(mdb) {
   mdb.db.exec(V4_SQL);
 }
@@ -377,4 +384,4 @@ const CORE_PERMS = {
   listUsers: 'admin', listRoles: 'read', saveUser: 'admin', changeOwnPassword: 'read', auditLog: 'read',
 };
 
-module.exports = { revisioned, migrateV2, migrateV3, migrateV4, migrateV5, coreMethods, CORE_PERMS, hashPassword, isBlank, num, str, nowIso, MODULES, ROLE_RANK, PERM_RANK };
+module.exports = { revisioned, migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, coreMethods, CORE_PERMS, hashPassword, isBlank, num, str, nowIso, MODULES, ROLE_RANK, PERM_RANK };

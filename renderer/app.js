@@ -65,7 +65,6 @@ function go(view, arg) {
   // Drill string, BHA and casing screens belong to the daily report: once a report is started or opened they open as
   // tabs in the same window, above the report, and they are gone when the user leaves daily reporting.
   if (view === 'report') state.repArg = arg || {};
-  if (view === 's2-report' && arg && arg.id) state.repArg = { id: arg.id };
   const s2ctx = (view === 'report' || view.startsWith('s2-')) && state.repArg;
   if (!(view === 'report' || view.startsWith('s2-'))) state.repArg = null;
   $$('.nav').forEach((b) => b.classList.toggle('active', b.dataset.view === NAV_OF(view)));
@@ -78,7 +77,7 @@ function go(view, arg) {
 $$('.nav').forEach((b) => b.addEventListener('click', () => go(b.dataset.view)));
 
 const REPORT_TABS = [
-  ['report', 'Daily report'], ['s2-report', 'Well geometry & drill string'], ['s2-bha', 'BHA Master & well BHAs'],
+  ['report', 'Daily report'], ['s2-bha', 'BHA Master & well BHAs'],
   ['s2-drillstring', 'Drill String Master'], ['s2-casing', 'Casing Master'],
 ];
 function reportTabs(view) {
@@ -93,12 +92,18 @@ function reportTabs(view) {
       const v = b.dataset.rt;
       if (v === view) return;
       if (v === 'report') go('report', a.id ? { id: a.id } : a);
-      else if (v === 's2-report') {
-        if (a.id) go('s2-report', { id: a.id });
-        else toast('Save the new daily report first, then open its well geometry and drill string.', true);
-      } else go(v);
+      else go(v);
     };
   });
+  // The BHA and master screens have a button back to the report they were opened from.
+  const head = view !== 'report' && $('.page-head', main);
+  if (head) {
+    const b = document.createElement('button');
+    b.className = 'btn'; b.id = 'backToReport'; b.textContent = '← Back to report';
+    b.onclick = () => go('report', a.id ? { id: a.id } : a);
+    const sp = $('.spacer', head);
+    if (sp) sp.after(b); else head.append(b);
+  }
 }
 
 // ---------- theme ----------
@@ -265,40 +270,13 @@ async function viewReports() {
 
 // ---------- Report editor ----------
 const unitLabel = (u) => ({ mw: state.settings.mw_unit, depth: state.settings.depth_unit, vol: state.settings.volume_unit }[u] || u);
-const CHECK_ROWS = [
-  ['Sample'],
-  ['time', 'Time', '', 'text'],
-  ['source', 'Sample from', '', 'text'],
-  ['depth', 'Depth', 'depth'],
-  ['flowline_temp', 'Flowline temp', '°F'],
-  ['Density & viscosity'],
-  ['mw', 'Mud weight', 'mw'],
-  ['fv', 'Funnel viscosity', 'sec/qt'],
-  ['Rheology'],
-  ['r600', '600 rpm', ''], ['r300', '300 rpm', ''], ['r200', '200 rpm', ''],
-  ['r100', '100 rpm', ''], ['r6', '6 rpm', ''], ['r3', '3 rpm', ''],
-  ['pv', 'PV (auto from 600/300)', 'cP', 'calc'],
-  ['yp', 'YP (auto from 600/300)', 'lb/100ft²', 'calc'],
-  ['gel10s', 'Gel 10 sec', 'lb/100ft²'], ['gel10m', 'Gel 10 min', 'lb/100ft²'], ['gel30m', 'Gel 30 min', 'lb/100ft²'],
-  ['Filtration'],
-  ['api_fl', 'API fluid loss', 'ml/30min'], ['hthp_fl', 'HTHP fluid loss', 'ml/30min'],
-  ['hthp_temp', 'HTHP temp', '°F'], ['cake', 'Cake', '1/32"'],
-  ['Chemistry'],
-  ['ph', 'pH', ''], ['pm', 'Pm', 'ml'], ['pf', 'Pf', 'ml'], ['mf', 'Mf', 'ml'],
-  ['cl', 'Chlorides', 'mg/L'], ['ca', 'Calcium', 'mg/L'], ['hardness', 'Total hardness', 'mg/L'],
-  ['mbt', 'MBT', 'lb/bbl eq'],
-  ['Solids'],
-  ['sand', 'Sand', '%'], ['solids', 'Solids', '%'], ['oil', 'Oil', '%'], ['water', 'Water', '%'],
-  ['owr', 'O/W ratio', '', 'text'], ['es', 'Electrical stability', 'V'],
-  ['lgs', 'LGS', '%'], ['hgs', 'HGS', '%'],
-];
 const VOLUME_ROWS = [
   ['active', 'Active system'], ['reserve', 'Reserve pits'], ['hole', 'Hole volume'],
   ['built', 'Mud built'], ['received', 'Mud received'], ['dumped', 'Dumped'],
   ['loss_downhole', 'Losses downhole'], ['loss_surface', 'Losses surface'], ['loss_sce', 'Losses solids control'],
 ];
 
-async function viewReport({ id, wellId }) {
+async function viewReport({ id, wellId, tab }) {
   const report = id ? await call('getReport', id) : await call('newReportTemplate', wellId);
   const well = await call('getWell', report.well_id);
   const products = await call('listProducts');
@@ -318,7 +296,6 @@ async function viewReport({ id, wellId }) {
       usage.push({ product_id: x.product_id, received: '', used: '', returned: '', unit_price: null });
     }
   }
-  const checks = report.checks && report.checks.length ? report.checks : [{}];
   const vol = report.volumes || {};
   const s = { ...state.settings, currency: await wellCurrency(report.well_id) };
   const productById = Object.fromEntries(products.map((p) => [p.id, p]));
@@ -349,20 +326,19 @@ async function viewReport({ id, wellId }) {
         ${field('Date', 'report_date', report.report_date, { type: 'date' })}
         <div><label>Hole section</label><select data-f="section_id"><option value="">(none)</option>
           ${well.sections.map((sec) => `<option value="${sec.id}" ${sec.id === report.section_id ? 'selected' : ''}>${esc(sec.hole_size)}${sec.mud_system ? ` · ${esc(sec.mud_system)}` : ''}</option>`).join('')}</select></div>
+        ${field('Mud type', 'mud_type', report.mud_type, { list: 'mudTypes' })}
+        <!-- Saved reports: MD, TVD, engineer and activity are entered in 2.1 Well information. -->
+        <div ${report.id ? 'class="hidden"' : 'style="display:contents"'}>
         ${field(`MD (${s.depth_unit})`, 'md', report.md, { type: 'number' })}
         ${field(`TVD (${s.depth_unit})`, 'tvd', report.tvd, { type: 'number' })}
-        ${field('Mud type', 'mud_type', report.mud_type, { list: 'mudTypes' })}
         ${field('Mud engineer', 'engineer', report.engineer)}
         ${field('Current activity', 'activity', report.activity, { cls: 'wide' })}
+        </div>
       </div>
       <datalist id="mudTypes">${['WBM', 'KCl polymer', 'Salt saturated polymer', 'Spud mud', 'OBM', 'Low solids non-dispersed'].map((m) => `<option value="${m}">`).join('')}</datalist>
     </div>
 
-    <div class="panel hidden" id="mudProps"><!-- Mud properties are not entered on this screen; data of older reports is kept as it is. -->
-      <div class="toolbar" style="margin-bottom:8px"><h2 style="margin:0">Mud properties</h2><span class="spacer"></span>
-        <button class="btn" id="addCheck">+ Add check</button></div>
-      <div class="checks"><table class="edit" id="checks"></table></div>
-    </div>
+    <div class="panel" id="secs">${report.id ? '<div class="muted">Loading sections 2.1 to 2.10…</div>' : '<div class="notice">Save the report header first: sections 2.1 to 2.10 (well information, casing, open hole, bit, drill string, BHA, drilling parameters, time distribution and mud properties) open as soon as the report is saved.</div>'}</div>
 
     <div class="panel hidden" id="vol"><!-- Volumes are not entered on this screen; data of older reports is kept as it is. -->
       <h2>Volumes (${esc(s.volume_unit)})</h2>
@@ -372,48 +348,14 @@ async function viewReport({ id, wellId }) {
       </div>
     </div>
 
-    <div class="panel">
+    <div class="panel hidden" id="prodPanel"><!-- Product usage is not entered on this screen; data of older reports is kept as it is. -->
       <div class="toolbar" style="margin-bottom:8px"><h2 style="margin:0">Product usage and stock</h2><span class="spacer"></span>
         <div style="width:300px"><select id="addProd"><option value="">+ Add product…</option>
           ${products.filter((p) => p.active).map((p) => `<option value="${p.id}">${esc(p.name)} (${esc(p.code)})</option>`).join('')}</select></div></div>
       <table class="edit" id="usage"></table>
     </div>
 
-    <div class="panel"><h2>Remarks</h2><textarea id="remarks" data-f="remarks" rows="4">${esc(report.remarks)}</textarea></div></div>`;
-
-  // --- mud checks grid ---
-  function renderChecks() {
-    const t = $('#checks');
-    t.innerHTML = `<thead><tr><th class="prop">Property</th>${checks.map((_, i) => `<th class="num">Check ${i + 1} ${checks.length > 1 ? `<button class="x" data-rmcheck="${i}" title="Remove check">×</button>` : ''}</th>`).join('')}</tr></thead>
-      <tbody>${CHECK_ROWS.map((row) => {
-        if (row.length === 1) return `<tr class="group"><td class="prop" colspan="${checks.length + 1}">${esc(row[0])}</td></tr>`;
-        const [k, label, unit, kind] = row;
-        const u = unitLabel(unit);
-        return `<tr><td class="prop">${esc(label)}${u ? ` <span style="color:var(--muted)">(${esc(u)})</span>` : ''}</td>
-          ${checks.map((c, i) => `<td class="${kind === 'calc' ? 'calc' : ''}"><input data-c="${i}" data-k="${k}" ${kind === 'text' ? '' : 'type="number" step="any"'} value="${esc(c[k])}"></td>`).join('')}</tr>`;
-      }).join('')}</tbody>`;
-    $$('[data-rmcheck]', t).forEach((b) => b.addEventListener('click', () => { if (!askDelete(`mud check ${Number(b.dataset.rmcheck) + 1} from this report`)) return; checks.splice(Number(b.dataset.rmcheck), 1); markDirty(); renderChecks(); }));
-  }
-  $('#checks').addEventListener('input', (e) => {
-    const el = e.target;
-    if (!el.dataset.k) return;
-    const c = checks[Number(el.dataset.c)];
-    c[el.dataset.k] = el.value;
-    if (el.dataset.k === 'r600' || el.dataset.k === 'r300') {
-      if (!blank(c.r600) && !blank(c.r300)) {
-        c.pv = n(c.r600) - n(c.r300);
-        c.yp = n(c.r300) - c.pv;
-        $(`[data-c="${el.dataset.c}"][data-k="pv"]`).value = c.pv;
-        $(`[data-c="${el.dataset.c}"][data-k="yp"]`).value = c.yp;
-      }
-    }
-  });
-  $('#addCheck').onclick = () => {
-    const last = checks[checks.length - 1] || {};
-    checks.push({ source: last.source || '' });
-    markDirty();
-    renderChecks();
-  };
+    <div class="panel hidden" id="remPanel"><h2>Remarks</h2><textarea id="remarks" rows="4">${esc(report.remarks)}</textarea></div></div>`;
 
   // --- product usage table ---
   function priceOf(u) { return blank(u.unit_price) ? n(productById[u.product_id]?.unit_price) : n(u.unit_price); }
@@ -489,20 +431,26 @@ async function viewReport({ id, wellId }) {
   $('#hdr').addEventListener('input', (e) => { if (e.target.dataset.f === 'report_no') $('#hNo').textContent = e.target.value; });
 
   // --- actions ---
-  async function save() {
+  // One save for the header and every section. strict (Validate & save): nothing is saved while a section has errors.
+  let sec = null;
+  async function save(strict = false) {
+    if (strict && sec) {
+      const nErr = await sec.validate();
+      if (nErr) { toast(`${nErr} problems to correct before saving (see Checks)`, true); return; }
+    }
     const payload = {
       ...readForm($('#hdr')),
       id: report.id,
       well_id: report.well_id,
       remarks: $('#remarks').value,
-      checks,
       volumes: readForm($('#vol')),
       usage,
     };
     const newId = await call('saveReport', payload);
+    if (sec) await sec.save(strict);
     state.dirty = false;
-    toast(`Report #${payload.report_no} saved`);
-    go('report', { id: newId });
+    toast(`Report #${payload.report_no} ${strict ? 'validated and saved' : 'saved'}`);
+    go('report', { id: newId, tab: sec ? sec.tab() : undefined });
   }
   $('#save').onclick = () => save().catch(() => {});
   document.onkeydown = (e) => {
@@ -521,9 +469,12 @@ async function viewReport({ id, wellId }) {
     };
   }
 
-  renderChecks();
   renderUsage();
   state.dirty = false;
+  if (report.id) {
+    sec = await mountReportSections($('#secs'), { id: report.id, tab, onDirty: markDirty, onValidateSave: () => save(true).catch(() => {}) });
+    state.dirty = false;
+  }
 }
 
 // ---------- Wells ----------

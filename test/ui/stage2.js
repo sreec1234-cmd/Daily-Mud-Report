@@ -77,21 +77,26 @@ async function tally(file) {
   await page.click('#newRep');
   await page.waitForTimeout(600);
   assert.equal(await tabsShown(), true, 'tabs shown once New daily report is clicked');
-  assert.equal(await page.$eval('#mudProps', (el) => getComputedStyle(el).display), 'none', 'mud properties removed from the report');
-  assert.equal(await page.$eval('#vol', (el) => getComputedStyle(el).display), 'none', 'volumes removed from the report');
+  for (const id of ['#vol', '#prodPanel', '#remPanel']) assert.equal(await page.$eval(id, (el) => getComputedStyle(el).display), 'none', `${id} removed from the report`);
+  assert.equal(await page.$('#repTabs [data-rt="s2-report"]'), null, 'no separate well geometry tab');
+  assert.match(await page.textContent('#secs'), /Save the report header first/, 'sections open once the report is saved');
   await shot('00-new-report-tabs');
-  await page.click('#repTabs [data-rt="s2-report"]');
-  await page.waitForTimeout(300);
-  assert.match(await page.textContent('#toast'), /Save the new daily report first/);
   for (const v of ['s2-bha', 's2-drillstring', 's2-casing']) {
     await page.click(`#repTabs [data-rt="${v}"]`);
     await page.waitForTimeout(500);
     assert.equal(await page.$eval('#repTabs .on', (el) => el.dataset.rt), v, `${v} opens as a tab of the report`);
+    assert.ok(await page.$('.page-head #backToReport'), `${v} has a Back to report button`);
   }
   await shot('00b-casing-tab');
-  await page.click('#repTabs [data-rt="report"]');
+  await page.click('#repTabs [data-rt="s2-bha"]');
+  await page.waitForTimeout(500);
+  await shot('00b-bha-back-button');
+  await page.click('#backToReport');
   await page.waitForTimeout(500);
   assert.match(await page.textContent('main h1'), /Report #3/, 'back to the new report');
+  await page.click('#save');
+  await page.waitForSelector('#s2tabs [data-t="2.10"]');
+  assert.equal(await page.$('#secs .notice'), null, 'saving the new report opens its sections');
   await page.click('.nav[data-view="dashboard"]');
   await page.waitForTimeout(300);
   assert.equal(await tabsShown(), false, 'tabs gone after leaving daily reporting');
@@ -99,9 +104,9 @@ async function tally(file) {
   db.saveWellCurrency(wellId, { default_currency: 'KWD', reporting_currency: 'KWD', currencies: [] });
   await go('report', { id: r2 });
   assert.match(await page.textContent('#cDaily'), /KWD$/, 'daily cost in the well currency');
-  await shot('00c-report-kwd');
-  await page.click('#repTabs [data-rt="s2-report"]');
   await page.waitForSelector('#s2tabs');
+  assert.equal(await page.$$eval('#s2tabs [data-t]', (b) => b.map((x) => x.dataset.t).join(' ')), '2.1 2.2 2.3 2.4 2.5 2.6 2.7 2.8 2.9 2.10', 'sections 2.1 to 2.10 under the daily report');
+  await shot('00c-report-kwd');
   step('report tabs: masters open in the report window once a daily report is started; mud properties hidden');
 
   // 1. Casing Master with the API 5CT sizes
@@ -208,10 +213,9 @@ async function tally(file) {
 
   // 5. Report Stage 2 sections
   await go('report', { id: r2 });
-  await page.click('#repTabs [data-rt="s2-report"]');
   await page.waitForSelector('#s2tabs');
   await shot('05-s2-2.1');
-  for (const [k] of [['2.2'], ['2.3'], ['2.4'], ['2.5'], ['2.6'], ['2.8'], ['2.9']]) {
+  for (const [k] of [['2.2'], ['2.3'], ['2.4'], ['2.5'], ['2.6'], ['2.8'], ['2.9'], ['2.10']]) {
     await page.click(`#s2tabs [data-t="${k}"]`);
     await page.waitForTimeout(400);
     await shot(`05-s2-${k}`);
@@ -257,13 +261,65 @@ async function tally(file) {
   step(`schematic: 6 views drawn, PNG ${fs.statSync(pngFile).size} bytes, PDF ${fs.statSync(pdfFile).size} bytes`);
   noErrors('schematic');
 
-  // Save
-  await page.click('#sv');
-  await page.waitForTimeout(700);
+  // 2.10 mud properties (oilfield units): OBM with CaCl2, then the calculated rows and the models.
+  await page.click('#s2tabs [data-t="2.10"]');
+  await page.waitForSelector('#mudT');
+  await page.selectOption('[data-ms="fluid_type"]', 'OBM');
+  await page.waitForSelector('#mudT');
+  const put = async (k, v, i = 0) => { await page.fill(`#mudT [data-mc="${i}"][data-mk="${k}"]`, String(v)); };
+  const calcOf = (k, i = 0) => page.$eval(`#mudT [data-cc="${i}"][data-cr="${k}"]`, (el) => el.value);
+  for (const [k, v] of [['time', '06:00'], ['mw', 12], ['r600', 52], ['r300', 31], ['r200', 23], ['r100', 15], ['r6', 6], ['r3', 5], ['oil', 66], ['water', 14], ['cl', 40000], ['pom', 2.5], ['es', 650]]) await put(k, v);
+  await page.waitForTimeout(300);
+  assert.equal(await calcOf('pv'), '21', 'PV = 52 − 31');
+  assert.equal(await calcOf('yp'), '10', 'YP = 31 − 21 lb/100ft²');
+  assert.equal(await calcOf('lsryp'), '4', 'LSRYP = 2 × 5 − 6');
+  assert.equal(await calcOf('ratio'), '83/17', 'O/W ratio');
+  assert.equal(await calcOf('total_solids'), '20');
+  const wt = Number(await calcOf('salt_wt'));
+  assert.ok(Math.abs(wt - 100 * 62600 / (62600 + 140000)) < 0.01, `CaCl2 %wt ${wt}`);
+  assert.ok(Number(await calcOf('corrected_solids')) > 0 && Number(await calcOf('lgs_vol')) > 0 && Number(await calcOf('hgs_vol')) > 0, 'solids split');
+  assert.match(await page.textContent('#mudModels'), /Herschel-Bulkley/);
+  assert.ok(await page.$('#mudChart svg path'), 'model chart drawn');
+  await shot('10-mud-obm');
+  // Up to six checks.
+  for (let i = 0; i < 5; i++) { await page.click('#addMc'); await page.waitForSelector('#mudT'); }
+  assert.equal(await page.$$eval('#mudT thead th.num', (t) => t.length), 6);
+  assert.equal(await page.$eval('#addMc', (b) => b.disabled), true, 'no seventh check');
+  for (let i = 0; i < 4; i++) { await page.click('#mudT [data-rmc="5"], #mudT [data-rmc="4"], #mudT [data-rmc="3"], #mudT [data-rmc="2"]'); await page.waitForTimeout(150); }
+  assert.equal(await page.$$eval('#mudT thead th.num', (t) => t.length), 2);
+  await put('mw', 12.1, 1); await put('r600', 50, 1); await put('r300', 30, 1);
+  // SBM reads S/W; NaCl and formate change the brine rows; WBM shows its own chemistry.
+  await page.selectOption('[data-ms="fluid_type"]', 'SBM');
+  await page.waitForSelector('#mudT');
+  assert.match(await page.textContent('#mudT'), /S\/W ratio/);
+  await page.selectOption('[data-ms="salt_type"]', 'HCOONa');
+  await page.waitForSelector('#mudT');
+  assert.match(await page.textContent('#mudT'), /Brine SG \(measured\)/);
+  await page.selectOption('[data-ms="fluid_type"]', 'WBM');
+  await page.waitForSelector('#mudT');
+  assert.match(await page.textContent('#mudT'), /Filtrate alkalinity \(Pf\)/);
+  assert.doesNotMatch(await page.textContent('#mudT'), /Excess lime/);
+  await shot('10b-mud-wbm');
+  await page.selectOption('[data-ms="fluid_type"]', 'OBM');
+  await page.selectOption('[data-ms="salt_type"]', 'CaCl2');
+  await page.selectOption('[data-ms="rheo_model"]', 'hb');
+  await page.waitForSelector('#mudT');
+  assert.match(await page.textContent('#mudModels tr.sel-model'), /Herschel-Bulkley/);
+  noErrors('mud properties');
+
+  // One Save button saves the header and every section.
+  await page.click('#save');
+  await page.waitForTimeout(900);
   const saved = db.getReportS2(r2);
   assert.equal(saved.s2.bha_id, bha.id, 'BHA linked to the report');
+  const mud = db.getReportMud(r2);
+  assert.equal(mud.saved, true); assert.equal(mud.checks.length, 2); assert.equal(mud.rheo_model, 'hb');
+  assert.ok(Math.abs(mud.checks[0].mw - 12 * 119.826427) < 1e-6, 'mud weight stored in kg/m3');
+  assert.equal(mud.check.calc[0].pv, 21);
+  await page.waitForSelector('#s2tabs .on[data-t="2.10"]');
   await shot('09-saved');
-  step(`saved: ${saved.casing.length} casing string(s), BHA ${saved.s2.bha_id}`);
+  if (shots) { await page.setViewportSize({ width: 1440, height: 4200 }); await page.waitForTimeout(300); await page.screenshot({ path: path.join(shots, '09b-report-full.png') }); await page.setViewportSize({ width: 1440, height: 900 }); }
+  step(`saved: ${saved.casing.length} casing string(s), BHA ${saved.s2.bha_id}, ${mud.checks.length} mud checks`);
   noErrors('save');
 
   console.log('Stage 2 UI run passed');

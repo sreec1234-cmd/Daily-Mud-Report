@@ -91,7 +91,7 @@ test('a version 1 database upgrades in place, keeps its reports and makes a back
   const file = path.join(dir, 'mudreport.db');
   fs.copyFileSync(path.join(__dirname, 'fixtures', 'v1.db'), file);
   const db = await adminDb(file);
-  assert.equal(db._scalar('PRAGMA user_version'), 5);
+  assert.equal(db._scalar('PRAGMA user_version'), 6);
   assert.ok(fs.readdirSync(dir).some((f) => f.startsWith('mudreport.db.v1-backup-')));
   const w = db.listWells()[0];
   assert.match(w.well_code, /^WL-\d{4}-0001$/);

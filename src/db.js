@@ -7,9 +7,9 @@
 const fs = require('fs');
 const path = require('path');
 const initSqlJs = require('sql.js');
-const { migrateV2, migrateV3, migrateV4, migrateV5 } = require('./stage1/core');
+const { migrateV2, migrateV3, migrateV4, migrateV5, migrateV6 } = require('./stage1/core');
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (
@@ -275,6 +275,18 @@ class MudDatabase {
       } catch (err) {
         this.db.run('ROLLBACK');
         throw new Error(`Database upgrade to version 5 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 6) {
+      // Daily report 2.10: mud properties by fluid type, salt of the water phase and rheological model.
+      this.db.run('BEGIN');
+      try {
+        migrateV6(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 6 failed, nothing was changed: ${err.message}`);
       }
       this._migrated = true;
     }
@@ -571,8 +583,9 @@ class MudDatabase {
       }
 
       // Children are replaced wholesale: simple and always consistent.
-      this._run('DELETE FROM mud_checks WHERE report_id = ?', [id]);
-      (r.checks || []).forEach((raw, i) => {
+      // Mud checks are replaced only when sent (the daily report window keeps them in section 2.10).
+      if (Array.isArray(r.checks)) this._run('DELETE FROM mud_checks WHERE report_id = ?', [id]);
+      (Array.isArray(r.checks) ? r.checks : []).forEach((raw, i) => {
         const c = calcRheology(raw);
         if (CHECK_FIELDS.every((f) => isBlank(c[f]))) return;
         const p = CHECK_FIELDS.map((f) => (['time', 'source', 'owr'].includes(f) ? (isBlank(c[f]) ? null : String(c[f])) : num(c[f])));

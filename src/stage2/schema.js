@@ -180,4 +180,22 @@ const API_CASING = [
   ['20"', 20, [[94, 0.438]]],
 ];
 
-module.exports = { V5_SQL, SI_UNITS, API_CASING };
+// Schema v6: mud properties of a daily report (section 2.10). The checks are kept as JSON (inputs only, canonical
+// units); every calculated value is worked out again from them by src/services/mudcalc.js.
+const V6_SQL = `
+CREATE TABLE report_mud (
+  report_id   INTEGER PRIMARY KEY REFERENCES reports(id) ON DELETE CASCADE,
+  fluid_type  TEXT NOT NULL DEFAULT 'OBM',
+  salt_type   TEXT NOT NULL DEFAULT 'CaCl2',
+  base_sg     REAL,
+  lgs_sg      REAL,
+  hgs_sg      REAL,
+  rheo_model  TEXT NOT NULL DEFAULT 'bingham',
+  checks_json TEXT NOT NULL DEFAULT '[]',
+  updated_at  TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  updated_by  TEXT
+);
+`;
+const SI_UNITS_V6 = [['cake_thickness', 'mm'], ['titration', 'mL'], ['consistency', 'Pa.s^n']];
+
+module.exports = { V5_SQL, V6_SQL, SI_UNITS, SI_UNITS_V6, API_CASING };

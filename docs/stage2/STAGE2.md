@@ -5,7 +5,7 @@ sections 2.1 to 2.9 and the drill string schematic. Database schema version **5*
 
 ## Using it
 
-**Daily report tabs.** Once a daily report is started (New daily report) or opened, a tab bar above it opens, in the same window: Daily report, Well geometry & drill string, BHA Master & well BHAs, Drill String Master, Casing Master. The tabs go away when you leave daily reporting. Well geometry & drill string needs the new report to be saved first. The daily report screen no longer has the mud properties table or the volumes section (older reports keep theirs), and costs are shown in the well's reporting currency from Currency settings.
+**Daily report tabs.** Once a daily report is started (New daily report) or opened, a tab bar above it opens, in the same window: Daily report, BHA Master & well BHAs, Drill String Master, Casing Master. The tabs go away when you leave daily reporting. The BHA and master screens have a "← Back to report" button. The daily report holds the header and sections 2.1 to 2.10 (below), which open once the new report has been saved. The daily report screen no longer has the product usage, remarks or volumes sections (older reports keep their data), and costs are shown in the well's reporting currency from Currency settings. "Save report" saves the header and every section; "Validate & save" saves only when no section has errors.
 
 - **Casing Master**: one row per casing size, weight and grade (OD, weight, ID, wall, drift, grade, connection).
   "Add API 5CT standard sizes" adds 27 common sizes from 4-1/2" to 20": ID = OD − 2 × wall, drift = ID − 1/8" up to
@@ -58,7 +58,7 @@ number of joints, the average length per joint (the total is unchanged) and all 
 from the total of the joints. Lines are numbered from the bit. Rows without a name but with sizes are kept so the
 checks flag them. A BHA read from a workbook of several BHAs is named after its sheet.
 
-**Daily report → "Well geometry & drill string ›"** (also in the menu under Daily reporting)
+**Daily report → sections 2.1 to 2.10**
 
 | Tab | Content | Calculated |
 |---|---|---|
@@ -71,6 +71,38 @@ checks flag them. A BHA read from a workbook of several BHAs is named after its 
 | 2.7 BHA visualization | schematic (below) | |
 | 2.8 Drilling parameters | WOB, RPM, ROP min/max, drilling hours, rotating, slack-off and pick-up weights | average ROP = drilled / drilling hours |
 | 2.9 Time distribution | from/to (24:00 allowed, midnight wrap), activity, NPT | hours; total must be 24 h; NPT and drilling hours |
+| 2.10 Mud properties | fluid type (OBM, SBM, WBM), salt of the brine (CaCl2, NaCl, sodium formate), oil / synthetic SG, LGS and HGS SG, rheological model; up to 6 checks | see below |
+
+**2.10 Mud properties.** The rows follow the fluid type. All: sample time, source, depth, flowline temperature, mud
+weight and its temperature, funnel viscosity, rheology temperature, 600/300/200/100/6/3 rpm readings, gels, HTHP
+filtrate, temperature and cake, retort oil (or synthetic) and water. OBM / SBM: whole-mud alkalinity (POM),
+electrical stability, whole-mud chlorides. WBM: API filtrate and cake, sand, pH, Pm, Pf, Mf, filtrate chlorides,
+calcium, total hardness, MBT, KCl. Calculated (grey rows, API RP 13B-1/13B-2/13D):
+
+| Value | Equation |
+|---|---|
+| PV, YP, LSRYP | θ600 − θ300; θ300 − PV; 2θ3 − θ6 |
+| Total solids | 100 − oil − water |
+| O/W (S/W) ratio | 100 · oil / (oil + water), rounded, and the rest |
+| Excess lime (OBM/SBM) | 1.295 × POM lb/bbl |
+| Salt from chlorides | CaCl2 = 1.565 × Cl⁻, NaCl = 1.648 × Cl⁻ (sodium formate: %wt and brine SG are entered as measured) |
+| Salt %wt of the water phase | OBM/SBM: 100 · C / (C + 10⁴ · water %); WBM (filtrate): W = C / (10⁴ · ρ(W)) solved by iteration |
+| Brine SG | CaCl2: 0.99707 + 0.007923 W + 0.00004964 W²; NaCl: 0.99707 + 0.006504 W + 0.00004395 W² |
+| Water phase salinity | 10⁴ · W ppm; 10⁴ · W · ρbrine mg/L |
+| Brine %vol | 100 · water / (ρbrine · (100 − W)) |
+| Corrected solids | 100 − oil − brine |
+| Average solids SG | (100 · MW(SG) − oil · ρoil − brine · ρbrine) / corrected solids |
+| HGS / LGS %vol | HGS = (ρs − ρLGS)/(ρHGS − ρLGS) · corrected solids; LGS = corrected solids − HGS |
+| LGS / HGS concentration | 10 · SG · %vol kg/m³ (≈ 3.5 · SG · %vol lb/bbl) |
+| Power law (API RP 13D) | pipe n = 3.32 log(θ600/θ300), K = 5.11 θ600/1022ⁿ; annulus n = 0.657 log(θ100/θ3), K = 5.11 θ100/170.2ⁿ |
+| Herschel-Bulkley | τy = 2θ3 − θ6, n = 3.32 log((θ600 − τy)/(θ300 − τy)), K = (θ300 − τy)/511ⁿ |
+
+A value stays blank until every input it needs is entered, so a part-filled check never shows negative LGS / HGS. An
+average solids SG outside the LGS to HGS range is reported as a warning and not split. The model table shows each
+model's parameters and its RMS fit to the dial readings, the best fit, and a chart of the readings against the three
+curves; the model chosen for the report is highlighted. A new report starts with the previous report's fluid, salt,
+densities and model. Checks entered on the old mud properties screen are read into 2.10 (from the units of the
+general settings).
 
 A new report starts from the previous one (people, interval, formation, casing, open hole, bit, BHA, parameters).
 "Validate & save" refuses to save with errors; "Save" keeps the draft and shows the checks.
@@ -89,34 +121,38 @@ vertical scale, casing shoes and open hole drawn), dimension-wise (diameters to 
 - `src/services/bha.js` (shared with the window): `classify`, `stringDepths`, `tfaMm2`, `matchMaster`, `validate`.
 - `src/stage2/schema.js` (v5 tables, API casing table), `casing.js`, `drillstring.js`, `report2.js`;
   window: `renderer/well/schematic.js`, `renderer/well/views-stage2.js`.
-- The legacy `reports` columns (md, tvd, activity, engineer) are kept in step when Stage 2 is saved.
+- The legacy `reports` columns (md, tvd, activity, engineer) are kept in step when Stage 2 is saved; the old
+  `mud_checks` table (report list and dashboard) is kept in step when 2.10 is saved.
+- `src/services/mudcalc.js` (shared with the window): the 2.10 calculations; `src/stage2/mud.js`: storage. New unit
+  quantities: `cake_thickness` (1/32 in, mm), `titration` (mL), `consistency` (lb·sⁿ/100ft², Pa·sⁿ, dyne·sⁿ/cm²).
 - PDFs: text PDFs only; a scanned PDF is refused with a message (save the page as a picture to use OCR).
 - `src/services/bhaextract.js` reads BHA layouts into the import's sheet format; `src/services/ocr.js` finds ruled
   table grids in a picture and reads each cell with tesseract.js (English model `4.0.0_best_int`, shipped with the
   program, no internet needed). Workbooks that report a million formatted rows are read up to the last row with data.
 
-## Database (version 5)
+## Database (version 6)
 
 `casing_master`, `drillstring_master`, `bha` (well_id NULL = BHA Master; status Draft/Approved; source, source file,
 copied_from, import batch), `bha_components` (seq 1 = bit), `report_s2` (one row per report), `report_casing`,
 `report_openhole`, `report_bit` (nozzles JSON, TFA), `report_time`. The upgrade from version 4 runs in one
-transaction; the SI unit profile gets the new quantities.
+transaction; the SI unit profile gets the new quantities. Version 6 adds `report_mud` (one row per report: fluid
+type, salt, densities, model, the checks as JSON in canonical units).
 
 ## API
 
 | Permission | Methods |
 |---|---|
-| read | `listCasingMaster`, `listDrillStringMaster`, `listBhas`, `getBha`, `getReportS2`, `validateReportS2` |
-| edit | `saveCasingMaster`, `setCasingStatus`, `addApiCasingSizes`, `saveDrillStringMaster`, `setDrillStringStatus`, `saveBha`, `copyBha`, `deleteBha`, `saveReportS2` |
+| read | `listCasingMaster`, `listDrillStringMaster`, `listBhas`, `getBha`, `getReportS2`, `validateReportS2`, `getReportMud`, `validateReportMud` |
+| edit | `saveCasingMaster`, `setCasingStatus`, `addApiCasingSizes`, `saveDrillStringMaster`, `setDrillStringStatus`, `saveBha`, `copyBha`, `deleteBha`, `saveReportS2`, `saveReportMud` |
 | approve | `approveBha` |
 
 Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well scoped).
 
 ## Tests
 
-- `npm test`: 51 tests pass: Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
+- `npm test`: 63 tests pass: mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
   design export, work string PDF, picture grid) in `test/bhaformats.test.js`; synthetic look-alike data only.
 - `node test/ui/stage2.js [screenshotDir]`: browser run of Casing Master with API sizes, Drill String Master entry
-  in oilfield units, BHA tally import, BHA editor and approval, a BHA picture read by OCR, report tabs 2.1 to 2.9, adding casing, all six
+  in oilfield units, BHA tally import, BHA editor and approval, a BHA picture read by OCR, report sections 2.1 to 2.10 (mud checks in oilfield units, six-check limit, fluid and salt types), adding casing, all six
   schematic views, PNG and PDF export (file signatures checked), save. Passes with no browser errors.
 - `npm run test:ui` (Stage 1 workflow) still passes.
