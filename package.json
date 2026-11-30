@@ -12,9 +12,13 @@
   },
   "license": "UNLICENSED",
   "dependencies": {
+    "@tesseract.js-data/eng": "^1.0.0",
     "exceljs": "^4.4.0",
+    "jpeg-js": "^0.4.4",
     "pdfjs-dist": "4.10.38",
-    "sql.js": "^1.17.0"
+    "pngjs": "^7.0.0",
+    "sql.js": "^1.17.0",
+    "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
     "electron": "^45.5.0"

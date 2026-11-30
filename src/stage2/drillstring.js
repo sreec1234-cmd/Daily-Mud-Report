@@ -3,6 +3,7 @@
 // and the BHA import from an Excel tally or a PDF tally / schematic document.
 const { isBlank, num, str } = require('../stage1/core');
 const BHA = require('../services/bha');
+const BHAX = require('../services/bhaextract');
 
 const STATUSES = ['Active', 'Inactive'];
 const DIM = ['od_mm', 'id_mm', 'weight_kgm', 'tj_od_mm', 'tj_id_mm', 'length_m'];
@@ -230,8 +231,11 @@ const importSpecs = {
     keyFields: [],
     recordLabel: 'Component',
     wellScoped: true,
-    // PDF pages arrive as sheets of rows through the normal mapping step (text PDFs; scanned images are refused).
+    // Tallies in their own layout (service company reports, rig worksheets, joint-by-joint tallies, PDF work string
+    // reports, pictures) are read into one clean table per BHA first; the original sheets or pages stay available.
     pdf: true,
+    image: true,
+    extract: (doc, sheets) => BHAX.extract(doc, sheets),
     examples: [
       { seq: 1, description: '12-1/4" PDC Bit', od_mm: 311.15, length_m: 0.4, quantity: 1, serial_no: 'B-1' },
       { seq: 2, description: '9-5/8" Mud Motor', od_mm: 244.5, id_mm: 76.2, length_m: 9.1, quantity: 1 },
@@ -268,8 +272,10 @@ const importSpecs = {
       // The drill pipe reaches surface: its length follows from the bit depth on each report unless the tally gives joints.
       const dp = comps.findIndex((c) => c.component_type === 'Drill pipe');
       if (dp === comps.length - 1 && (ctx.options && ctx.options.dp_to_surface)) comps[dp].fill_to_surface = 1;
-      const name = (ctx.options && ctx.options.name) || `BHA from ${ctx.file}`;
-      const id = this._newBha({ well_id: wellId, name, hole_size_mm: num(ctx.options && ctx.options.hole_size_mm), source: /\.pdf$/i.test(ctx.file) ? 'pdf' : 'excel', source_file: ctx.file, import_batch_id: ctx.batchId });
+      // A BHA read from a workbook of several BHAs keeps the sheet's name ("BHA #5 - 22in Stiff BHA").
+      const read = ctx.sheet && ctx.sheet.extracted ? String(ctx.sheet.name).replace(/\s*\((BHA read|read from [^)]*)\)\s*$/, '').trim() : '';
+      const name = (ctx.options && ctx.options.name) || (read && !/^(Sheet\d*|BHA|Picture table \d+)$/i.test(read) ? `${read} (${ctx.file})` : `BHA from ${ctx.file}`);
+      const id = this._newBha({ well_id: wellId, name, hole_size_mm: num(ctx.options && ctx.options.hole_size_mm), source: /\.pdf$/i.test(ctx.file) ? 'pdf' : /\.(jpe?g|png)$/i.test(ctx.file) ? 'picture' : 'excel', source_file: ctx.file, import_batch_id: ctx.batchId });
       this._writeComponents(id, comps);
       if (ctx.options && ctx.options.report_id) {
         const has = this._scalar('SELECT COUNT(*) FROM report_s2 WHERE report_id = ?', [ctx.options.report_id]);

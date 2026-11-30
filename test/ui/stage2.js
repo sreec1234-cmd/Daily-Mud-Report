@@ -173,6 +173,39 @@ async function tally(file) {
   step('BHA editor: grid, schematic, approved');
   noErrors('bha');
 
+  // 4b. A picture of a BHA table (synthetic, rendered here) read by OCR through the same import dialog.
+  const pic = await browser.newPage({ viewport: { width: 900, height: 330 } });
+  const cells = [
+    ['Item #', 'Description', 'OD (in)', 'ID (in)', 'Weight (ppf)', 'Length (ft)', 'Total (ft)'],
+    ['1', '8 1/2" PDC Bit', '8.500', '', '60.00', '0.85', '0.85'],
+    ['2', '6 3/4" Mud Motor', '6.750', '2.250', '98.00', '27.40', '28.25'],
+    ['3', '6 1/2" Drill Collar', '6.500', '2.813', '91.80', '30.10', '58.35'],
+    ['4', '6 1/2" Drilling Jar', '6.500', '2.750', '88.00', '31.20', '89.55'],
+    ['5', '12 JTS X 5" HWDP', '5.000', '3.000', '49.30', '372.00', '461.55'],
+  ];
+  await pic.setContent(`<html><body style="margin:20px;font:15px Arial;background:#fff"><table style="border-collapse:collapse">${cells.map((r, i) => `<tr style="background:${i % 2 ? '#fff' : '#ddd'}">${r.map((c) => `<td style="border:1px solid #444;padding:4px 10px;${i ? '' : 'font-weight:bold'}">${c}</td>`).join('')}</tr>`).join('')}</table></body></html>`);
+  const picFile = path.join(tmp, 'bha-picture.png');
+  await pic.screenshot({ path: picFile, fullPage: true });
+  await pic.close();
+  await page.click('#impB');
+  await page.setInputFiles('#fileIn', picFile);
+  await page.waitForSelector('#next2', { timeout: 60000 });
+  await page.click('#next2');
+  await page.waitForSelector('#commit:not([disabled])');
+  await shot('04c-bha-picture-preview');
+  await page.click('#commit');
+  await page.waitForSelector('#fin');
+  await page.click('#fin');
+  await page.waitForTimeout(500);
+  const picBha = db.getBha(db.listBhas({ wellId }).find((b) => /bha-picture/.test(b.source_file || b.name)).id);
+  assert.deepEqual(picBha.components.map((c) => c.component_type), ['Bit', 'Motor', 'Drill collar', 'Jar', 'HWDP'], 'picture tally read in order');
+  assert.ok(Math.abs(picBha.components[2].id_mm - 2.813 * IN) < 1e-6, 'collar ID read from the picture');
+  assert.equal(picBha.components[4].quantity, 12, 'joints counted from the description');
+  assert.ok(Math.abs(picBha.components[4].length_m - 31 * FT) < 1e-6, 'length per joint = 372 ft / 12');
+  assert.equal(picBha.source, 'picture');
+  step('BHA picture (OCR): 5 components read, 12 HWDP joints at 31 ft');
+  noErrors('bha picture');
+
   // 5. Report Stage 2 sections
   await go('report', { id: r2 });
   await page.click('#repTabs [data-rt="s2-report"]');
@@ -234,6 +267,7 @@ async function tally(file) {
   noErrors('save');
 
   console.log('Stage 2 UI run passed');
+  await require('../../src/services/ocr').stopOcr();
   await browser.close();
   h.server.close();
 })().catch((e) => { console.error(e); process.exit(1); });

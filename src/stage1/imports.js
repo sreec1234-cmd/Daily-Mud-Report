@@ -27,7 +27,7 @@ const publicFields = (spec) => spec.fields.map(({ key, label, type, required, qu
 
 const methods = {
   importSpecsList() {
-    return Object.entries(specs()).map(([module, s]) => ({ module, title: s.title, wellScoped: !!s.wellScoped, pdf: (!!s.extract || s.pdf === true) && s.pdf !== false, fields: publicFields(s) }));
+    return Object.entries(specs()).map(([module, s]) => ({ module, title: s.title, wellScoped: !!s.wellScoped, pdf: (!!s.extract || s.pdf === true) && s.pdf !== false, image: !!s.image, fields: publicFields(s) }));
   },
 
   async importStart(module, wellId, file) {
@@ -39,6 +39,8 @@ const methods = {
     }
     if (!file || !file.bytes || !file.name) throw new Error('No file received.');
     const isPdf = /\.pdf$/i.test(file.name);
+    const isImage = /\.(jpe?g|png)$/i.test(file.name);
+    if (isImage && !spec.image) throw new Error(`${spec.title} cannot be imported from a picture. Use the Excel file or the template.`);
     if (isPdf && ((!spec.extract && spec.pdf !== true) || spec.pdf === false)) throw new Error(`${spec.title} can be imported from Excel only. Use the Excel template.`);
     const read = await engine.readDocument(file.name, file.bytes);
     let sheets = read.sheets;
@@ -50,6 +52,7 @@ const methods = {
     if (spec.extract) {
       try { extraction = spec.extract(read.doc, read.sheets); } catch (err) { extraction = { sheets: [], notes: [`The document could not be read automatically: ${err.message}`] }; }
       if (extraction && extraction.sheets.length) sheets = [...extraction.sheets, ...sheets];
+      else if (isImage) throw new Error(`No ${spec.title.toLowerCase()} table was recognised in this picture. ${extraction && extraction.notes.length ? extraction.notes.join(' ') : ''}`.trim());
       else if (isPdf) throw new Error(`No ${spec.title.toLowerCase()} tables were found in this PDF. ${extraction && extraction.notes.length ? extraction.notes.join(' ') : ''} Import the Excel version or the template instead.`.trim());
     }
     const token = crypto.randomBytes(12).toString('hex');

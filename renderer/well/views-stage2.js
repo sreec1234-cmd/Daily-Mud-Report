@@ -210,7 +210,7 @@ s1view('s2-bha', async (o = {}) => {
     { k: 'reports', label: 'Reports', num: true }, { k: 'status', label: 'Status', fmt: (r) => pill(r.status) }, { k: 'updated_at', label: 'Last change' },
   ];
   main.innerHTML = `<div class="page-head"><div><div class="crumb">Stage 2 · Drill string</div><h1>BHA configurations</h1></div><span class="spacer"></span>
-      ${can('edit') ? '<button class="btn" id="impB">Import BHA (Excel / PDF)</button><button class="btn primary" id="newB">+ New BHA</button>' : ''}</div>
+      ${can('edit') ? '<button class="btn" id="impB">Import BHA (Excel / PDF / picture)</button><button class="btn primary" id="newB">+ New BHA</button>' : ''}</div>
     <div class="wellbar"><span class="muted">Well</span><select id="bw">${wells.map((w) => `<option value="${w.id}" ${w.id === S1.wellId ? 'selected' : ''}>${esc(w.name)} · ${esc(w.well_code)}</option>`).join('')}</select></div>
     <div class="panel"><h2>BHAs on this well</h2>${dataTable(cols(false), mine, { empty: 'No BHA on this well yet. Import a tally, build one from the Drill String Master, or copy one from the BHA Master or another well.', cls: 'data compact', rowAttr: (r) => `class="clickable" data-b="${r.id}"` })}</div>
     <div class="panel"><h2>BHA Master (saved BHAs for any well)</h2>${dataTable(cols(false), tpl, { empty: 'Nothing saved yet. Open a BHA and choose "Save to BHA Master".', cls: 'data compact', rowAttr: (r) => `class="clickable" data-b="${r.id}"` })}</div>
@@ -427,9 +427,9 @@ s1view('s2-report', async (o = {}) => {
     '2.6': async () => {
       body.innerHTML = `<h2>2.6 BHA import</h2>
         <div class="formrow">${fields([{ k: 'bha_name', label: 'Name for the imported BHA', cls: 'wide' }, { k: 'bha_hole', label: 'Hole size (to check ODs)', type: 'number', q: 'hole_size' }], { bha_name: `BHA report #${data.report.report_no}`, bha_hole: st.openhole.hole_size_mm })}</div>
-        <div class="toolbar">${can('edit') ? '<button class="btn primary" id="impT">Import BHA tally (Excel or PDF)</button>' : ''}<button class="btn" id="tplB">Download template</button></div>
+        <div class="toolbar">${can('edit') ? '<button class="btn primary" id="impT">Import BHA tally (Excel, PDF or picture)</button>' : ''}<button class="btn" id="tplB">Download template</button></div>
         <ul class="hint" style="line-height:1.7">
-          <li>Excel (.xlsx, .xlsm, .csv) and PDF tallies with text are read; each PDF page is offered as a table. A scanned PDF (a picture of a page) has no text to read: import the Excel version.</li>
+          <li>Excel (.xlsx, .xlsm, .csv), PDF tallies with text and pictures (.jpg, .png) of a BHA table with its grid lines (read by OCR) are accepted. BHA reports in their own layout (rig BHA worksheets with one BHA per sheet, joint-by-joint tallies, directional BHA sheets, design software exports, work string PDF reports) are read directly: each BHA found is offered as a sheet, with pipe joints grouped by size. A scanned PDF has no text to read: save the page as a picture, or import the Excel version.</li>
           <li>Columns are matched to the Drill String Master fields; you can change the mapping and the unit of each column (inch, mm, ft, m, lb/ft).</li>
           <li>Every row is checked: missing component names, missing dimensions, duplicate serial numbers or rows, component sequence (one bit, at the bottom; tools in a sensible order), units that look wrong, tools not in the Drill String Master and unrecognised tools. Rows can be corrected before importing.</li>
           <li>The tally can list the string from the bit up or from the top down; it is stored with the bit first. The original file is kept with the import history.</li>

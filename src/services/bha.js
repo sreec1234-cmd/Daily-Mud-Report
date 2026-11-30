@@ -9,24 +9,24 @@
 }(typeof self !== 'undefined' ? self : this, () => {
   // Component types, matched on the description in this order (the first match wins).
   const TYPES = [
-    ['Bit', /(?<!near[\s-]?)\bbit\b(?!\s*(sub|stab))|\bpdc\b|tricone|roller cone|\bcore head\b/i],
+    ['Bit', /(?<!near[\s-]?)\bbit\b(?!\s*(sub|stab))|\bpdc\b(?!\s*flex)|\btci\b|tricone|roller cone|\bcore head\b/i],
     ['Under-reamer', /under-?reamer|hole opener|\breamer\b|\bur\b/i],
-    ['RSS', /\brss\b|rotary steerable|power ?drive|autotrak|geo-?pilot/i],
+    ['RSS', /\brss\b|rotary[\s-]?steerable|power ?drive|autotrak|geo-?pilot|i-?cruise|\bxceed\b/i],
     ['Motor', /\bmotor\b|\bpdm\b|mud motor|positive displacement/i],
     ['MWD', /\bmwd\b|measurement while drilling|gyro/i],
-    ['LWD', /\blwd\b|logging while drilling|resistivity|gamma|density|neutron|sonic/i],
+    ['LWD', /\blwd\b|logging while drilling|resistivity|gamma|density|neutron|sonic|\bpwd\b/i],
     ['Stabilizer', /stab|stabili[sz]er|\bnbs\b|roller reamer/i],
     ['Jar', /\bjar\b|\bjars\b/i],
     ['Accelerator', /accelerator|intensifier/i],
     ['Shock sub', /shock (sub|tool)/i],
     ['Float sub', /float/i],
-    ['Crossover', /\bx\/?o\b|\bx-?over|cross-?over/i],
+    ['Crossover', /\bx\/?o\b|\bx[\/-]?over|cross-?over/i],
     ['Non-mag drill collar', /\bnm\b.*(collar|dc)|non-?mag|monel|\bnmdc\b/i],
     ['Pony drill collar', /pony/i],
     ['Drill collar', /drill collar|\bdc\b|\bcollar\b/i],
     ['HWDP', /hwdp|heavy ?weight|\bhw\b/i],
     ['Drill pipe', /drill ?pipe|\bdp\b/i],
-    ['Sub', /\bsub\b|saver|circ(ulating)? sub|filter|bit sub|bypass/i],
+    ['Sub', /\bsub\b|saver|circ(ulating)? sub|filter|bit sub|bypass|\bpbl\b/i],
   ];
   const TYPE_NAMES = [...TYPES.map((t) => t[0]), 'Other'];
   const classify = (description, given) => {

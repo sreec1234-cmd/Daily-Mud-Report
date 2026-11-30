@@ -17,6 +17,7 @@ async function importAcceptsPdf(module) {
   }
   return !!(IMPORT_SPECS[module] && IMPORT_SPECS[module].pdf);
 }
+const importAcceptsImage = (module) => !!(IMPORT_SPECS && IMPORT_SPECS[module] && IMPORT_SPECS[module].image);
 
 async function downloadTemplate(module, wellId) {
   const bytes = await call('importTemplate', module, wellId || null);
@@ -42,14 +43,17 @@ function openImport(module, { wellId = null, title = 'Import from Excel', onDone
   const EXCEL_ACCEPT = '.xlsx,.xlsm,.csv,.xls';
   async function step1() {
     const pdf = await importAcceptsPdf(module);
+    const img = importAcceptsImage(module);
+    const anyAccept = `${EXCEL_ACCEPT}${pdf ? ',.pdf' : ''}${img ? ',.jpg,.jpeg,.png' : ''}`;
     wiz.innerHTML = `${steps(1)}<div style="height:12px"></div>
       ${pdf ? `<div class="srcpick">
         <button class="srccard" id="pickXl"><span class="ico">▦</span><b>Excel file</b><span class="hint">.xlsx or .csv: the template, or the original programme workbook</span></button>
-        <button class="srccard" id="pickPdf"><span class="ico">▤</span><b>PDF document</b><span class="hint">The PDDP or mud programme as issued (a PDF with text, not a scan)</span></button>
+        <button class="srccard" id="pickPdf"><span class="ico">▤</span><b>PDF document</b><span class="hint">${img ? 'A BHA report or work string report saved as PDF (with text, not a scan)' : 'The PDDP or mud programme as issued (a PDF with text, not a scan)'}</span></button>
+        ${img ? '<button class="srccard" id="pickImg"><span class="ico">▣</span><b>Picture</b><span class="hint">.jpg or .png: a screenshot or photo of the BHA table with its grid lines, read by OCR</span></button>' : ''}
       </div>` : ''}
-      <div class="dropzone" id="dz"><div style="font-size:28px">⇪</div><b>Drop ${pdf ? 'an Excel or PDF file' : 'an Excel file'} here</b> or click to choose one<div class="hint">${pdf ? '.xlsx, .csv or .pdf. ' : '.xlsx or .csv. '}Old .xls files: open in Excel and save as .xlsx first.</div></div>
-      <input type="file" id="fileIn" accept="${pdf ? `${EXCEL_ACCEPT},.pdf` : EXCEL_ACCEPT}" class="hidden">
-      ${pdf ? '<div class="hint" style="margin-top:8px">From a programme document the hole sections, casing points, mud weights and formation tops are found in its tables and shown for checking before anything is saved.</div>' : ''}
+      <div class="dropzone" id="dz"><div style="font-size:28px">⇪</div><b>Drop ${img ? 'an Excel, PDF or picture file' : pdf ? 'an Excel or PDF file' : 'an Excel file'} here</b> or click to choose one<div class="hint">${img ? '.xlsx, .csv, .pdf, .jpg or .png. ' : pdf ? '.xlsx, .csv or .pdf. ' : '.xlsx or .csv. '}Old .xls files: open in Excel and save as .xlsx first.</div></div>
+      <input type="file" id="fileIn" accept="${anyAccept}" class="hidden">
+      ${img ? '<div class="hint" style="margin-top:8px">BHA tallies are read in their own layout: service company BHA reports, rig BHA worksheets (one BHA per sheet), joint-by-joint tallies and work string PDFs. Each BHA found is offered as a sheet, with pipe joints grouped by size and the length per joint.</div>' : pdf ? '<div class="hint" style="margin-top:8px">From a programme document the hole sections, casing points, mud weights and formation tops are found in its tables and shown for checking before anything is saved.</div>' : ''}
       <div style="margin-top:12px;display:flex;gap:10px;align-items:center"><button class="btn" id="tpl">Download Excel template</button><span class="hint">The template lists every column, which are mandatory, and the units accepted.</span></div>
       ${optsHtml() ? `<div class="panel" style="margin-top:12px"><h2>Options</h2>${optsHtml()}</div>` : ''}`;
     footer('<button class="btn" data-close2>Cancel</button>');
@@ -57,8 +61,9 @@ function openImport(module, { wellId = null, title = 'Import from Excel', onDone
     bindOpts();
     const dz = $('#dz', wiz); const fi = $('#fileIn', wiz);
     const pick = (accept) => { fi.accept = accept; fi.click(); };
-    dz.onclick = () => pick(pdf ? `${EXCEL_ACCEPT},.pdf` : EXCEL_ACCEPT);
+    dz.onclick = () => pick(anyAccept);
     if (pdf) { $('#pickXl', wiz).onclick = () => pick(EXCEL_ACCEPT); $('#pickPdf', wiz).onclick = () => pick('.pdf,application/pdf'); }
+    if (img) $('#pickImg', wiz).onclick = () => pick('.jpg,.jpeg,.png,image/jpeg,image/png');
     dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('over'); };
     dz.ondragleave = () => dz.classList.remove('over');
     dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove('over'); if (e.dataTransfer.files[0]) load(e.dataTransfer.files[0]); };
@@ -66,7 +71,7 @@ function openImport(module, { wellId = null, title = 'Import from Excel', onDone
     $('#tpl', wiz).onclick = () => downloadTemplate(module, wellId);
   }
   async function load(file) {
-    wiz.querySelector('#dz').innerHTML = `<b>Reading ${esc(file.name)}…</b>${/\.pdf$/i.test(file.name) ? '<div class="hint">Finding the tables in the document</div>' : ''}`;
+    wiz.querySelector('#dz').innerHTML = `<b>Reading ${esc(file.name)}…</b>${/\.pdf$/i.test(file.name) ? '<div class="hint">Finding the tables in the document</div>' : /\.(jpe?g|png)$/i.test(file.name) ? '<div class="hint">Reading the picture (OCR): this takes a few seconds</div>' : ''}`;
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       session = await call('importStart', module, wellId, { name: file.name, bytes });

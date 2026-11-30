@@ -52,9 +52,11 @@ async function readWorkbook(name, bytes) {
     // Merged cells: ExcelJS repeats the master value into merged cells, which suits programme tables.
     // The merge ranges are also kept (spans / covered) so documents can be read as laid out.
     const spans = new Map(); const covered = new Set();
-    ws.eachRow({ includeEmpty: true }, (r, n) => {
+    // Only rows that hold values: some workbooks report a million formatted rows, and visiting every one hangs the import.
+    const ncol = ws.columnCount; // computed by ExcelJS over every row: read once
+    ws.eachRow((r, n) => {
       const vals = [];
-      for (let c = 1; c <= ws.columnCount; c++) {
+      for (let c = 1; c <= ncol; c++) {
         const cell = r.getCell(c);
         vals.push(cellValue(cell.value));
         if (cell.isMerged && cell.master && cell.master.address !== cell.address) {
@@ -64,6 +66,14 @@ async function readWorkbook(name, bytes) {
       }
       rows[n - 1] = vals;
     });
+    // Stray formatting or a blank string far below the table (seen at row 1,048,000) is not data: the sheet ends
+    // at the last row before a run of 1,000 empty rows.
+    const filled = (r) => r && r.some((v) => !blank(v));
+    let last = -1; let gap = 0;
+    for (let i = 0; i < rows.length; i++) {
+      if (filled(rows[i])) { last = i; gap = 0; } else if (++gap >= 1000 && last >= 0) break;
+    }
+    rows.length = last + 1;
     for (let i = 0; i < rows.length; i++) if (!rows[i]) rows[i] = [];
     return { name: ws.name, rows, spans, covered, hidden: ws.state === 'hidden' };
   });
@@ -72,6 +82,14 @@ async function readWorkbook(name, bytes) {
 // Excel, CSV or PDF. Returns { kind, sheets, doc } where doc is the layout model used to find tables.
 async function readDocument(name, bytes) {
   const ext = String(name).toLowerCase().split('.').pop();
+  if (['jpg', 'jpeg', 'png'].includes(ext)) {
+    // A picture of a table (photo or screenshot): the ruled tables are read by OCR.
+    if (Buffer.from(bytes).length > MAX_BYTES) throw new Error('File is larger than 25 MB.');
+    const Doc = require('./document');
+    const res = await require('./ocr').readImageTables(name, bytes);
+    if (!res.sheets.length) throw new Error('No ruled table was found in this picture. The picture must show the table with its grid lines; a straight, sharp screenshot reads best.');
+    return { kind: 'image', sheets: res.sheets, doc: { kind: 'image', blocks: res.sheets.map(Doc.sheetToBlock) } };
+  }
   if (ext === 'pdf') {
     const Doc = require('./document');
     if (Buffer.from(bytes).length > MAX_BYTES) throw new Error('File is larger than 25 MB.');
