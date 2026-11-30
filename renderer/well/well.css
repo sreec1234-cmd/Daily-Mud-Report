@@ -195,3 +195,8 @@ tr.row-warn td { background: color-mix(in srgb, #d99a00 14%, transparent); }
 .badge.bad { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
 #schBox svg g.comp { cursor: pointer; }
 #schBox svg g.comp:hover rect, #schBox svg g.comp:hover path { opacity: .85; }
+
+/* Daily report workspace: the report and its drill string, BHA and casing screens as tabs in one window */
+.tabs.reptabs { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 4px 6px; margin-bottom: 14px; position: sticky; top: 0; z-index: 5; }
+.tabs.reptabs button { border-radius: 7px; border-bottom: 0; padding: 7px 12px; }
+.tabs.reptabs button.on { background: var(--accent); color: #fff; }

@@ -67,29 +67,41 @@ async function tally(file) {
   db.saveReport({ well_id: wellId, report_no: 1, report_date: '2027-03-05', md: 1500 / FT });
   const r2 = db.saveReport({ well_id: wellId, report_no: 2, report_date: '2027-03-06', md: 1650 / FT });
 
-  // 0. The drill string and BHA menu appears only once a daily report is started or opened.
-  const s2navShown = () => page.$eval('#s2nav', (el) => !el.classList.contains('hidden'));
-  assert.equal(await s2navShown(), false, 'menu hidden before a daily report is started');
+  // 0. Once a daily report is started, the drill string, BHA and casing screens open as tabs in the same window.
+  const tabsShown = async () => !!(await page.$('#repTabs'));
+  assert.equal(await tabsShown(), false, 'no report tabs before a daily report is started');
   await page.click('.nav[data-view="reports"]');
   await page.waitForTimeout(400);
-  assert.equal(await s2navShown(), false, 'menu hidden on the report list');
+  assert.equal(await tabsShown(), false, 'no report tabs on the report list');
+  assert.equal(await page.$('.nav[data-view="s2-bha"]'), null, 'masters are not in the sidebar');
   await page.click('#newRep');
-  await page.waitForTimeout(500);
-  assert.equal(await s2navShown(), true, 'menu shown once New daily report is clicked');
-  await shot('00-menu-new-report');
-  await page.click('.nav[data-view="s2-report"]');
+  await page.waitForTimeout(600);
+  assert.equal(await tabsShown(), true, 'tabs shown once New daily report is clicked');
+  assert.equal(await page.$eval('#mudProps', (el) => getComputedStyle(el).display), 'none', 'mud properties removed from the report');
+  await shot('00-new-report-tabs');
+  await page.click('#repTabs [data-rt="s2-report"]');
   await page.waitForTimeout(300);
   assert.match(await page.textContent('#toast'), /Save the new daily report first/);
-  await page.click('.nav[data-view="s2-casing"]');
-  await page.waitForTimeout(400);
-  assert.equal(await s2navShown(), true, 'menu stays while in its screens');
+  for (const v of ['s2-bha', 's2-drillstring', 's2-casing']) {
+    await page.click(`#repTabs [data-rt="${v}"]`);
+    await page.waitForTimeout(500);
+    assert.equal(await page.$eval('#repTabs .on', (el) => el.dataset.rt), v, `${v} opens as a tab of the report`);
+  }
+  await shot('00b-casing-tab');
+  await page.click('#repTabs [data-rt="report"]');
+  await page.waitForTimeout(500);
+  assert.match(await page.textContent('main h1'), /Report #3/, 'back to the new report');
   await page.click('.nav[data-view="dashboard"]');
   await page.waitForTimeout(300);
-  assert.equal(await s2navShown(), false, 'menu hidden after leaving daily reporting');
+  assert.equal(await tabsShown(), false, 'tabs gone after leaving daily reporting');
+  // Money is shown in the well's reporting currency.
+  db.saveWellCurrency(wellId, { default_currency: 'KWD', reporting_currency: 'KWD', currencies: [] });
   await go('report', { id: r2 });
-  await page.click('.nav[data-view="s2-report"]');
+  assert.match(await page.textContent('#cDaily'), /KWD$/, 'daily cost in the well currency');
+  await shot('00c-report-kwd');
+  await page.click('#repTabs [data-rt="s2-report"]');
   await page.waitForSelector('#s2tabs');
-  step('drill string and BHA menu: hidden until a daily report is started, then opens that report');
+  step('report tabs: masters open in the report window once a daily report is started; mud properties hidden');
 
   // 1. Casing Master with the API 5CT sizes
   await go('s2-casing');
@@ -162,7 +174,7 @@ async function tally(file) {
 
   // 5. Report Stage 2 sections
   await go('report', { id: r2 });
-  await page.click('#s2');
+  await page.click('#repTabs [data-rt="s2-report"]');
   await page.waitForSelector('#s2tabs');
   await shot('05-s2-2.1');
   for (const [k] of [['2.2'], ['2.3'], ['2.4'], ['2.5'], ['2.6'], ['2.8'], ['2.9']]) {

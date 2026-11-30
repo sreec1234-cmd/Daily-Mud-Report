@@ -62,25 +62,44 @@ function go(view, arg) {
   const fn = VIEWS()[view];
   if (!fn) { toast(`Unknown screen ${view}`, true); return; }
   state.view = view;
-  // The drill string and BHA menu belongs to daily reporting: it appears once a daily report is started or opened,
-  // stays while the user works in those screens, and goes away when they leave daily reporting.
-  if (view === 'report' || (view === 's2-report' && arg && arg.id)) state.s2Report = arg && arg.id ? arg.id : null;
-  const s2ctx = view === 'report' || view.startsWith('s2-');
-  if (!s2ctx) state.s2Report = undefined;
-  $('#s2nav').classList.toggle('hidden', !s2ctx);
+  // Drill string, BHA and casing screens belong to the daily report: once a report is started or opened they open as
+  // tabs in the same window, above the report, and they are gone when the user leaves daily reporting.
+  if (view === 'report') state.repArg = arg || {};
+  if (view === 's2-report' && arg && arg.id) state.repArg = { id: arg.id };
+  const s2ctx = (view === 'report' || view.startsWith('s2-')) && state.repArg;
+  if (!(view === 'report' || view.startsWith('s2-'))) state.repArg = null;
   $$('.nav').forEach((b) => b.classList.toggle('active', b.dataset.view === NAV_OF(view)));
   main.scrollTop = 0;
-  Promise.resolve(fn(arg)).catch((err) => {
+  Promise.resolve(fn(arg)).then(() => { if (s2ctx && state.view === view) reportTabs(view); }).catch((err) => {
     if (!err.shown) toast(err.message, true);
     console.error(err);
   });
 }
-$$('.nav').forEach((b) => b.addEventListener('click', () => {
-  if (b.dataset.view !== 's2-report') { go(b.dataset.view); return; }
-  // Geometry & drill string of the report being worked on; a new report has to be saved first.
-  if (state.s2Report) go('s2-report', { id: state.s2Report });
-  else toast('Save the new daily report first, then open its well geometry and drill string.', true);
-}));
+$$('.nav').forEach((b) => b.addEventListener('click', () => go(b.dataset.view)));
+
+const REPORT_TABS = [
+  ['report', 'Daily report'], ['s2-report', 'Well geometry & drill string'], ['s2-bha', 'BHA Master & well BHAs'],
+  ['s2-drillstring', 'Drill String Master'], ['s2-casing', 'Casing Master'],
+];
+function reportTabs(view) {
+  const a = state.repArg || {};
+  const bar = document.createElement('div');
+  bar.className = 'tabs reptabs';
+  bar.id = 'repTabs';
+  bar.innerHTML = REPORT_TABS.map(([v, l]) => `<button data-rt="${v}" class="${v === view ? 'on' : ''}">${esc(l)}</button>`).join('');
+  main.prepend(bar);
+  $$('[data-rt]', bar).forEach((b) => {
+    b.onclick = () => {
+      const v = b.dataset.rt;
+      if (v === view) return;
+      if (v === 'report') go('report', a.id ? { id: a.id } : a);
+      else if (v === 's2-report') {
+        if (a.id) go('s2-report', { id: a.id });
+        else toast('Save the new daily report first, then open its well geometry and drill string.', true);
+      } else go(v);
+    };
+  });
+}
 
 // ---------- theme ----------
 function applyTheme(t) {
@@ -125,6 +144,16 @@ function chart({ title, unit = '', labels, series, bars = null, height = 190 }) 
   return `<div class="panel chart">${head}<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${svg}</svg></div>`;
 }
 
+// Money on the daily reporting screens is shown in the well's reporting currency (Well management → Currency
+// settings), falling back to its default currency and then to the program setting.
+async function wellCurrency(wellId) {
+  try {
+    const c = await call('getWellCurrency', wellId);
+    if (c && c.config) return c.config.reporting_currency || c.config.default_currency || state.settings.currency;
+  } catch (_) { /* no Stage 1 configuration for this well */ }
+  return state.settings.currency;
+}
+
 async function viewDashboard() {
   const wells = await call('listWells');
   if (!wells.length) {
@@ -135,8 +164,8 @@ async function viewDashboard() {
     return;
   }
   if (!wells.some((w) => w.id === state.wellId)) state.wellId = wells[0].id;
-  const [d, recent] = await Promise.all([call('dashboard', state.wellId), call('recentReports', 8)]);
-  const s = state.settings;
+  const [d, recent, cur] = await Promise.all([call('dashboard', state.wellId), call('recentReports', 8), wellCurrency(state.wellId)]);
+  const s = { ...state.settings, currency: cur };
   const { well, series, latest, stock } = d;
   const labels = series.map((r) => `#${r.report_no}`);
   const col = (k) => series.map((r) => r[k]);
@@ -210,8 +239,8 @@ async function viewReports() {
     return;
   }
   if (!wells.some((w) => w.id === state.wellId)) state.wellId = wells[0].id;
-  const reports = await call('listReports', state.wellId);
-  const s = state.settings;
+  const [reports, cur] = await Promise.all([call('listReports', state.wellId), wellCurrency(state.wellId)]);
+  const s = { ...state.settings, currency: cur };
   main.innerHTML = `
     <h1>Daily reports</h1>
     <div class="sub">Pick a well to see its reports. Click a report to open, view and edit it.</div>
@@ -291,7 +320,7 @@ async function viewReport({ id, wellId }) {
   }
   const checks = report.checks && report.checks.length ? report.checks : [{}];
   const vol = report.volumes || {};
-  const s = state.settings;
+  const s = { ...state.settings, currency: await wellCurrency(report.well_id) };
   const productById = Object.fromEntries(products.map((p) => [p.id, p]));
 
   main.innerHTML = `<div id="rep">
@@ -301,7 +330,6 @@ async function viewReport({ id, wellId }) {
       <button class="btn" id="next" ${report.next_id ? '' : 'disabled'}>Next day ›</button>
       <span class="spacer"></span>
       <span class="dirty-flag hidden" id="dirty">Unsaved changes</span>
-      ${report.id ? '<button class="btn" id="s2">Well geometry &amp; drill string ›</button>' : ''}
       ${report.id ? '<button class="btn danger" id="del">Delete report</button>' : ''}
       <button class="btn primary" id="save">Save report</button>
     </div>
@@ -330,7 +358,7 @@ async function viewReport({ id, wellId }) {
       <datalist id="mudTypes">${['WBM', 'KCl polymer', 'Salt saturated polymer', 'Spud mud', 'OBM', 'Low solids non-dispersed'].map((m) => `<option value="${m}">`).join('')}</datalist>
     </div>
 
-    <div class="panel">
+    <div class="panel hidden" id="mudProps"><!-- Mud properties are not entered on this screen; data of older reports is kept as it is. -->
       <div class="toolbar" style="margin-bottom:8px"><h2 style="margin:0">Mud properties</h2><span class="spacer"></span>
         <button class="btn" id="addCheck">+ Add check</button></div>
       <div class="checks"><table class="edit" id="checks"></table></div>
@@ -484,7 +512,6 @@ async function viewReport({ id, wellId }) {
   $('#prev').onclick = () => go('report', { id: report.prev_id });
   $('#next').onclick = () => go('report', { id: report.next_id });
   if (report.id) {
-    $('#s2').onclick = () => go('s2-report', { id: report.id });
     $('#del').onclick = async () => {
       if (!confirm(`Delete report #${report.report_no} (${report.report_date})? This cannot be undone.`)) return;
       await call('deleteReport', report.id);

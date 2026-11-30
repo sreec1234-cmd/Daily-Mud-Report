@@ -5,7 +5,7 @@ sections 2.1 to 2.9 and the drill string schematic. Database schema version **5*
 
 ## Using it
 
-**Menu → Drill string and BHA.** This menu appears once a daily report is started (New daily report) or opened, stays while you work in its screens, and closes when you leave daily reporting. "Well geometry & drill string" opens the report you are on; a new report has to be saved first.
+**Daily report tabs.** Once a daily report is started (New daily report) or opened, a tab bar above it opens, in the same window: Daily report, Well geometry & drill string, BHA Master & well BHAs, Drill String Master, Casing Master. The tabs go away when you leave daily reporting. Well geometry & drill string needs the new report to be saved first. The daily report screen no longer has the mud properties table (older reports keep theirs), and costs are shown in the well's reporting currency from Currency settings.
 
 - **Casing Master**: one row per casing size, weight and grade (OD, weight, ID, wall, drift, grade, connection).
   "Add API 5CT standard sizes" adds 27 common sizes from 4-1/2" to 20": ID = OD − 2 × wall, drift = ID − 1/8" up to
