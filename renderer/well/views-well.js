@@ -62,7 +62,7 @@ const datalists = (lk) => `
   <datalist id="dlRigs">${lk.rigs.map((r) => `<option value="${esc(r.name)}">`).join('')}</datalist>
   <datalist id="dlClients">${lk.clients.map((r) => `<option value="${esc(r.name)}">`).join('')}</datalist>
   <datalist id="dlContractors">${lk.contractors.map((r) => `<option value="${esc(r.name)}">`).join('')}</datalist>
-  <datalist id="dlPeople">${lk.personnel.map((r) => `<option value="${esc(r.full_name)}">`).join('')}</datalist>`;
+  <datalist id="dlPeople">${lk.personnel.map((r) => `<option value="${esc(r.full_name)}">${esc([r.employee_id, r.position].filter(Boolean).join(' · '))}</option>`).join('')}</datalist>`;
 
 async function wellForm(id) {
   const lk = await call('wellLookups');

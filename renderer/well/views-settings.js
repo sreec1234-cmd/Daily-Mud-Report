@@ -1,6 +1,7 @@
 'use strict';
 /* global S1, s1view, can, $, $$, esc, blank, toast, call, go, main, state, wellHeader, pill, tag, dv, uu, ul, opt, kpi, progress, issuesList,
-   fields, readFields, openModal, ask, dataTable, loadUnits, setWell, Units, auditTable, MODULE_VIEW */
+   fields, readFields, openModal, ask, dataTable, loadUnits, setWell, Units, auditTable, MODULE_VIEW,
+   openImport, downloadTemplate, importHistoryHtml, bindImportHistory */
 // Steps 11 and 12 (units, currency), validation and approval, users and audit log.
 
 // ---------- 11. Units ----------
@@ -240,3 +241,73 @@ async function loginScreen(status) {
   });
 }
 window.loginScreen = loginScreen;
+
+// ---------- Engineers master ----------
+const ENGINEER_FIELDS = [
+  { k: 'employee_id', label: 'Employee ID' }, { k: 'full_name', label: 'Engineer name', req: true },
+  { k: 'position', label: 'Position', list: 'dlPos' }, { k: 'work_location', label: 'Work location', list: 'dlLoc' },
+  { k: 'company', label: 'Company' }, { k: 'nationality', label: 'Nationality' },
+  { k: 'email', label: 'Email' }, { k: 'phone', label: 'Phone' },
+  { k: 'notes', label: 'Notes', cls: 'full' },
+];
+function engineerDialog(e, lists, onSaved) {
+  openModal({
+    title: e.id ? e.full_name : 'New engineer', size: 'medium',
+    body: `<div class="formrow" id="ef">${fields(ENGINEER_FIELDS, e)}</div>
+      <datalist id="dlPos">${lists.positions.map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
+      <datalist id="dlLoc">${lists.locations.map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
+      ${e.wells ? `<p class="hint">Responsible engineer on ${e.wells} well${e.wells === 1 ? '' : 's'}.</p>` : ''}`,
+    buttons: [{ label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (m) => {
+      await call('saveEngineer', { ...readFields($('#ef', m.body)), id: e.id || null, row_version: e.row_version, active: e.id ? e.active : 1 });
+      toast('Engineer saved'); onSaved();
+    } }],
+  });
+}
+s1view('s1-engineers', async (o = {}) => {
+  const tab = o.tab || 'list';
+  const filter = { search: o.search || '', includeInactive: !!o.includeInactive };
+  const reopen = (x = {}) => window.S1VIEWS['s1-engineers']({ tab, ...filter, ...x });
+  const list = await call('listEngineers', { search: filter.search, includeInactive: true });
+  const shown = filter.includeInactive ? list : list.filter((e) => e.active);
+  const uniq = (k) => [...new Set(list.map((e) => e[k]).filter(Boolean))].sort();
+  const lists = { positions: uniq('position'), locations: uniq('work_location') };
+  const byPos = lists.positions.map((p) => [p, list.filter((e) => e.active && e.position === p).length]).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  main.innerHTML = `<div class="page-head"><div><div class="crumb">Well management · Master data</div><h1>Engineers</h1></div><span class="spacer"></span>
+      <button class="btn" id="tpl">Download template</button>${can('edit') ? '<button class="btn" id="imp">Import from Excel</button><button class="btn primary" id="newE">+ New engineer</button>' : ''}</div>
+    <div class="kpis">${kpi('Active engineers', list.filter((e) => e.active).length)}${byPos.map(([p, n]) => kpi(esc(p), n)).join('')}${kpi('Inactive', list.filter((e) => !e.active).length)}</div>
+    <div class="toolbar"><div class="tabs" style="margin:0;border:0"><button data-tab="list" class="${tab === 'list' ? 'on' : ''}">Engineers</button><button data-tab="hist" class="${tab === 'hist' ? 'on' : ''}">Import history</button></div></div>
+    <div id="tabBody" class="panel" style="padding:0"></div>`;
+  $$('[data-tab]').forEach((b) => { b.onclick = () => reopen({ tab: b.dataset.tab }); });
+  $('#tpl').onclick = () => downloadTemplate('engineers', null);
+  if ($('#imp')) $('#imp').onclick = () => openImport('engineers', { title: 'Import engineers', onDone: () => reopen({ tab: 'list' }) });
+  if ($('#newE')) $('#newE').onclick = () => engineerDialog({}, lists, () => reopen());
+  const body = $('#tabBody');
+  if (tab === 'hist') {
+    body.style.padding = '12px';
+    body.innerHTML = await importHistoryHtml('engineers', null);
+    bindImportHistory(body, 'engineers', () => reopen());
+    return;
+  }
+  body.innerHTML = `<div class="toolbar" style="padding:10px 12px 0"><input id="eq" placeholder="Search name, ID, position, location" value="${esc(filter.search)}" style="max-width:300px">
+      <label style="display:flex;gap:6px;align-items:center;font-size:12.5px;color:var(--ink)"><input type="checkbox" id="einc" style="width:auto" ${filter.includeInactive ? 'checked' : ''}> Show inactive</label></div>
+    <div class="scroll" style="max-height:640px;border:0;margin-top:8px">${dataTable([
+    { k: 'employee_id', label: 'Employee ID', fmt: (r) => `<b>${esc(r.employee_id || '')}</b>` }, { k: 'full_name', label: 'Name' },
+    { k: 'position', label: 'Position' }, { k: 'work_location', label: 'Location' }, { k: 'company', label: 'Company' },
+    { k: 'email', label: 'Email' }, { k: 'phone', label: 'Phone' }, { k: 'wells', label: 'Wells', num: true },
+    { k: 'active', label: 'Status', fmt: (r) => pill(r.active ? 'Active' : 'Inactive') },
+  ], shown, { empty: list.length ? 'No engineers match.' : 'No engineers yet. Import your engineers list from Excel, or add them one by one.', cls: 'data compact',
+    rowAttr: (r) => `class="clickable ${r.active ? '' : 'inactive'}" data-eng="${r.id}"`,
+    tools: can('edit') ? (r) => `<button class="btn sm" data-act="${r.id}">${r.active ? 'Deactivate' : 'Activate'}</button>` : null })}</div>`;
+  let t;
+  $('#eq').oninput = () => { clearTimeout(t); t = setTimeout(async () => { await reopen({ search: $('#eq').value }); const q = $('#eq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }, 300); };
+  $('#einc').onchange = () => reopen({ includeInactive: $('#einc').checked });
+  $$('[data-act]', body).forEach((b) => { b.onclick = async (ev) => {
+    ev.stopPropagation();
+    const e = list.find((x) => x.id === Number(b.dataset.act));
+    await call('setEngineerActive', e.id, !e.active); toast(e.active ? 'Engineer deactivated' : 'Engineer activated'); reopen();
+  }; });
+  $$('tr[data-eng]', body).forEach((tr) => tr.addEventListener('click', (ev) => {
+    if (ev.target.closest('button') || !can('edit')) return;
+    engineerDialog(list.find((x) => x.id === Number(tr.dataset.eng)), lists, () => reopen());
+  }));
+}, 's1-engineers');

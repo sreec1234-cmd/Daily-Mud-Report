@@ -7,9 +7,9 @@
 const fs = require('fs');
 const path = require('path');
 const initSqlJs = require('sql.js');
-const { migrateV2 } = require('./stage1/core');
+const { migrateV2, migrateV3 } = require('./stage1/core');
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (
@@ -239,6 +239,18 @@ class MudDatabase {
       } catch (err) {
         this.db.run('ROLLBACK');
         throw new Error(`Database upgrade to version 2 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 3) {
+      // Pit fluid colours, engineers master, survey / mud programme / OBM price details. All or nothing.
+      this.db.run('BEGIN');
+      try {
+        migrateV3(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 3 failed, nothing was changed: ${err.message}`);
       }
       this._migrated = true;
     }

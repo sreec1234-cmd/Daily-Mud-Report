@@ -38,6 +38,9 @@
     voltage:     { label: 'Electrical stability', canonical: 'V', units: { V: 1 } },
     percent:     { label: 'Percent', canonical: '%', units: { '%': 1, fraction: 100 } },
     screen_opening: { label: 'Screen opening', canonical: 'um', units: { um: 1, mm: 1000, in: 25400 } },
+    // Marsh funnel time is measured for one quart; it is kept in s/qt (a time for another volume is not
+    // proportional, so no conversion is offered).
+    funnel_viscosity: { label: 'Funnel viscosity', canonical: 's/qt', units: { 's/qt': 1 } },
   };
 
   // Display names for unit codes.
@@ -52,13 +55,13 @@
       depth: 'ft', length: 'in', dimension: 'ft', hole_size: 'in', mud_weight: 'ppg', density: 'sg', flow_rate: 'gpm',
       pressure: 'psi', temperature: 'degF', volume: 'bbl', viscosity: 'cP', stress: 'lb/100ft2', fluid_loss: 'mL',
       concentration: 'ppb', rop: 'ft/hr', dogleg: 'deg/100ft', angle: 'deg', displacement: 'bbl/stk', mass: 'lb',
-      concentration_ion: 'mg/L', voltage: 'V', percent: '%', screen_opening: 'um',
+      concentration_ion: 'mg/L', voltage: 'V', percent: '%', screen_opening: 'um', funnel_viscosity: 's/qt',
     },
     si: {
       depth: 'm', length: 'mm', dimension: 'm', hole_size: 'mm', mud_weight: 'kg/m3', density: 'kg/m3', flow_rate: 'm3/hr',
       pressure: 'kPa', temperature: 'degC', volume: 'm3', viscosity: 'cP', stress: 'Pa', fluid_loss: 'mL',
       concentration: 'kg/m3', rop: 'm/hr', dogleg: 'deg/30m', angle: 'deg', displacement: 'm3/stk', mass: 'kg',
-      concentration_ion: 'mg/L', voltage: 'V', percent: '%', screen_opening: 'um',
+      concentration_ion: 'mg/L', voltage: 'V', percent: '%', screen_opening: 'um', funnel_viscosity: 's/qt',
     },
   };
 
@@ -79,6 +82,7 @@
     '°/100ft': 'deg/100ft', 'deg/100 ft': 'deg/100ft', '°/30m': 'deg/30m', 'deg/30 m': 'deg/30m', '°': 'deg', degrees: 'deg', degree: 'deg',
     'bbl/stroke': 'bbl/stk', 'gal/stroke': 'gal/stk', ppm: 'ppm', 'mg/l': 'mg/L', v: 'V', volts: 'V', pct: '%', percent: '%',
     micron: 'um', microns: 'um', 'µm': 'um', μm: 'um',
+    'sec/qt': 's/qt', 's/quart': 's/qt', 'sec/quart': 's/qt', 'sec': 's/qt', s: 's/qt',
   };
 
   function resolveUnit(quantity, unit) {

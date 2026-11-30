@@ -39,7 +39,7 @@ const methods = {
       rigs: this._all('SELECT id, name FROM rigs ORDER BY name'),
       clients: this._all('SELECT id, name FROM clients WHERE deleted_at IS NULL ORDER BY name'),
       contractors: this._all('SELECT id, name FROM contractors WHERE deleted_at IS NULL ORDER BY name'),
-      personnel: this._all('SELECT id, full_name FROM personnel WHERE active = 1 ORDER BY full_name'),
+      personnel: this._all('SELECT id, full_name, employee_id, position FROM personnel WHERE active = 1 ORDER BY full_name'),
       unitProfiles: this._all('SELECT id, name, kind FROM unit_profiles ORDER BY builtin DESC, name'),
       statuses: WELL_STATUSES, types: WELL_TYPES, environments: ENVIRONMENTS,
     };

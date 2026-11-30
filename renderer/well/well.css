@@ -137,6 +137,8 @@ td[contenteditable]:focus { outline: 2px solid var(--accent); background: var(--
 .pit .tank > u { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--danger); }
 .pit .nm { font-weight: 600; font-size: 12px; }
 .pit .meta { font-size: 11px; color: var(--muted); line-height: 1.35; }
+.swatch { display: inline-block; width: 11px; height: 11px; border-radius: 3px; border: 1px solid rgba(0,0,0,.35); vertical-align: -1px; margin-right: 5px; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted); margin: 2px 0 6px; }
 
 .formrow { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px 14px; }
 .formrow .wide { grid-column: span 2; }

@@ -7,7 +7,7 @@ const path = require('path');
 const engine = require('../services/importer');
 const Units = require('../services/units');
 
-const SPEC_FILES = ['products', 'obm', 'programme', 'mudprog', 'survey', 'formations'];
+const SPEC_FILES = ['products', 'obm', 'programme', 'mudprog', 'survey', 'formations', 'engineers'];
 let SPECS = null;
 function specs() {
   if (!SPECS) {
@@ -27,7 +27,7 @@ const publicFields = (spec) => spec.fields.map(({ key, label, type, required, qu
 
 const methods = {
   importSpecsList() {
-    return Object.entries(specs()).map(([module, s]) => ({ module, title: s.title, wellScoped: !!s.wellScoped, pdf: !!s.extract, fields: publicFields(s) }));
+    return Object.entries(specs()).map(([module, s]) => ({ module, title: s.title, wellScoped: !!s.wellScoped, pdf: !!s.extract && s.pdf !== false, fields: publicFields(s) }));
   },
 
   async importStart(module, wellId, file) {
@@ -39,15 +39,16 @@ const methods = {
     }
     if (!file || !file.bytes || !file.name) throw new Error('No file received.');
     const isPdf = /\.pdf$/i.test(file.name);
-    if (isPdf && !spec.extract) throw new Error(`${spec.title} can be imported from Excel only. Use the Excel template.`);
+    if (isPdf && (!spec.extract || spec.pdf === false)) throw new Error(`${spec.title} can be imported from Excel only. Use the Excel template.`);
     const read = await engine.readDocument(file.name, file.bytes);
     let sheets = read.sheets;
     if (!sheets.length) throw new Error('The workbook has no worksheets.');
-    // Programme documents: tables found in the layout (casing programme, formation tops, interval
-    // properties) are offered first as ready-mapped sheets; the original sheets or pages stay available.
+    // Programme documents and master lists kept in their own layout: tables found in the file (casing programme,
+    // formation tops, interval properties, price lists, wellpath reports, rosters) are offered first as
+    // ready-mapped sheets; the original sheets or pages stay available.
     let extraction = null;
     if (spec.extract) {
-      try { extraction = spec.extract(read.doc); } catch (err) { extraction = { sheets: [], notes: [`The document could not be read automatically: ${err.message}`] }; }
+      try { extraction = spec.extract(read.doc, read.sheets); } catch (err) { extraction = { sheets: [], notes: [`The document could not be read automatically: ${err.message}`] }; }
       if (extraction && extraction.sheets.length) sheets = [...extraction.sheets, ...sheets];
       else if (isPdf) throw new Error(`No ${spec.title.toLowerCase()} tables were found in this PDF. ${extraction && extraction.notes.length ? extraction.notes.join(' ') : ''} Import the Excel version or the template instead.`.trim());
     }

@@ -539,6 +539,73 @@ CREATE INDEX idx_stations_survey ON survey_stations(survey_id, md_m);
 CREATE INDEX idx_formations_set ON formations(set_id, top_md_m);
 `;
 
+// Migration v3: pit fluid colours, engineers master, fuller survey / mud programme / OBM price data.
+const V3_SQL = `
+CREATE TABLE fluid_types (
+  id      INTEGER PRIMARY KEY,
+  name    TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  code    TEXT,
+  color   TEXT NOT NULL,
+  sort    INTEGER NOT NULL DEFAULT 0,
+  builtin INTEGER NOT NULL DEFAULT 0,
+  active  INTEGER NOT NULL DEFAULT 1,${AUDIT}
+);
+ALTER TABLE mud_pits ADD COLUMN fluid_type_id INTEGER REFERENCES fluid_types(id);
+ALTER TABLE mud_pits ADD COLUMN color TEXT;
+
+ALTER TABLE personnel ADD COLUMN employee_id TEXT;
+ALTER TABLE personnel ADD COLUMN work_location TEXT;
+ALTER TABLE personnel ADD COLUMN nationality TEXT;
+ALTER TABLE personnel ADD COLUMN notes TEXT;
+ALTER TABLE personnel ADD COLUMN import_batch_id INTEGER REFERENCES import_batches(id) ON DELETE SET NULL;
+CREATE UNIQUE INDEX ux_personnel_employee_id ON personnel(employee_id) WHERE employee_id IS NOT NULL;
+
+ALTER TABLE directional_surveys ADD COLUMN metadata TEXT;
+ALTER TABLE survey_stations ADD COLUMN tvdss_m REAL;
+ALTER TABLE survey_stations ADD COLUMN toolface_deg REAL;
+ALTER TABLE survey_stations ADD COLUMN grid_east_m REAL;
+ALTER TABLE survey_stations ADD COLUMN grid_north_m REAL;
+ALTER TABLE survey_stations ADD COLUMN latitude TEXT;
+ALTER TABLE survey_stations ADD COLUMN longitude TEXT;
+ALTER TABLE survey_stations ADD COLUMN comment TEXT;
+
+ALTER TABLE mud_programme_intervals ADD COLUMN tvd_m REAL;
+ALTER TABLE mud_programme_intervals ADD COLUMN max_inc_deg REAL;
+ALTER TABLE mud_programme_intervals ADD COLUMN casing_size TEXT;
+ALTER TABLE mud_programme_intervals ADD COLUMN fv_min_sqt REAL;
+ALTER TABLE mud_programme_intervals ADD COLUMN fv_max_sqt REAL;
+ALTER TABLE mud_programme_intervals ADD COLUMN mbt_min_kgm3 REAL;
+ALTER TABLE mud_programme_intervals ADD COLUMN mbt_max_kgm3 REAL;
+ALTER TABLE mud_programme_intervals ADD COLUMN ph_min REAL;
+ALTER TABLE mud_programme_intervals ADD COLUMN ph_max REAL;
+ALTER TABLE mud_programme_intervals ADD COLUMN lgs_max_pct REAL;
+ALTER TABLE mud_programme_intervals ADD COLUMN wps_min_mgl REAL;
+ALTER TABLE mud_programme_intervals ADD COLUMN wps_max_mgl REAL;
+ALTER TABLE mud_programme_intervals ADD COLUMN excess_lime_min_kgm3 REAL;
+ALTER TABLE mud_programme_intervals ADD COLUMN excess_lime_max_kgm3 REAL;
+ALTER TABLE mud_programme_intervals ADD COLUMN kcl_min_pct REAL;
+ALTER TABLE mud_programme_intervals ADD COLUMN kcl_max_pct REAL;
+ALTER TABLE mud_programme_intervals ADD COLUMN potential_risks TEXT;
+ALTER TABLE mud_programme_intervals ADD COLUMN mitigations TEXT;
+ALTER TABLE mud_programme_intervals ADD COLUMN products_json TEXT;
+ALTER TABLE mud_programme_intervals ADD COLUMN details_json TEXT;
+
+ALTER TABLE obm_formulation_revisions ADD COLUMN fluid_class TEXT;
+ALTER TABLE obm_formulation_revisions ADD COLUMN contract_type TEXT;
+ALTER TABLE obm_formulation_revisions ADD COLUMN unit_size TEXT;
+ALTER TABLE obm_formulation_revisions ADD COLUMN unit_price REAL;
+ALTER TABLE obm_formulation_revisions ADD COLUMN currency TEXT;
+`;
+
+// Default pit fluid colours (changeable in Settings): OBM dark brown, SBM light brown, WBM light yellow,
+// completion fluid light blue.
+const FLUID_TYPES = [
+  ['Oil Based Mud', 'OBM', '#5c3a1e'],
+  ['Synthetic Based Mud', 'SBM', '#c49a6c'],
+  ['Water Based Mud', 'WBM', '#fff3a3'],
+  ['Completion Fluid', 'CF', '#add8e6'],
+];
+
 const ROLES = [
   ['admin', 'Administrator', 'Everything, including users and roles'],
   ['approver', 'Approver', 'Edit configuration and approve revisions and well setup'],
@@ -577,4 +644,4 @@ const MODULES = [
   ['currency', 'Currency'],
 ];
 
-module.exports = { V2_SQL, ROLES, CURRENCIES, LITHOLOGIES, MODULES };
+module.exports = { V2_SQL, V3_SQL, FLUID_TYPES, ROLES, CURRENCIES, LITHOLOGIES, MODULES };

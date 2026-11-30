@@ -114,6 +114,10 @@ const importSpecs = {
   inventory: {
     title: 'Master Inventory / Product List',
     sheetName: 'Products',
+    // Product lists kept in their own layout (no codes, pack size over two columns, price column named with
+    // its currency) are read into the template's columns.
+    extract: (doc, sheets) => require('../services/masters').productsForImport(sheets),
+    pdf: false,
     fields: FIELDS,
     keyFields: ['code'],
     recordLabel: 'Product code',
@@ -139,7 +143,14 @@ const importSpecs = {
     commit(rows, ctx) {
       let imported = 0; let updated = 0;
       const undo = { inserted: [], updated: [], linked: [] };
+      // Codes made from product names (the list had none): a product already in the master list with the
+      // same name is updated under its own code instead of being added twice.
+      const generated = ctx.sheet && ctx.sheet.generatedCodes;
       for (const r of rows) {
+        if (generated && generated.has(String(r.code).trim())) {
+          const byName = this._get('SELECT code FROM products WHERE lower(name) = lower(?)', [String(r.name).trim()]);
+          if (byName) r.code = byName.code;
+        }
         const existing = this._get('SELECT * FROM products WHERE code = ?', [String(r.code).trim()]);
         if (existing) {
           // Only the columns present in the file replace master values; blank cells keep what is there.

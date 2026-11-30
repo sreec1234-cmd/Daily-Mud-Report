@@ -1,7 +1,7 @@
 'use strict';
 // Stage 1 core: migration v2, users and roles, audit log, revision and status helpers.
 const crypto = require('crypto');
-const { V2_SQL, ROLES, CURRENCIES, LITHOLOGIES, MODULES } = require('./schema');
+const { V2_SQL, V3_SQL, FLUID_TYPES, ROLES, CURRENCIES, LITHOLOGIES, MODULES } = require('./schema');
 const Units = require('../services/units');
 
 const isBlank = (v) => v === undefined || v === null || v === '';
@@ -26,6 +26,12 @@ const PERM_RANK = { read: 1, edit: 2, approve: 3, admin: 4 };
 function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
   const hash = crypto.scryptSync(String(password), salt, 64).toString('hex');
   return { hash, salt };
+}
+
+function migrateV3(mdb) {
+  const db = mdb.db;
+  db.exec(V3_SQL);
+  FLUID_TYPES.forEach(([name, code, color], i) => db.run('INSERT INTO fluid_types(name, code, color, sort, builtin) VALUES (?,?,?,?,1)', [name, code, color, i]));
 }
 
 function migrateV2(mdb) {
@@ -273,7 +279,7 @@ const coreMethods = {
 
 // Builds the standard methods for a revisioned, well-scoped dataset (drilling programme, mud programme,
 // survey, formations): list, get, create draft, save rows (draft only), approve, delete draft.
-function revisioned({ module, table, childTable, fk, cols, order = 'sort, id', prepareRows, afterSave, label }) {
+function revisioned({ module, table, childTable, fk, cols, order = 'sort, id', prepareRows, afterSave, label, copyHeader = [] }) {
   return {
     list(wellId) {
       return this._all(`SELECT h.*, (SELECT COUNT(*) FROM ${childTable} WHERE ${fk} = h.id) AS rows, f.original_name AS file_name
@@ -303,6 +309,8 @@ function revisioned({ module, table, childTable, fk, cols, order = 'sort, id', p
         const hvals = [wellId, no, 'Draft', title, source, importBatchId, fileId, this._user(), this._user(), ...Object.values(extra)];
         const id = this._run(`INSERT INTO ${table}(${hcols.join(',')}) VALUES (${hcols.map(() => '?').join(',')})`, hvals);
         if (fromId) {
+          // Header values that belong with the rows (for example a survey's report details) go with them.
+          if (copyHeader.length) this._run(`UPDATE ${table} SET ${copyHeader.map((c) => `${c} = (SELECT ${c} FROM ${table} WHERE id = ?)`).join(', ')} WHERE id = ?`, [...copyHeader.map(() => fromId), id]);
           for (const r of this._all(`SELECT * FROM ${childTable} WHERE ${fk} = ?`, [fromId])) {
             const vals = cols.map((c) => r[c] ?? null);
             this._run(`INSERT INTO ${childTable}(${fk}, ${cols.join(',')}) VALUES (?, ${cols.map(() => '?').join(',')})`, [id, ...vals]);
@@ -358,4 +366,4 @@ const CORE_PERMS = {
   listUsers: 'admin', listRoles: 'read', saveUser: 'admin', changeOwnPassword: 'read', auditLog: 'read',
 };
 
-module.exports = { revisioned, migrateV2, coreMethods, CORE_PERMS, hashPassword, isBlank, num, str, nowIso, MODULES, ROLE_RANK, PERM_RANK };
+module.exports = { revisioned, migrateV2, migrateV3, coreMethods, CORE_PERMS, hashPassword, isBlank, num, str, nowIso, MODULES, ROLE_RANK, PERM_RANK };

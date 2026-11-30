@@ -2,7 +2,7 @@
 // Installs the Stage 1 modules onto MudDatabase and builds the permission map used by the window bridge.
 const { coreMethods, CORE_PERMS } = require('./core');
 
-const MODULE_FILES = ['wells', 'validation', 'settings', 'products', 'imports', 'obm', 'programme', 'mudprog', 'survey', 'pits', 'pumps', 'solids', 'formations', 'integration'];
+const MODULE_FILES = ['wells', 'validation', 'settings', 'products', 'imports', 'obm', 'programme', 'mudprog', 'survey', 'pits', 'pumps', 'solids', 'formations', 'engineers', 'integration'];
 
 // Permissions for the daily-report methods that existed before Stage 1.
 const LEGACY_PERMS = {

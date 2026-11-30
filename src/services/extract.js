@@ -4,6 +4,7 @@
 // pages, and turns them into rows for the import wizard. Every value is taken from the document; where a
 // value has to be inferred (for example a hole size matched to a casing), the row says so in a warning.
 const D = require('./document');
+const Pages = require('./mudprog-pages');
 
 // ---------- table specifications ----------
 const FORMATION_TABLE = {
@@ -374,13 +375,25 @@ function extractMudProgramme(doc) {
     });
   }
   if (!parts.length) return null;
+  // An interval over two or more pages repeats its heading on each: one interval, several pages.
+  const groups = [];
+  for (const p of parts) {
+    const last = groups[groups.length - 1];
+    if (last && last.title === p.title) last.pages.push(p); else groups.push({ title: p.title, pages: [p] });
+  }
   const rows = [];
   const notes = [];
-  parts.forEach((p, n) => {
+  groups.forEach((grp, n) => {
+    const own = grp.pages.map((p) => (p.line ? p.block.lines.slice(p.line) : p.block.lines));
+    if (own.some(Pages.isTemplatePage)) {
+      rows.push(templateInterval(grp, Pages.readIntervalPages(own), fallback, notes));
+      return;
+    }
+    const p = grp.pages[0];
+    const next = groups[n + 1] && groups[n + 1].pages[0];
     // The interval's own lines: from its heading to the next heading (possibly over several pages).
     const blocks = [];
     const startB = doc.blocks.indexOf(p.block);
-    const next = parts[n + 1];
     for (let bi = startB; bi < doc.blocks.length; bi++) {
       const b = doc.blocks[bi];
       const from = bi === startB ? p.line : 0;
@@ -426,6 +439,79 @@ function extractMudProgramme(doc) {
     notes.push(`${p.title}: ${props ? `${Object.keys(props.header).length} properties` : 'no properties table'} (${p.block.name}).`);
   });
   return { kind: 'mudprog', intervals: rows, notes };
+}
+
+// An interval read with the per-page layout reader: every table on its pages.
+const kNum = (t) => String(t || '').replace(/(\d+(?:\.\d+)?)\s*k\b/gi, (m, v) => String(Math.round(Number(v) * 1000)));
+function templateInterval(grp, x, fallback, notes) {
+  const p = grp.pages[0];
+  const s = x.summary || {};
+  const props = x.properties || { values: {}, units: {}, names: {} };
+  const v = props.values;
+  const unit = s.unit || (x.lithology && x.lithology.unit) || fallback;
+  const mw = D.parseRange(D.clean(v.mw || '').replace(/(\d)\s*-\s*(\d)/g, '$1-$2'));
+  const gels = parseGels(v.gels);
+  const range = (k) => { const c = cleanProp(kNum(v[k])); return c; };
+  // Words after the value ("<10 Sadi from top") are conditions kept with the guidelines.
+  const extraText = Object.entries(v).filter(([k, t]) => t && !['gels', 'owr', 'mw'].includes(k) && cleanProp(kNum(t)) && cleanProp(kNum(t)) !== 'N/C'
+    && D.clean(kNum(t)).replace(/\s+/g, '').length > cleanProp(kNum(t)).length + 1).map(([k, t]) => `${props.names[k] || k} ${D.clean(t)}`);
+  const lists = x.plan || [];
+  const main = lists.find((l) => /treatment plan/i.test(l.title)) || lists[0];
+  const others = lists.filter((l) => l !== main);
+  const pr = x.products || {};
+  const cur = pr.currency || null;
+  const rec = {
+    hole_section: `${D.sizeLabel(p.size)} hole`,
+    mud_system: p.system,
+    start: s.from ?? null, end: s.to ?? null, depthUnit: unit,
+    tvd: s.tvd ?? null, max_inc: s.max_inc ?? null,
+    casing_size: s.casing_size ? D.sizeLabel(s.casing_size) : s.casing || null,
+    mw_min: mw ? mw.min ?? mw.max : null, mw_max: mw ? mw.max ?? mw.min : null,
+    mwUnit: D.unitIn(props.units.mw || '', 'mud_weight') || 'ppg',
+    pv: range('pv'), yp: range('yp'), gel10s: gels.s, gel10m: gels.m, fv: range('fv'),
+    api_fl: range('api_fl'), hthp_fl: range('hthp_fl'), es: range('es'),
+    owr: v.owr ? (D.clean(v.owr).match(/\d+\s*[/:]\s*\d+/) || [D.clean(v.owr)])[0].replace(/\s+/g, '') : null,
+    calcium: range('calcium'), chloride: range('chloride'), solids: range('solids'),
+    mbt: range('mbt'), ph: range('ph'), lgs: range('lgs'), wps: range('wps'), excess_lime: range('excess_lime'), kcl: range('kcl'),
+    units: props.units,
+    guidelines: [
+      ...extraText,
+      ...['hardness', 'sand', 'rpm6'].filter((k) => v[k]).map((k) => `${props.names[k]} ${D.clean(v[k])}${props.units[k] ? ` ${props.units[k]}` : ''}`),
+      ...others.flatMap((l) => [`${l.title}:`, ...l.items]),
+    ].join('\n') || null,
+    recommended: main ? main.items.join('\n') : null,
+    contingency: (x.contingency || []).map((c) => `${c.product}${c.conc_ppb ? ` ${c.conc_ppb} ppb` : ''}${c.unit_size ? ` (${c.unit_size})` : ''}${c.function ? `: ${c.function}` : ''}`).join('\n') || null,
+    risks: x.lithology ? x.lithology.risks.join('\n') || null : null,
+    mitigations: x.lithology ? x.lithology.mitigations.join('\n') || null : null,
+    products: pr.products && pr.products.length ? { currency: cur, items: pr.products, total_cost: pr.total_products_cost } : null,
+    details: {
+      pages: grp.pages.map((q) => q.block.name),
+      summary: s,
+      lithology: x.lithology ? { unit: x.lithology.unit, tops: x.lithology.tops } : null,
+      properties_as_written: Object.fromEntries(Object.entries(v).map(([k, t]) => [props.names[k] || k, `${t}${props.units[k] ? ` ${props.units[k]}` : ''}`])),
+      volume_bbl: pr.volume || null, solids_control: pr.solids_control || null, screens: pr.screens || [],
+      transfers: pr.transfers || [], transfer_cost: pr.transfer_cost ?? null, kill_mud_cost: pr.kill_mud_cost ?? null,
+      offset_challenges: pr.offset_challenges || [], contingency: x.contingency || [], costs: x.costs || null, currency: cur,
+      plan: lists,
+    },
+    _warnings: [],
+  };
+  // A fluid-loss limit written high to low ("3.0-1.8") tightens through the interval (see above).
+  for (const k of ['api_fl', 'hthp_fl']) {
+    const m = String(rec[k] || '').match(/^([\d.]+)-([\d.]+)$/);
+    if (m && Number(m[1]) > Number(m[2])) { rec[k] = `<${m[1]}`; rec.guidelines = [rec.guidelines, `${k === 'api_fl' ? 'API' : 'HTHP'} fluid loss ${m[1]} reducing to ${m[2]} mL through the interval`].filter(Boolean).join('\n'); }
+  }
+  const missing = (x.lithology ? x.lithology.tops : []).filter((t) => t.md === null).map((t) => t.name);
+  const bits = [
+    `${Object.keys(v).length} properties`,
+    x.lithology ? `${x.lithology.tops.length} formation tops, ${x.lithology.risks.length} risks` : null,
+    pr.products ? `${pr.products.length} products${pr.total_products_cost !== null && pr.total_products_cost !== undefined ? ` (${pr.total_products_cost.toLocaleString('en-US')} ${cur || ''})`.replace(' )', ')') : ''}` : null,
+    x.contingency && x.contingency.length ? `${x.contingency.length} contingency chemicals` : null,
+    main ? `${main.items.length} treatment instructions` : null,
+  ].filter(Boolean);
+  notes.push(`${grp.title}: ${bits.join(', ')} (${grp.pages.map((q) => q.block.name).join(', ')}).${missing.length ? ` No MD given for ${missing.join(', ')} ("###" in the document).` : ''}`);
+  if (/qt\/sec/i.test(props.units.fv || '')) rec.fvNote = true;
+  return rec;
 }
 
 // Unit row under a properties header: the line right below the header, read in the same columns.
@@ -486,7 +572,22 @@ function mudprogSheet(x) {
   const cv = (v, from) => round(toUnit(v, from, u));
   const rows = x.intervals.map((r) => [r.hole_section, r.mud_system, cv(r.start, r.depthUnit), cv(r.end, r.depthUnit), r.mw_min, r.mw_max, r.pv, r.yp, r.gel10s, r.gel10m,
     r.api_fl, r.hthp_fl, r.es, r.owr, r.calcium, r.chloride, r.solids, r.guidelines]);
-  return { name: 'Read from document: mud programme intervals', rows: [headers, ...rows], extracted: true };
+  // Documents laid out per interval page give more: TVD, inclination, casing, WBM / OBM properties,
+  // treatments, contingency chemicals, risks and mitigations, plus tables kept with each interval.
+  const full = x.intervals.some((r) => r.details);
+  const sheet = { name: 'Read from document: mud programme intervals', rows: [headers, ...rows], extracted: true };
+  if (!full) return sheet;
+  const unitOf = (k, dflt) => x.intervals.map((r) => (r.units || {})[k]).find(Boolean) || dflt;
+  const pct = (t) => (/%/.test(t || '') ? '%' : '%');
+  headers.push(`TVD (${u})`, 'Max Inclination', 'Casing Size', 'Funnel Viscosity (s/qt)', `MBT (${unitOf('mbt', 'ppb')})`, 'pH', `LGS (${pct(unitOf('lgs'))})`,
+    `Water Phase Salinity (${/ppm/i.test(unitOf('wps', '')) ? 'ppm' : 'mg/L'})`, `Excess Lime (${unitOf('excess_lime', 'ppb')})`, `KCl (${pct(unitOf('kcl'))})`,
+    'Recommended Chemical Treatments', 'Contingency Treatments', 'Potential Risks', 'Mitigations');
+  x.intervals.forEach((r, i) => rows[i].push(cv(r.tvd, r.depthUnit), r.max_inc, r.casing_size, r.fv, r.mbt, r.ph, r.lgs, r.wps, r.excess_lime, r.kcl,
+    r.recommended, r.contingency, r.risks, r.mitigations));
+  sheet.rows = [headers, ...rows];
+  // Sheet row index (header is row 0) → tables kept with that interval.
+  sheet.intervalDetails = Object.fromEntries(x.intervals.map((r, i) => [i + 1, r.details ? { products: r.products, details: r.details } : null]).filter(([, d]) => d));
+  return sheet;
 }
 
 // ---------- entry points used by the import specs ----------
@@ -536,7 +637,9 @@ function formationsForImport(doc) {
 function mudprogForImport(doc) {
   const x = extractMudProgramme(doc);
   if (!x || !x.intervals.length) return { sheets: [], notes: ['No hole interval headings (for example 12¼" Hole Interval - OBM) found.'] };
-  return { sheets: [mudprogSheet(x)], notes: x.notes };
+  const notes = [...x.notes];
+  if (x.intervals.some((r) => r.fvNote)) notes.push('Funnel viscosity is headed "qt/sec" in the document; the values are seconds per quart (s/qt) and are read as such.');
+  return { sheets: [mudprogSheet(x)], notes };
 }
 
 module.exports = { pddpForImport, formationsForImport, mudprogForImport, PROP_TABLE, CASING_TABLE, FORMATION_TABLE, HOLE_TABLE, extractPddp, extractMudProgramme, pddpSheet, formationSheet, mudprogSheet, formationTops, casingProgramme, holeSizes, documentDepthUnit };

@@ -13,6 +13,7 @@ function cellValue(v) {
   if (v instanceof Date) return v;
   if (typeof v === 'object') {
     if ('result' in v) return cellValue(v.result); // formula: use the stored result, never evaluate
+    if ('formula' in v || 'sharedFormula' in v) return null; // formula never calculated in Excel: no value to read
     if (Array.isArray(v.richText)) return v.richText.map((t) => t.text).join('');
     if ('text' in v) return v.text;
     if ('error' in v) return null;
@@ -64,7 +65,7 @@ async function readWorkbook(name, bytes) {
       rows[n - 1] = vals;
     });
     for (let i = 0; i < rows.length; i++) if (!rows[i]) rows[i] = [];
-    return { name: ws.name, rows, spans, covered };
+    return { name: ws.name, rows, spans, covered, hidden: ws.state === 'hidden' };
   });
 }
 

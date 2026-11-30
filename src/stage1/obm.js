@@ -3,7 +3,9 @@
 const { isBlank, num, str } = require('./core');
 
 const REV_COLS = ['mud_system', 'base_oil', 'owr', 'emulsifier', 'wetting_agent', 'lime', 'organophilic_clay', 'rheology_modifier',
-  'fluid_loss_additive', 'brine_type', 'weighting_material', 'mud_weight_kgm3', 'reference_formulation', 'temp_min_c', 'temp_max_c', 'remarks'];
+  'fluid_loss_additive', 'brine_type', 'weighting_material', 'mud_weight_kgm3', 'reference_formulation', 'temp_min_c', 'temp_max_c', 'remarks',
+  'fluid_class', 'contract_type', 'unit_size', 'unit_price', 'currency'];
+const NUM_COLS = ['mud_weight_kgm3', 'temp_min_c', 'temp_max_c', 'unit_price'];
 
 const FIELDS = [
   { key: 'formulation_code', label: 'Formulation ID', required: true, synonyms: ['formulation id', 'formulation code', 'id', 'code', 'recipe id'] },
@@ -26,6 +28,11 @@ const FIELDS = [
   { key: 'temp_min_c', label: 'Temperature Range Minimum', type: 'number', quantity: 'temperature', synonyms: ['temp min', 'min temperature', 'temperature min'] },
   { key: 'temp_max_c', label: 'Temperature Range Maximum', type: 'number', quantity: 'temperature', synonyms: ['temp max', 'max temperature', 'temperature max', 'temperature range', 'bht'] },
   { key: 'remarks', label: 'Remarks', synonyms: ['remarks', 'notes', 'comments'] },
+  { key: 'fluid_class', label: 'Fluid Class', synonyms: ['fluid class', 'mud class', 'whole mud'] },
+  { key: 'contract_type', label: 'Contract Type', synonyms: ['contract', 'contract type'] },
+  { key: 'unit_size', label: 'Unit Size', synonyms: ['unit size', 'price unit', 'per'] },
+  { key: 'unit_price', label: 'Unit Price', type: 'number', min: 0, synonyms: ['unit price', 'price', 'cost', 'rate'] },
+  { key: 'currency', label: 'Currency', synonyms: ['currency', 'curr', 'ccy'] },
 ];
 
 const same = (a, b) => (isBlank(a) && isBlank(b)) || (num(a) !== null && num(b) !== null ? Math.abs(num(a) - num(b)) < 1e-6 : String(a ?? '').trim() === String(b ?? '').trim());
@@ -76,7 +83,7 @@ const methods = {
       if (unchanged) return { formulation_id: form.id, revision_id: latest.id, created: false };
     }
     const no = (latest ? latest.revision_no : 0) + 1;
-    const vals = REV_COLS.map((c) => (['mud_weight_kgm3', 'temp_min_c', 'temp_max_c'].includes(c) ? num(f[c]) : str(f[c])));
+    const vals = REV_COLS.map((c) => (NUM_COLS.includes(c) ? num(f[c]) : c === 'currency' && str(f[c]) ? String(f[c]).trim().toUpperCase() : str(f[c])));
     const revId = this._run(`INSERT INTO obm_formulation_revisions(formulation_id, revision_no, status, source, import_batch_id, ${REV_COLS.join(',')}, created_by, updated_by)
       VALUES (?,?,?,?,?, ${REV_COLS.map(() => '?').join(',')}, ?, ?)`, [form.id, no, 'Draft', source, batchId, ...vals, this._user(), this._user()]);
     const productIds = Object.fromEntries(this._all('SELECT id, lower(name) AS n, lower(code) AS c FROM products').flatMap((p) => [[p.n, p.id], [p.c, p.id]]));
@@ -146,6 +153,10 @@ const importSpecs = {
   obm: {
     title: 'OBM Formulation Master',
     sheetName: 'OBM Formulations',
+    // Whole-mud price lists ("OBM 80/20, MW-11.2 | Whole Mud | 1 bbl | price | contract") are read into
+    // one formulation per mud type and weight, with its price.
+    extract: (doc, sheets) => require('../services/masters').obmForImport(sheets),
+    pdf: false,
     fields: FIELDS,
     keyFields: ['formulation_code', 'product'],
     recordLabel: 'Formulation product line',
@@ -173,7 +184,8 @@ const importSpecs = {
       for (const g of groupRows(rows)) {
         const res = this._writeObm(g, 'imported', ctx.batchId);
         if (res.created) { imported++; created.push(res.revision_id); } else unchanged++;
-        if (ctx.wellId && ctx.options.linkToWell !== false) this._run('INSERT OR IGNORE INTO well_formulations(well_id, revision_id) VALUES (?,?)', [ctx.wellId, res.revision_id]);
+        // A price list holds every mud type and weight; it is not linked to the well as a whole.
+        if (ctx.wellId && ctx.options.linkToWell !== false && !(ctx.sheet && ctx.sheet.extracted)) this._run('INSERT OR IGNORE INTO well_formulations(well_id, revision_id) VALUES (?,?)', [ctx.wellId, res.revision_id]);
       }
       return { imported, updated: 0, unchanged, target_table: 'obm_formulation_revisions', undo: { revisions: created } };
     },

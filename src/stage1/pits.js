@@ -8,11 +8,16 @@ const SHAPES = ['Square', 'Rectangular', 'Horizontal Cylindrical', 'Vertical Cyl
 const PIT_TYPES = ['Active', 'Reserve', 'Suction', 'Settling', 'Sand trap', 'Pill', 'Slug', 'Trip tank', 'Mixing', 'Storage', 'Premix'];
 const STATUSES = ['Active', 'Standby', 'Out of service'];
 const COLS = ['pit_code', 'name', 'pit_type', 'shape', 'length_m', 'width_m', 'height_m', 'diameter_m', 'orientation', 'calc_capacity_m3',
-  'rated_capacity_m3', 'working_capacity_m3', 'dead_volume_m3', 'initial_volume_m3', 'display_unit', 'status'];
+  'rated_capacity_m3', 'working_capacity_m3', 'dead_volume_m3', 'initial_volume_m3', 'display_unit', 'status', 'fluid_type_id', 'color'];
+const HEX = /^#[0-9a-f]{6}$/i;
 
 function prepare(p) {
   if (!SHAPES.includes(p.shape)) throw new Error(`Pit shape must be one of ${SHAPES.join(', ')}.`);
   const r = { ...p, status: p.status || 'Active' };
+  r.fluid_type_id = num(p.fluid_type_id);
+  // A pit's own colour is optional; without one it takes the colour of its fluid type.
+  r.color = p.color && String(p.color).trim() ? String(p.color).trim() : null;
+  if (r.color && !HEX.test(r.color)) throw new Error('Pit colour must be a colour code such as #5c3a1e.');
   for (const k of ['length_m', 'width_m', 'height_m', 'diameter_m', 'rated_capacity_m3', 'working_capacity_m3', 'dead_volume_m3', 'initial_volume_m3']) {
     r[k] = num(p[k]);
     if (r[k] !== null && r[k] < 0) throw new Error(`${k.replace(/_m3?$/, '').replace(/_/g, ' ')} cannot be negative.`);
@@ -31,10 +36,43 @@ function prepare(p) {
 }
 
 const methods = {
+  listFluidTypes({ all = false } = {}) {
+    return this._all(`SELECT id, name, code, color, sort, builtin, active, row_version FROM fluid_types ${all ? '' : 'WHERE active = 1'} ORDER BY sort, name`);
+  },
+  // Colour (and name) of each pit fluid type. Changing a colour recolours every pit of that fluid.
+  saveFluidType(f) {
+    const name = String(f.name || '').trim();
+    if (!name) throw new Error('Fluid type name is required.');
+    const color = String(f.color || '').trim();
+    if (!HEX.test(color)) throw new Error('Colour must be a colour code such as #5c3a1e.');
+    return this._tx(() => {
+      const clash = this._get('SELECT id FROM fluid_types WHERE name = ? AND id IS NOT ?', [name, f.id || null]);
+      if (clash) throw new Error(`Fluid type ${name} already exists.`);
+      let id = f.id;
+      if (id) {
+        const before = this._get('SELECT * FROM fluid_types WHERE id = ?', [id]);
+        if (!before) throw new Error('Fluid type not found.');
+        this._run("UPDATE fluid_types SET name = ?, code = ?, color = ?, active = ?, updated_at = datetime('now','localtime'), updated_by = ?, row_version = row_version + 1 WHERE id = ?",
+          [name, String(f.code || '').trim() || null, color, f.active === false || f.active === 0 ? 0 : 1, this._user(), id]);
+        this._audit({ module: 'pits', action: 'update', entity: 'fluid_types', entity_id: id, details: { name, color: { from: before.color, to: color } } });
+      } else {
+        const sort = (this._scalar('SELECT MAX(sort) FROM fluid_types') ?? -1) + 1;
+        id = this._run('INSERT INTO fluid_types(name, code, color, sort, created_by, updated_by) VALUES (?,?,?,?,?,?)', [name, String(f.code || '').trim() || null, color, sort, this._user(), this._user()]);
+        this._audit({ module: 'pits', action: 'create', entity: 'fluid_types', entity_id: id, details: { name, color } });
+      }
+      return id;
+    });
+  },
   listPits(wellId) {
-    const pits = this._all('SELECT * FROM mud_pits WHERE well_id = ? AND deleted_at IS NULL ORDER BY sort, id', [wellId]).map((p) => ({
-      ...p, capacity_m3: p.rated_capacity_m3 ?? p.calc_capacity_m3, capacity_basis: p.rated_capacity_m3 !== null ? 'manufacturer' : 'calculated',
-    }));
+    const types = this.listFluidTypes({ all: true });
+    const byId = new Map(types.map((t) => [t.id, t]));
+    const pits = this._all('SELECT * FROM mud_pits WHERE well_id = ? AND deleted_at IS NULL ORDER BY sort, id', [wellId]).map((p) => {
+      const ft = byId.get(p.fluid_type_id) || null;
+      return {
+        ...p, capacity_m3: p.rated_capacity_m3 ?? p.calc_capacity_m3, capacity_basis: p.rated_capacity_m3 !== null ? 'manufacturer' : 'calculated',
+        fluid_type: ft ? ft.name : null, fluid_code: ft ? ft.code : null, display_color: p.color || (ft ? ft.color : null),
+      };
+    });
     const sum = (k, f = () => true) => pits.filter(f).reduce((a, p) => a + (Number(p[k]) || 0), 0);
     const inUse = (p) => p.status !== 'Out of service';
     return {
@@ -52,7 +90,8 @@ const methods = {
         usable_volume_m3: pits.filter(inUse).reduce((a, p) => a + Math.max(0, (Number(p.initial_volume_m3) || 0) - (Number(p.dead_volume_m3) || 0)), 0),
         active_system_m3: sum('initial_volume_m3', (p) => inUse(p) && p.pit_type === 'Active'),
       },
-      options: { shapes: SHAPES, types: PIT_TYPES, statuses: STATUSES },
+      options: { shapes: SHAPES, types: PIT_TYPES, statuses: STATUSES, fluids: types.filter((t) => t.active) },
+      fluid_types: types,
       next_code: eq.nextCode(this, 'mud_pits', 'pit_code', wellId, 'PIT'),
     };
   },
@@ -64,5 +103,5 @@ const methods = {
   previewPitCapacity(p) { return pitCapacity(p); },
 };
 
-const perms = { listPits: 'read', savePit: 'edit', deletePit: 'edit', reorderPits: 'edit', previewPitCapacity: 'read' };
+const perms = { listFluidTypes: 'read', saveFluidType: 'edit', listPits: 'read', savePit: 'edit', deletePit: 'edit', reorderPits: 'edit', previewPitCapacity: 'read' };
 module.exports = { methods, perms, SHAPES };

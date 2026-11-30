@@ -19,8 +19,14 @@ function pitFields(o) {
     { k: 'working_capacity_m3', label: 'Working capacity', type: 'number', q: 'volume' }, { k: 'dead_volume_m3', label: 'Dead volume', type: 'number', q: 'volume' },
     { k: 'initial_volume_m3', label: 'Initial volume', type: 'number', q: 'volume' },
     { k: 'status', label: 'Status', type: 'select', options: o.statuses, req: true },
+    { k: 'fluid_type_id', label: 'Fluid type', type: 'select', options: (o.fluids || []).map((t) => [t.id, t.name]), help: 'Sets the pit colour. Change the colours under Fluid colours.' },
+    { k: 'own_color', label: 'Use its own colour', type: 'check' },
+    { k: 'color', label: 'Pit colour', type: 'color' },
   ];
 }
+const DEFAULT_PIT_COLOR = '#9ab8b0';
+// Colour shown for a pit: its own colour, otherwise its fluid type's colour.
+const pitColor = (p) => p.display_color || DEFAULT_PIT_COLOR;
 const SHAPE_DIMS = { Square: ['length_m', 'width_m', 'height_m'], Rectangular: ['length_m', 'width_m', 'height_m'], 'Vertical Cylindrical': ['diameter_m', 'height_m'], 'Horizontal Cylindrical': ['diameter_m', 'length_m'] };
 
 function pitDialog(p, data, reload) {
@@ -28,11 +34,20 @@ function pitDialog(p, data, reload) {
     title: p.id ? `${p.pit_code} · ${p.name}` : 'New mud pit', size: 'medium',
     body: `<div class="formrow" id="pf">${fields(pitFields(data.options), { pit_type: 'Active', shape: 'Rectangular', status: 'Active', pit_code: data.next_code, ...p })}</div>
       <p class="hint" id="pitHint"></p>`,
-    buttons: [{ label: 'Cancel' }, { label: 'Save pit', cls: 'primary', onClick: async (mm) => { await call('savePit', S1.wellId, { ...readFields($('#pf', mm.body)), id: p.id || null, row_version: p.row_version }); toast('Pit saved'); reload(); } }],
+    buttons: [{ label: 'Cancel' }, { label: 'Save pit', cls: 'primary', onClick: async (mm) => {
+      const { own_color: own, ...v } = readFields($('#pf', mm.body));
+      await call('savePit', S1.wellId, { ...v, color: own ? v.color : null, id: p.id || null, row_version: p.row_version }); toast('Pit saved'); reload();
+    } }],
   });
   const form = $('#pf', m.body);
+  const fluidColor = () => { const t = (data.options.fluids || []).find((x) => String(x.id) === $('[data-k="fluid_type_id"]', form).value); return t ? t.color : DEFAULT_PIT_COLOR; };
+  $('[data-k="own_color"]', form).checked = !!p.color;
+  $('[data-k="color"]', form).value = p.color || fluidColor();
   const update = async () => {
     const v = readFields(form);
+    const own = $('[data-k="own_color"]', form).checked;
+    if (!own) $('[data-k="color"]', form).value = fluidColor();
+    $('[data-k="color"]', form).disabled = !own;
     const dims = SHAPE_DIMS[v.shape] || [];
     for (const k of ['length_m', 'width_m', 'height_m', 'diameter_m']) $(`[data-field="${k}"]`, form).classList.toggle('hidden', !dims.includes(k));
     if (v.shape === 'Square') { const w = $('[data-k="width_m"]', form); w.value = $('[data-k="length_m"]', form).value; w.disabled = true; } else $('[data-k="width_m"]', form).disabled = false;
@@ -43,6 +58,29 @@ function pitDialog(p, data, reload) {
   form.addEventListener('input', update);
   form.addEventListener('change', update);
   update();
+}
+
+// Colour per fluid type; every pit holding that fluid takes the colour (unless it has its own).
+function fluidColoursDialog(types, reload) {
+  const row = (t) => `<tr data-id="${t.id || ''}"><td><input data-f="name" value="${esc(t.name || '')}" placeholder="Fluid type"></td>
+    <td><input data-f="code" value="${esc(t.code || '')}" style="width:70px" placeholder="Code"></td>
+    <td><input data-f="color" type="color" value="${esc(t.color || DEFAULT_PIT_COLOR)}" style="width:60px;padding:0"></td>
+    <td><input data-f="active" type="checkbox" style="width:auto" ${t.active === 0 ? '' : 'checked'}></td></tr>`;
+  const m = openModal({
+    title: 'Fluid colours', size: 'medium',
+    body: `<p class="hint">Pick the colour for each fluid type. Pits take the colour of the fluid they hold.</p>
+      <table class="edit compact" id="ftab"><thead><tr><th>Fluid type</th><th>Code</th><th>Colour</th><th>In use</th></tr></thead><tbody>${types.map(row).join('')}</tbody></table>
+      <button class="btn sm" id="ftAdd" style="margin-top:6px">+ Add fluid type</button>`,
+    buttons: [{ label: 'Cancel' }, { label: 'Save colours', cls: 'primary', onClick: async (mm) => {
+      for (const tr of $$('#ftab tbody tr', mm.body)) {
+        const v = Object.fromEntries($$('[data-f]', tr).map((el) => [el.dataset.f, el.type === 'checkbox' ? el.checked : el.value.trim()]));
+        if (!v.name) continue;
+        await call('saveFluidType', { ...v, id: tr.dataset.id ? Number(tr.dataset.id) : null });
+      }
+      toast('Fluid colours saved'); reload();
+    } }],
+  });
+  $('#ftAdd', m.body).onclick = () => $('#ftab tbody', m.body).insertAdjacentHTML('beforeend', row({ color: DEFAULT_PIT_COLOR }));
 }
 
 s1view('s1-pits', async () => {
@@ -57,16 +95,18 @@ s1view('s1-pits', async () => {
       ${kpi('Dead volume', vol(t.dead_volume_m3, 1))}${kpi('Initial volume', vol(t.initial_volume_m3, 1))}${kpi('Usable volume', vol(t.usable_volume_m3, 1), 'initial above dead volume')}
       ${kpi('Available to fill', vol(t.available_volume_m3, 1), 'working minus initial')}${kpi('Active system', vol(t.active_system_m3, 1), 'initial volume in active pits')}</div>
     <div class="panel"><div class="toolbar" style="margin-bottom:4px"><h2 style="margin:0">Pit layout</h2><span class="hint">Drag pits to change their order. Fill shows the initial volume; the dashed line is the dead volume.</span><span class="spacer"></span>
-      ${can('edit') ? '<button class="btn primary" id="addPit">+ Add pit</button>' : ''}</div>
+      ${can('edit') ? '<button class="btn" id="fluidCols">Fluid colours</button><button class="btn primary" id="addPit">+ Add pit</button>' : ''}</div>
+      <div class="legend">${data.fluid_types.filter((t) => t.active).map((t) => `<span><span class="swatch" style="background:${esc(t.color)}"></span>${esc(t.name)}${t.code ? ` (${esc(t.code)})` : ''}</span>`).join('')}</div>
       ${data.pits.length ? `<div class="pitmap" id="pitmap">${data.pits.map((p) => {
     const cap = p.capacity_m3 || 0; const hgt = 40 + 80 * (cap / maxCap); const wid = /Cylindrical/.test(p.shape) ? 70 : 110;
     const fill = cap ? Math.min(100, ((p.initial_volume_m3 || 0) / cap) * 100) : 0; const dead = cap ? Math.min(100, ((p.dead_volume_m3 || 0) / cap) * 100) : 0;
     return `<div class="pit" draggable="${can('edit')}" data-id="${p.id}"><div class="nm">${esc(p.pit_code)} · ${esc(p.name)}</div>
-      <div class="tank" style="height:${hgt}px;width:${wid}px;border-radius:${/Vertical/.test(p.shape) ? '6px' : /Horizontal/.test(p.shape) ? '40px' : '2px'}"><i style="height:${fill}%"></i>${dead ? `<u style="bottom:${dead}%"></u>` : ''}</div>
-      <div class="meta">${esc(p.pit_type)} · ${esc(p.shape)}<br>${vol(cap, 1)} ${p.capacity_basis === 'manufacturer' ? '<span class="tag approved">mfr</span>' : '<span class="tag calculated">calc</span>'}<br>${pill(p.status)}</div></div>`;
+      <div class="tank" style="height:${hgt}px;width:${wid}px;border-radius:${/Vertical/.test(p.shape) ? '6px' : /Horizontal/.test(p.shape) ? '40px' : '2px'}"><i style="height:${fill}%;background:${esc(pitColor(p))}"></i>${dead ? `<u style="bottom:${dead}%"></u>` : ''}</div>
+      <div class="meta"><span class="swatch" style="background:${esc(pitColor(p))}"></span>${esc(p.fluid_type || 'No fluid type')}<br>${esc(p.pit_type)} · ${esc(p.shape)}<br>${vol(cap, 1)} ${p.capacity_basis === 'manufacturer' ? '<span class="tag approved">mfr</span>' : '<span class="tag calculated">calc</span>'}<br>${pill(p.status)}</div></div>`;
   }).join('')}</div>` : '<div class="empty">No pits yet. Add the rig\'s mud pits with their dimensions.</div>'}</div>
     <div class="panel" style="padding:0">${dataTable([
-    { k: 'pit_code', label: 'ID', fmt: (r) => `<b>${esc(r.pit_code)}</b>` }, { k: 'name', label: 'Name' }, { k: 'pit_type', label: 'Type' }, { k: 'shape', label: 'Shape' },
+    { k: 'pit_code', label: 'ID', fmt: (r) => `<b>${esc(r.pit_code)}</b>` }, { k: 'name', label: 'Name' }, { k: 'pit_type', label: 'Type' },
+    { k: 'fluid_type', label: 'Fluid', fmt: (r) => `<span class="swatch" style="background:${esc(pitColor(r))}"></span>${esc(r.fluid_type || '')}${r.color ? ' <span class="muted">(own colour)</span>' : ''}` }, { k: 'shape', label: 'Shape' },
     { k: 'dims', label: `Dimensions (${ul('dimension')})`, fmt: (r) => (SHAPE_DIMS[r.shape] || []).map((k) => `${k[0].toUpperCase()} ${dv(r[k], 'dimension')}`).join(' · ') },
     { k: 'calc_capacity_m3', label: 'Calculated', q: 'volume', cls: 'calcval' }, { k: 'rated_capacity_m3', label: 'Manufacturer', q: 'volume' },
     { k: 'working_capacity_m3', label: 'Working', q: 'volume' }, { k: 'dead_volume_m3', label: 'Dead', q: 'volume' }, { k: 'initial_volume_m3', label: 'Initial', q: 'volume' },
@@ -74,6 +114,7 @@ s1view('s1-pits', async () => {
   ], data.pits, { empty: 'No pits.', rowAttr: (r) => `data-row="${r.id}"`, tools: can('edit') ? (r) => `<button class="btn sm" data-edit="${r.id}">Edit</button><button class="btn sm" data-dup="${r.id}">Duplicate</button><button class="btn sm danger" data-del="${r.id}">Delete</button>` : null })}</div>`;
   const find = (id) => data.pits.find((p) => p.id === Number(id));
   if ($('#addPit')) $('#addPit').onclick = () => pitDialog({}, data, reload);
+  if ($('#fluidCols')) $('#fluidCols').onclick = () => fluidColoursDialog(data.fluid_types, reload);
   $$('[data-edit]').forEach((b) => { b.onclick = () => pitDialog(find(b.dataset.edit), data, reload); });
   $$('.pit').forEach((el) => { el.ondblclick = () => can('edit') && pitDialog(find(el.dataset.id), data, reload); });
   $$('[data-dup]').forEach((b) => { b.onclick = () => { const { id, row_version, ...p } = find(b.dataset.dup); pitDialog({ ...p, pit_code: data.next_code, name: `${p.name} (copy)` }, data, reload); }; });

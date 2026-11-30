@@ -7,7 +7,10 @@ const { checkIntervals, isNum } = require('./rules');
 const COLS = ['hole_section', 'mud_system', 'start_md_m', 'end_md_m', 'mw_min_kgm3', 'mw_max_kgm3', 'pv_min_mpas', 'pv_max_mpas',
   'yp_min_pa', 'yp_max_pa', 'gel10s_min_pa', 'gel10s_max_pa', 'gel10m_min_pa', 'gel10m_max_pa', 'api_fl_max_ml', 'hthp_fl_max_ml',
   'es_min_v', 'owr', 'calcium_min_mgl', 'calcium_max_mgl', 'chloride_min_mgl', 'chloride_max_mgl', 'total_solids_max_pct',
-  'recommended_treatments', 'contingency_treatments', 'operational_guidelines', 'source', 'sort'];
+  'recommended_treatments', 'contingency_treatments', 'operational_guidelines', 'source', 'sort',
+  'tvd_m', 'max_inc_deg', 'casing_size', 'fv_min_sqt', 'fv_max_sqt', 'mbt_min_kgm3', 'mbt_max_kgm3', 'ph_min', 'ph_max', 'lgs_max_pct',
+  'wps_min_mgl', 'wps_max_mgl', 'excess_lime_min_kgm3', 'excess_lime_max_kgm3', 'kcl_min_pct', 'kcl_max_pct', 'potential_risks', 'mitigations',
+  'products_json', 'details_json'];
 
 const FIELDS = [
   { key: 'hole_section', label: 'Hole Section', required: true, synonyms: ['section', 'hole size', 'interval'] },
@@ -30,6 +33,18 @@ const FIELDS = [
   { key: 'recommended_treatments', label: 'Recommended Chemical Treatments', synonyms: ['treatments', 'recommended treatments', 'chemical treatment'] },
   { key: 'contingency_treatments', label: 'Contingency Treatments', synonyms: ['contingency', 'contingency treatment'] },
   { key: 'operational_guidelines', label: 'Operational Guidelines', synonyms: ['guidelines', 'operational guidelines', 'remarks', 'notes'] },
+  { key: 'tvd_m', label: 'TVD', type: 'number', quantity: 'depth', synonyms: ['tvd', 'true vertical depth'] },
+  { key: 'max_inc_deg', label: 'Max Inclination', type: 'number', min: 0, max: 180, synonyms: ['max inc', 'max inclination', 'maximum inclination'] },
+  { key: 'casing_size', label: 'Casing Size', synonyms: ['casing', 'casing size'] },
+  { key: 'fv', label: 'Funnel Viscosity', type: 'range', quantity: 'funnel_viscosity', synonyms: ['fv', 'funnel viscosity', 'marsh funnel'] },
+  { key: 'mbt', label: 'MBT', type: 'range', single: 'max', quantity: 'concentration', synonyms: ['mbt', 'methylene blue'] },
+  { key: 'ph', label: 'pH', type: 'range', synonyms: ['ph'] },
+  { key: 'lgs', label: 'LGS', type: 'range', single: 'max', quantity: 'percent', synonyms: ['lgs', 'low gravity solids'] },
+  { key: 'wps', label: 'Water Phase Salinity', type: 'range', single: 'min', quantity: 'concentration_ion', synonyms: ['wps', 'water phase salinity'] },
+  { key: 'excess_lime', label: 'Excess Lime', type: 'range', single: 'min', quantity: 'concentration', synonyms: ['excess lime', 'ex lime', 'ex. lime'] },
+  { key: 'kcl', label: 'KCl', type: 'range', quantity: 'percent', synonyms: ['kcl', 'kcl %', 'potassium chloride'] },
+  { key: 'potential_risks', label: 'Potential Risks', synonyms: ['risks', 'hazards', 'potential risk', 'potential risks'] },
+  { key: 'mitigations', label: 'Mitigations', synonyms: ['mitigations', 'recommended mitigations'] },
 ];
 
 function flatten(r) {
@@ -42,6 +57,10 @@ function flatten(r) {
     es_min_v: g('es').min, owr: r.owr, calcium_min_mgl: g('calcium').min, calcium_max_mgl: g('calcium').max,
     chloride_min_mgl: g('chloride').min, chloride_max_mgl: g('chloride').max, total_solids_max_pct: g('total_solids').max,
     recommended_treatments: r.recommended_treatments, contingency_treatments: r.contingency_treatments, operational_guidelines: r.operational_guidelines,
+    tvd_m: r.tvd_m, max_inc_deg: r.max_inc_deg, casing_size: r.casing_size, fv_min_sqt: g('fv').min, fv_max_sqt: g('fv').max,
+    mbt_min_kgm3: g('mbt').min, mbt_max_kgm3: g('mbt').max, ph_min: g('ph').min, ph_max: g('ph').max, lgs_max_pct: g('lgs').max,
+    wps_min_mgl: g('wps').min, wps_max_mgl: g('wps').max, excess_lime_min_kgm3: g('excess_lime').min, excess_lime_max_kgm3: g('excess_lime').max,
+    kcl_min_pct: g('kcl').min, kcl_max_pct: g('kcl').max, potential_risks: r.potential_risks, mitigations: r.mitigations,
   };
 }
 
@@ -50,7 +69,9 @@ function writeTreatments(db, programmeId) {
   for (const iv of db._all('SELECT id, recommended_treatments, contingency_treatments FROM mud_programme_intervals WHERE programme_id = ?', [programmeId])) {
     db._run('DELETE FROM mud_programme_treatments WHERE interval_id = ?', [iv.id]);
     for (const [kind, text] of [['Recommended', iv.recommended_treatments], ['Contingency', iv.contingency_treatments]]) {
-      String(text || '').split(/\r?\n|;/).map((x) => x.trim()).filter(Boolean).forEach((d, i) => {
+      // One instruction per line; text typed on one line may separate them with semicolons.
+      const t = String(text || '');
+      t.split(t.includes('\n') ? /\r?\n/ : /;/).map((x) => x.trim()).filter(Boolean).forEach((d, i) => {
         db._run('INSERT INTO mud_programme_treatments(interval_id, kind, description, sort) VALUES (?,?,?,?)', [iv.id, kind, d, i]);
       });
     }
@@ -76,6 +97,9 @@ const methods = {
   currentMudProgramme(wellId) { return this._withTreatments(rev.current.call(this, wellId)); },
   _withTreatments(p) {
     if (!p) return p;
+    for (const r of p.rows) {
+      for (const k of ['products_json', 'details_json']) { try { r[k.replace('_json', '')] = r[k] ? JSON.parse(r[k]) : null; } catch (e) { r[k.replace('_json', '')] = null; } }
+    }
     for (const r of p.rows) r.treatments = this._all('SELECT kind, description FROM mud_programme_treatments WHERE interval_id = ? ORDER BY kind DESC, sort', [r.id]);
     return p;
   },
@@ -133,7 +157,12 @@ const importSpecs = {
     },
     commit(rows, ctx) {
       const id = rev.create.call(this, ctx.wellId, { title: ctx.file, source: 'imported', importBatchId: ctx.batchId, fileId: ctx.fileId });
-      rows.map(flatten).forEach((r, i) => {
+      // Tables read from a programme document (products, volumes, lithology, screens, costs...) for each interval.
+      const extra = (ctx.sheet && ctx.sheet.intervalDetails) || {};
+      rows.forEach((rec, i) => {
+        const r = flatten(rec);
+        const x = extra[rec._index];
+        if (x) { r.products_json = x.products ? JSON.stringify(x.products) : null; r.details_json = JSON.stringify(x.details); }
         this._run(`INSERT INTO mud_programme_intervals(programme_id, ${COLS.join(',')}) VALUES (?, ${COLS.map(() => '?').join(',')})`,
           [id, ...COLS.map((c) => (c === 'sort' ? i : c === 'source' ? 'imported' : r[c] ?? null))]);
       });

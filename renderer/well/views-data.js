@@ -252,16 +252,56 @@ const MP_COLS = [
   { k: 'calcium_min_mgl', label: 'Ca min', q: 'concentration_ion', w: 70 }, { k: 'calcium_max_mgl', label: 'Ca max', q: 'concentration_ion', w: 70 },
   { k: 'chloride_min_mgl', label: 'Cl min', q: 'concentration_ion', w: 70 }, { k: 'chloride_max_mgl', label: 'Cl max', q: 'concentration_ion', w: 70 },
   { k: 'total_solids_max_pct', label: 'Solids max', q: 'percent', w: 60 },
+  { k: 'tvd_m', label: 'TVD', q: 'depth', w: 80 }, { k: 'max_inc_deg', label: 'Max inc (deg)', type: 'number', w: 60 }, { k: 'casing_size', label: 'Casing', w: 70 },
+  { k: 'fv_min_sqt', label: 'FV min', q: 'funnel_viscosity', w: 60 }, { k: 'fv_max_sqt', label: 'FV max', q: 'funnel_viscosity', w: 60 },
+  { k: 'mbt_min_kgm3', label: 'MBT min', q: 'concentration', w: 60 }, { k: 'mbt_max_kgm3', label: 'MBT max', q: 'concentration', w: 60 },
+  { k: 'ph_min', label: 'pH min', type: 'number', w: 50 }, { k: 'ph_max', label: 'pH max', type: 'number', w: 50 },
+  { k: 'lgs_max_pct', label: 'LGS max', q: 'percent', w: 60 },
+  { k: 'wps_min_mgl', label: 'WPS min', q: 'concentration_ion', w: 80 }, { k: 'wps_max_mgl', label: 'WPS max', q: 'concentration_ion', w: 80 },
+  { k: 'excess_lime_min_kgm3', label: 'Excess lime min', q: 'concentration', w: 60 }, { k: 'excess_lime_max_kgm3', label: 'Excess lime max', q: 'concentration', w: 60 },
+  { k: 'kcl_min_pct', label: 'KCl min', q: 'percent', w: 60 }, { k: 'kcl_max_pct', label: 'KCl max', q: 'percent', w: 60 },
   { k: 'recommended_treatments', label: 'Recommended treatments', w: 200 }, { k: 'contingency_treatments', label: 'Contingency treatments', w: 200 },
   { k: 'operational_guidelines', label: 'Operational guidelines', w: 200 },
+  { k: 'potential_risks', label: 'Potential risks', w: 200 }, { k: 'mitigations', label: 'Mitigations', w: 200 },
 ];
+// Tables read from the programme document for each interval, shown as written there (document units).
+function mudprogDetails(rev, el) {
+  const rows = ((rev && rev.rows) || []).filter((r) => r.details || r.products);
+  if (!rows.length) { el.innerHTML = ''; return; }
+  const n = (v, d = 3) => (v === null || v === undefined || v === '' ? '' : typeof v === 'number' ? v.toLocaleString('en-US', { maximumFractionDigits: d }) : esc(v));
+  const tbl = (heads, data) => `<div class="scroll" style="max-height:320px"><table class="data compact"><thead><tr>${heads.map(([h, num]) => `<th class="${num ? 'num' : ''}">${esc(h)}</th>`).join('')}</tr></thead>
+    <tbody>${data.map((r) => `<tr>${r.map((v, i) => `<td class="${heads[i][1] ? 'num' : 'wrap'}">${n(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  const kv = (o) => `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:3px 16px">${Object.entries(o || {}).map(([k, v]) => `<div><span class="muted">${esc(k)}</span> <b>${v === null ? '–' : n(v)}</b></div>`).join('')}</div>`;
+  const sec = (title, body) => (body ? `<h3 style="margin:14px 0 6px">${esc(title)}</h3>${body}` : '');
+  el.innerHTML = `<div class="panel"><h2>Interval details from the programme document</h2><p class="hint">As written in the imported document, in its units. Open an interval to see its tables.</p>
+    ${rows.map((r) => {
+    const d = r.details || {}; const p = r.products || {}; const cur = p.currency || d.currency || '';
+    return `<details style="border-top:1px solid var(--line);padding:8px 0"><summary style="cursor:pointer"><b>${esc(r.hole_section)}</b> · ${esc(r.mud_system || '')}${d.costs && d.costs['Total Section Cost'] != null ? ` <span class="muted">· section cost ${n(d.costs['Total Section Cost'])} ${esc(cur)}</span>` : ''}${d.pages ? ` <span class="muted">(${esc(d.pages.join(', '))})</span>` : ''}</summary>
+      ${sec('Formation tops', d.lithology && d.lithology.tops.length ? tbl([['Formation'], ['Lithology'], [`MD (${d.lithology.unit || ''})`, 1], [`TVD (${d.lithology.unit || ''})`, 1]], d.lithology.tops.map((t) => [t.name, t.lithology, t.md === null ? 'not given' : t.md, t.tvd])) : '')}
+      ${sec('Properties as written', d.properties_as_written ? kv(d.properties_as_written) : '')}
+      ${sec(`Products${cur ? ` (${cur})` : ''}`, p.items && p.items.length ? tbl([['Product'], ['New mud (ppb)', 1], ['Maint. (ppb)', 1], ['Unit size'], ['Unit price', 1], ['Units', 1], ['Total cost', 1]],
+        [...p.items.map((x) => [x.product, x.new_mud_ppb, x.maint_ppb, x.unit_size, x.unit_price, x.units, x.cost]), ...(p.total_cost != null ? [['Total products cost', '', '', '', '', '', p.total_cost]] : [])]) : '')}
+      ${sec('Volume summary (bbl)', d.volume_bbl && Object.keys(d.volume_bbl).length ? kv(d.volume_bbl) : '')}
+      ${sec('Solids control efficiency and dilution', d.solids_control && Object.keys(d.solids_control).length ? kv(d.solids_control) : '')}
+      ${sec('Shaker and mud cleaner screens', d.screens && d.screens.length ? tbl([['Equipment'], ['Screens']], d.screens.map((x) => [x.equipment, x.screens.join(', ')])) : '')}
+      ${sec('Fluid transfers', d.transfers && d.transfers.length ? tbl([['Fluid'], ['Status'], ['Unit'], ['Unit price', 1], ['Quantity (bbl)', 1], ['Cost', 1]], [...d.transfers.map((x) => [x.fluid, x.status, x.unit, x.unit_price, x.qty, x.cost]), ...(d.transfer_cost != null ? [['Total in/out mud cost', '', '', '', '', d.transfer_cost]] : [])]) : '')}
+      ${sec('Offset well challenges', d.offset_challenges && d.offset_challenges.length ? `<ul>${d.offset_challenges.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '')}
+      ${sec('Contingency chemicals', d.contingency && d.contingency.length ? tbl([['Product'], ['Conc. (ppb)', 1], ['Unit size'], ['Function']], d.contingency.map((x) => [x.product, x.conc_ppb, x.unit_size, x.function])) : '')}
+      ${sec(`Section costs${cur ? ` (${cur})` : ''}`, d.costs ? kv(d.costs) : '')}
+      ${(d.plan || []).map((l) => sec(l.title, `<ol style="margin:0;padding-left:20px">${l.items.map((x) => `<li style="margin:2px 0">${esc(x)}</li>`).join('')}</ol>`)).join('')}
+    </details>`;
+  }).join('')}</div>`;
+}
 const MP_CFG = {
   view: 's1-mudprog', title: 'Approved mud programme', crumb: 'Well management · Step 5', module: 'mudprog', rowsTitle: 'Intervals',
   api: { list: 'listMudProgrammeRevisions', get: 'getMudProgramme', current: 'currentMudProgramme', create: 'createMudProgrammeRevision', save: 'saveMudProgrammeIntervals', approve: 'approveMudProgramme', del: 'deleteMudProgrammeDraft' },
   cols: MP_COLS,
   newRow: (rows = []) => { const last = rows[rows.length - 1]; return { source: 'manual', start_md_m: last ? last.end_md_m : 0, mud_system: last ? last.mud_system : null }; },
   intro: 'Ranges such as 18-24, &lt;4 or &gt;500 are read from the file into minimum and maximum values. Treatments are split into separate instructions. Separate several treatments with a semicolon.',
-  below: async (rev, el) => {
+  below: async (rev, el0) => {
+    el0.innerHTML = '<div id="mpDet"></div><div id="mpCmp"></div>';
+    mudprogDetails(rev, $('#mpDet', el0));
+    const el = $('#mpCmp', el0);
     const c = await call('compareProgrammes', S1.wellId);
     if (!c.available) { el.innerHTML = `<div class="panel"><h2>Comparison with the drilling programme</h2><div class="empty">${c.pddp ? 'Add the mud programme to compare.' : 'Import the drilling programme (PDDP) to compare it with the mud programme.'}</div></div>`; return; }
     el.innerHTML = `<div class="panel"><h2>Comparison with the drilling programme</h2><p class="hint">PDDP revision ${c.pddp.revision_no} (${esc(c.pddp.status)}) against mud programme revision ${c.mudprog.revision_no} (${esc(c.mudprog.status)}). Read-only: neither side is changed.</p>
@@ -278,6 +318,10 @@ const SV_COLS = [
   { k: 'md_m', label: 'MD', q: 'depth', w: 80 }, { k: 'inc_deg', label: 'Inc (deg)', type: 'number', w: 70 }, { k: 'azi_deg', label: 'Azi (deg)', type: 'number', w: 70 },
   { k: 'tvd_m', label: 'TVD', q: 'depth', w: 80 }, { k: 'northing_m', label: 'N', q: 'depth', w: 80 }, { k: 'easting_m', label: 'E', q: 'depth', w: 80 },
   { k: 'vs_m', label: 'VS', q: 'depth', w: 80 }, { k: 'dls_deg30m', label: 'DLS', q: 'dogleg', w: 60 },
+  { k: 'tvdss_m', label: 'TVDSS', q: 'depth', w: 80 }, { k: 'toolface_deg', label: 'Toolface (deg)', type: 'number', w: 60 },
+  { k: 'grid_east_m', label: 'Grid E', q: 'depth', w: 90 }, { k: 'grid_north_m', label: 'Grid N', q: 'depth', w: 90 },
+  { k: 'latitude', label: 'Latitude', w: 120 }, { k: 'longitude', label: 'Longitude', w: 120 },
+  { k: 'comment', label: 'Comments', w: 160 },
   { k: 'tvd_calc_m', label: 'TVD', q: 'depth', calc: true }, { k: 'northing_calc_m', label: 'N', q: 'depth', calc: true },
   { k: 'easting_calc_m', label: 'E', q: 'depth', calc: true }, { k: 'vs_calc_m', label: 'VS', q: 'depth', calc: true },
   { k: 'dls_calc_deg30m', label: 'DLS', q: 'dogleg', calc: true }, { k: 'build_calc_deg30m', label: 'Build', q: 'dogleg', calc: true },
@@ -304,8 +348,27 @@ const SV_CFG = {
       ${xyPlot({ title: 'Dogleg severity', xLabel: `DLS (${ul('dogleg')})`, yLabel: `MD (${du})`, invertY: true, series: [{ name: 'Calculated', color: '#0f6b5c', pts: r.map((x) => [g(x.dls_calc_deg30m), d(x.md_m)]) }, ...(r.some((x) => !blank(x.dls_deg30m)) ? [{ name: 'Imported', color: '#c2410c', dash: true, pts: r.map((x) => [g(x.dls_deg30m), d(x.md_m)]) }] : [])] })}
     </div>`;
   },
-  below: (rev, el) => naPanel('survey', el, 'a vertical well with no directional plan'),
+  below: async (rev, el) => {
+    el.innerHTML = '<div id="svMeta"></div><div id="svNa"></div>';
+    surveyDetails(rev, $('#svMeta', el));
+    await naPanel('survey', $('#svNa', el), 'a vertical well with no directional plan');
+  },
 };
+// Report details read with an imported wellpath report: header values (operator, datum, magnetic model...)
+// and its tables (location, hole and casing sections, targets, survey programme). Shown as imported.
+function surveyDetails(rev, el) {
+  const meta = rev && rev.meta;
+  if (!meta || (!(meta.info || []).length && !Object.keys(meta.tables || {}).length)) { el.innerHTML = ''; return; }
+  const cell = (v) => (typeof v === 'number' ? v.toLocaleString('en-US', { maximumFractionDigits: 6 }) : esc(v ?? ''));
+  const table = (name, rows) => {
+    const cols = [...new Set(rows.flatMap((r) => Object.keys(r)))];
+    return `<h3 style="margin:14px 0 6px">${esc(name)}</h3><div class="scroll" style="max-height:260px"><table class="data compact"><thead><tr>${cols.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map((r) => `<tr>${cols.map((c) => `<td class="${typeof r[c] === 'number' ? 'num' : ''}">${cell(r[c])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  };
+  el.innerHTML = `<div class="panel"><h2>Wellpath report details</h2><p class="hint">As given in the imported file${meta.section_azimuth_deg != null ? `. Its vertical section azimuth (${cell(meta.section_azimuth_deg)}°) is used for the vertical section` : ''}.</p>
+    ${(meta.info || []).length ? `<div class="kv" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:4px 18px">${meta.info.map(([k, v]) => `<div><span class="muted">${esc(k)}</span> <b>${cell(v)}</b></div>`).join('')}</div>` : ''}
+    ${Object.entries(meta.tables || {}).filter(([, rows]) => rows.length).map(([n, rows]) => table(n, rows)).join('')}</div>`;
+}
 s1view('s1-survey', (id) => revisionPage(SV_CFG, id), 's1-survey');
 
 // ---------- 10. Formations ----------

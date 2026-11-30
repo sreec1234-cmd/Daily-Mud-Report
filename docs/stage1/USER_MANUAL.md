@@ -38,12 +38,12 @@ the status of each and the overall completion.
 | Step | Screen | What you do |
 |---|---|---|
 | 1 | New well / well form | Well name, rig, client, contractor, field, location, country, type, onshore/offshore, spud date, planned TD, status, engineer, unit system |
-| 2 | Master inventory | Import the product list from Excel, or add products by hand; assign the products used on this well and set well prices |
-| 3 | OBM formulations | Import formulations, approve them, and tick the ones used on this well (or mark not applicable for a water-based well) |
+| 2 | Master inventory | Import the product list from Excel (the template or your own product master list), or add products by hand; assign the products used on this well and set well prices |
+| 3 | OBM formulations | Import formulations or the whole-mud price list, approve them, and tick the ones used on this well (or mark not applicable for a water-based well) |
 | 4 | Drilling programme (PDDP) | Import the PDDP or two-phase programme, check the schematic, approve the revision |
 | 5 | Approved mud programme | Import the mud programme, check the comparison with the PDDP, approve the revision |
 | 6 | Directional survey | Import the planned survey, check the plots, approve (or mark not applicable for a vertical well) |
-| 7 | Mud pits | Add each pit with its shape and dimensions; capacity is calculated |
+| 7 | Mud pits | Add each pit with its shape, dimensions and fluid type; capacity is calculated and the pit is drawn in its fluid's colour |
 | 8 | Mud pumps | Add each pump with liner, stroke and efficiencies; displacement and flow are calculated |
 | 9 | Solids control | Shale shakers (at most 10) with their screens, plus mud cleaners, desanders, desilters, degassers, centrifuges and mud coolers |
 | 10 | Formation database | Extract formations from the PDDP, import formation tops, or type them in; approve |
@@ -96,7 +96,14 @@ it is a PDF or a workbook laid out like the printed programme:
   continue on the next page are joined. A workbook with several programmes (for example pilot and horizontal) gives
   one choice per sheet in **Table or page**.
 - **Mud programme**: each interval heading (for example `12¼" Hole Interval - OBM 95/5`) with its properties table
-  (MW, PV, YP, gels, API and HTHP fluid loss, ES, OWR, chlorides, calcium, pH, MBT, LGS and others).
+  (MW, PV, YP, gels, API and HTHP fluid loss, ES, OWR, chlorides, calcium, pH, MBT, LGS and others). An interval
+  printed over two pages is one interval. When the programme is laid out one interval per page (interval summary,
+  lithology tops with risks and mitigations, drilling fluid properties, products, volume summary, fluid transfers,
+  shaker screens, contingency chemicals, section costs and the recommended treatment plan), every one of these is
+  read: from / to / TVD / maximum inclination / casing, funnel viscosity, MBT, pH, LGS, water phase salinity (220K
+  is 220,000), excess lime and KCl in their own columns, each treatment instruction as its own row, and the tables
+  kept with the interval under **Interval details from the programme document**. A formation top written `###`
+  has no MD and is pointed out.
 - **Formations**: the formation tops table of a PDDP or mud programme.
 
 Step 2 then shows **Read from the PDF** (or **Read from the workbook**) with what was found, and the table that was
@@ -110,7 +117,31 @@ Things to check before approving:
 - Wrapped names are joined from the lines around them; check long formation names.
 - A scanned PDF (a picture of the pages, with no text) cannot be read. The program says so; import the Excel
   version or type the data in.
-- Other modules (inventory, OBM, survey) import from Excel only.
+- Other modules (inventory, OBM, survey, engineers) import from Excel only (`.xlsx`, `.xlsm` or `.csv`).
+
+### Master lists kept in your own layout
+
+The inventory, OBM, survey and engineers imports also read the lists as you keep them, not only the template.
+Step 2 then offers **Read from workbook** first, already mapped; the original sheets stay available.
+
+- **Product master list**: products without codes get a code made from the name (for example `MAXWET-XL`). A
+  product already in the master list with the same name is updated, not added again. "Unit" and "Size" headers
+  merged over two columns are split into unit of measurement (Drum, Sack, B/Bag) and pack size (55 Gal, 25 KG).
+  The currency is taken from the price header ("Price KWD"). An SG of `--` is left blank and listed for you.
+- **OBM / whole-mud price list**: each row ("OBM 80/20 CaCO3, MW-7.4 | Whole Mud | 1 bbl | price | contract")
+  becomes one formulation with its mud system, oil/water ratio, weighting material, mud weight, fluid class,
+  unit size, unit price and contract. The ID is made from contract, type and mud weight (for example
+  `DEV-OBM-80/20-CACO3-MW7.4`) so a new price list updates the same formulations. A price list is not ticked
+  for the well as a whole; tick the mud types you use.
+- **Planned wellpath report** (planning software export): the station table is found under the report header,
+  with its units from the row under the headers (`[ft]`, `[°/100ft]`). TVDSS, grid coordinates, latitude and
+  longitude, toolface and comments are kept. Two stations at the same depth (a casing point and a KOP marker)
+  become one, keeping both comments. The section azimuth is set on the survey, and the report header (operator,
+  datum, magnetic model...) and its tables (location, hole and casing sections, targets, survey programme) are
+  shown under **Wellpath report details**.
+- **Engineers roster**: the employee sheet (even when hidden) is read: employee ID, name, position, work location,
+  company, email, phone, nationality. People listed on a visible monthly roster but missing from the employee sheet
+  are named in the notes.
 
 Ranges in the mud programme can be written as `18-24`, `<4`, `>500`, `max 4` or a single value.
 `N/C` (no control) and `N/A` are read as no limit.
@@ -142,9 +173,20 @@ the formations listed against each hole section and warns that the depths need c
 into a draft for you to complete. Missing bases are taken from the next formation's top. Lithology colours
 and patterns can be changed with **Edit lithologies**.
 
+## Engineers
+
+**Well management → Engineers** lists the drilling fluids engineers and supervisors by employee ID: search,
+add, edit, deactivate (an engineer on a well is never deleted). **Import from Excel** reads the template or your
+roster workbook (see above); a second import updates people by employee ID, and blank cells keep what is there.
+The well form's engineer box offers the active engineers with their ID and position. A new engineer with an
+employee ID or name already in the list is refused.
+
 ## Equipment
 
-**Pits.** Shapes: square, rectangular, vertical cylinder, horizontal cylinder. The form shows only the
+**Pits.** Shapes: square, rectangular, vertical cylinder, horizontal cylinder. Each pit has a fluid type and is
+drawn in its colour: Oil Based Mud dark brown, Synthetic Based Mud light brown, Water Based Mud light yellow and
+Completion Fluid light blue. **Fluid colours** changes these colours (every pit of that fluid follows) and adds
+fluid types such as brine. **Use its own colour** gives one pit a colour of its own. The form shows only the
 dimensions the shape needs and calculates the capacity as you type. A manufacturer capacity, when given,
 is used instead. Drag pits in the layout to change their order. The totals show system, working, dead,
 initial, usable and available volumes.

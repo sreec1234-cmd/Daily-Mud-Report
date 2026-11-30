@@ -201,3 +201,38 @@ with a reason.
 rates, products, formulations, the approved programmes, survey, formations and all equipment, in canonical units.
 `wellGeometry` and `pumpSpecifications` give the daily report what it needs for hole volumes and pump output.
 The approval snapshot stored in `config_revisions` is this same document.
+
+
+## Schema version 3: pit colours, engineers, master lists in their own layout
+
+Upgrade from version 2 (`migrateV3`, in one transaction after the file is backed up):
+
+- `fluid_types` (name, code, colour, active) seeded with OBM `#5c3a1e`, SBM `#c49a6c`, WBM `#fff3a3`,
+  Completion Fluid `#add8e6`; `mud_pits.fluid_type_id` and `mud_pits.color` (own colour). `listPits` returns
+  `display_color` = the pit's own colour, else its fluid's colour.
+- `personnel` gains `employee_id` (unique when given), `work_location`, `nationality`, `notes`, `import_batch_id`.
+  Module `src/stage1/engineers.js`: `listEngineers`, `saveEngineer`, `setEngineerActive`, import spec `engineers`
+  (matched by employee ID, then name; undo deletes added people not used on a well and restores updated ones).
+- `directional_surveys.metadata` (report header values and tables, JSON, copied to a new revision with the rows);
+  `survey_stations` gains `tvdss_m`, `toolface_deg`, `grid_east_m`, `grid_north_m`, `latitude`, `longitude`, `comment`.
+- `mud_programme_intervals` gains `tvd_m`, `max_inc_deg`, `casing_size`, `fv_min/max_sqt`, `mbt_min/max_kgm3`,
+  `ph_min/max`, `lgs_max_pct`, `wps_min/max_mgl`, `excess_lime_min/max_kgm3`, `kcl_min/max_pct`, `potential_risks`,
+  `mitigations`, `products_json`, `details_json`.
+- `obm_formulation_revisions` gains `fluid_class`, `contract_type`, `unit_size`, `unit_price`, `currency`.
+- New unit quantity `funnel_viscosity` in s/qt only (Marsh funnel time is for one quart; times for another volume
+  are not proportional, so no conversion is offered).
+
+Readers for lists kept in their own layout are in `src/services/masters.js` (`engineersForImport`,
+`productsForImport`, `obmForImport`, `surveyForImport`). Each returns sheets headed with the module's own field
+labels and units, so mapping, unit conversion, validation, correction, commit and undo are the import engine's
+usual steps; payloads (generated product codes, survey report details) ride on the sheet object to `commit`.
+A sheet already laid out as the template is left to the normal mapping. `spec.pdf === false` marks a module with
+a reader as Excel only. `readWorkbook` reports hidden sheets.
+
+`src/services/mudprog-pages.js` reads a mud programme laid out one interval per page. Sections are found by their
+headings; columns by header positions (overlap, else nearest centre, right edge for numbers, left edge for text),
+so it does not depend on page coordinates. Values written over several lines are joined ("220K-" + "240K",
+"6-15/" + "8-25"). The properties header is found from its units row when the section heading is missing from
+the page text. Two pages with the same heading are one interval; each section is taken from the first page that
+has it, and the treatment plan from all pages. Treatment instructions are stored one per line
+(`mud_programme_treatments`); text typed on one line may still separate them with semicolons.

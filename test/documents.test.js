@@ -184,7 +184,7 @@ test('mud programme PDF: one row per hole interval, wrapped values, units line, 
   const [a, b] = x.intervals;
   assert.deepStrictEqual([a.hole_section, a.mud_system, a.start, a.end, a.mw_min, a.mw_max], ['28" hole', 'Gel Polymer Mud', 1456, 7124, 8.9, 9.5]);
   assert.deepStrictEqual([a.pv, a.yp, a.gel10s, a.gel10m, a.api_fl], ['N/C', '28-35', '7-10', '10-15', '<20']);
-  assert.match(a.guidelines, /pH 9\.5-10\.5/);
+  assert.strictEqual(a.ph, '9.5-10.5', 'pH has its own column');
   assert.deepStrictEqual([b.mw_min, b.mw_max, b.pv, b.gel10s, b.gel10m, b.owr, b.es], [10.5, 17, '15-50', '8-20', '12-30', null, '>=800']);
   assert.strictEqual(b.hthp_fl, '<3.0');
   assert.match(b.guidelines, /HTHP fluid loss 3\.0 reducing to 1\.8/);

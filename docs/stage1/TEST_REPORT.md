@@ -1,6 +1,6 @@
 # Stage 1 test report
 
-Run on 29 November 2026, Node 22, Linux; Chromium (Playwright) for the screen test.
+Run on 30 November 2026, Node 22, Linux; Chromium (Playwright) for the screen test.
 
 ## How to run
 
@@ -16,7 +16,7 @@ is not needed to run the program.
 
 | Suite | Result |
 |---|---|
-| `npm test` | 26 tests, 26 pass (9 existing daily-reporting tests unchanged, 12 Stage 1 tests, 5 document import tests) |
+| `npm test` | 32 tests, 32 pass (9 existing daily-reporting tests unchanged, 12 Stage 1 tests, 5 document import tests, 6 master list and pit colour tests) |
 | `npm run test:ui` | Full workflow passes, no browser errors |
 
 ## What the tests cover
@@ -56,6 +56,25 @@ The readers were also run on nine real programmes supplied for the project (five
 mud programme PDF and one scanned PDDP). These files are not stored in the repository. Every text PDDP and both
 workbooks imported with no rejected rows (3 to 7 sections, 9 to 40 formations); the mud programme gave 7 intervals and
 26 formation tops; the scanned PDF was refused with the message.
+
+**Pit colours and master lists in their own layout (test/masters.test.js)**, with synthetic workbooks and PDFs:
+
+| Test | Checks |
+|---|---|
+| Pit colours | Default colours (OBM #5c3a1e, SBM #c49a6c, WBM #fff3a3, completion #add8e6); a pit takes its fluid's colour; changing the fluid colour recolours its pits but not a pit with its own colour; bad colour codes refused; a new fluid type added |
+| Engineers | Roster workbook with a hidden employee sheet and a visible monthly sheet: the employee sheet is read, names cleaned, IDs kept as text, people only on the monthly sheet named in the notes; the well form lists them with ID; a duplicate employee ID refused; second import updates by ID; deactivate; both imports undone |
+| Product list | No codes, "Unit" and "Size" merged over two columns, "Price KWD", SG `--`: codes made from names, unit and pack size split, currency KWD, missing SG listed; a second import updates by name |
+| OBM price list | "OBM 80/20 CaCO3, MW-7.4": ID from contract, type and weight; mud weight in canonical units; OWR, weighting material, fluid class, unit size, price and contract stored |
+| Wellpath report | Header values, a targets table with a units row, station units row, duplicate station joined with both comments, TVDSS, section azimuth set; report details copied to a new revision |
+| Mud programme by interval page | Interval summary, lithology with a `###` MD, risks and mitigations over wrapped lines, properties with a missing-heading fallback and values over three lines (220K-/240K, 6-15/7-25), products with new-mud and maintenance columns, volume summary, solids control, screens, transfers, contingency in two halves, section costs, bulleted plan; imported: WPS 220,000-240,000 mg/L, excess lime in kg/m³, products and details kept, one treatment row per instruction |
+
+The readers were run on the five files supplied on 30 November 2026 (not stored in the repository): the wellpath
+report gave 143 stations (5 duplicates joined), section azimuth 144.565° and 31 header values with four tables;
+the product master list 99 products (one product listed twice is flagged as a duplicate); the OBM master 984 mud
+types with price and contract; the engineers workbook 40 engineers from its hidden employee sheet (one more person
+on the monthly sheet named); the mud programme PDF 5 intervals with every table, no rejected rows. The earlier mud
+programme still gives 7 intervals, now with the same detail. A version 2 database opened with this version is
+backed up and upgraded to version 3 with its data intact.
 
 **Screens (test/ui/workflow.js)**, in a real browser against a new database:
 

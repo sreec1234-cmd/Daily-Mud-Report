@@ -952,3 +952,15 @@ Generated from a freshly migrated database.
 | updated_by | TEXT |  |
 | row_version | INTEGER | required, default 1 |
 
+
+## Version 3 additions
+
+| Table | Columns added |
+|---|---|
+| fluid_types (new) | id, name (unique, any case), code, color (`#rrggbb`), sort, builtin, active, created/updated by and at, row_version |
+| mud_pits | fluid_type_id → fluid_types.id, color (the pit's own colour, else its fluid's colour is shown) |
+| personnel | employee_id (unique when given), work_location, nationality, notes, import_batch_id → import_batches.id |
+| directional_surveys | metadata (JSON: report header values, report tables, section azimuth) |
+| survey_stations | tvdss_m, toolface_deg, grid_east_m, grid_north_m, latitude, longitude, comment |
+| mud_programme_intervals | tvd_m, max_inc_deg, casing_size, fv_min_sqt, fv_max_sqt, mbt_min_kgm3, mbt_max_kgm3, ph_min, ph_max, lgs_max_pct, wps_min_mgl, wps_max_mgl, excess_lime_min_kgm3, excess_lime_max_kgm3, kcl_min_pct, kcl_max_pct, potential_risks, mitigations, products_json, details_json |
+| obm_formulation_revisions | fluid_class, contract_type, unit_size, unit_price, currency |
