@@ -16,6 +16,7 @@
       <button data-view="reports" class="nav"><span class="ico">▤</span>Daily reports</button>
       <button data-view="wells" class="nav"><span class="ico">◉</span>Wells (reporting)</button>
       <button data-view="products" class="nav"><span class="ico">▦</span>Product list</button>
+      <button data-view="s2-report" class="nav"><span class="ico">⊥</span>Well geometry &amp; drill string</button>
 
       <div class="group">Well management</div>
       <button data-view="s1-new" class="nav" data-perm="edit"><span class="ico">＋</span>New well</button>
@@ -35,6 +36,11 @@
       <button data-view="s1-currency" class="nav"><span class="ico">¤</span>Currency settings</button>
       <button data-view="s1-validate" class="nav"><span class="ico">✔</span>Validate and approve</button>
 
+      <div class="group">Drill string and BHA</div>
+      <button data-view="s2-bha" class="nav"><span class="ico">▮</span>BHA Master and well BHAs</button>
+      <button data-view="s2-drillstring" class="nav"><span class="ico">≡</span>Drill String Master</button>
+      <button data-view="s2-casing" class="nav"><span class="ico">◫</span>Casing Master</button>
+
       <div class="group">Admin</div>
       <button data-view="s1-users" class="nav" data-perm="admin"><span class="ico">☺</span>Users and roles</button>
       <button data-view="s1-audit" class="nav"><span class="ico">⌛</span>Audit log</button>
@@ -46,6 +52,7 @@
   <main id="main"></main>
   <div id="toast" class="toast hidden"></div>
   <script src="../src/services/units.js"></script>
+  <script src="../src/services/bha.js"></script>
   <script src="well/core.js"></script>
   <script src="well/viz.js"></script>
   <script src="well/import.js"></script>
@@ -54,6 +61,8 @@
   <script src="well/views-data.js"></script>
   <script src="well/views-equipment.js"></script>
   <script src="well/views-settings.js"></script>
+  <script src="well/schematic.js"></script>
+  <script src="well/views-stage2.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

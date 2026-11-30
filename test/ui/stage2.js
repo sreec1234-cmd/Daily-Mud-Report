@@ -1,0 +1,202 @@
+'use strict';
+// End-to-end UI run of Stage 2 in a real browser (Chromium via Playwright), synthetic data only:
+// Casing Master (API sizes) → Drill String Master → BHA tally import → BHA editor → report sections 2.1-2.9
+// → schematic views → PNG and PDF export → validate and save.
+// Usage: node test/ui/stage2.js [screenshotDir]
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const assert = require('assert');
+const ExcelJS = require('exceljs');
+const { chromium } = require('playwright');
+const { start } = require('./harness');
+
+const IN = 25.4; const FT = 0.3048;
+
+async function tally(file) {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('BHA #3');
+  ws.addRow(['BHA No. 3 - 12 1/4" section']);
+  ws.addRow(['No.', 'Description', 'Serial No.', 'OD (in)', 'ID (in)', 'Weight (lb/ft)', 'TJ OD (in)', 'TJ ID (in)', 'Length (ft)', 'Qty']);
+  [
+    [8, '5" Drill Pipe', null, 5, 4.276, 19.5, 6.625, 3.25, 31, 200],
+    [7, '5" HWDP', null, 5, 3, 49.3, 6.5, 3, 31, 15],
+    [6, 'Hydraulic Jar', 'J5', 8, 3, 145, null, null, 32, 1],
+    [5, '8" Drill Collar', null, 8, '2 13/16', 147, null, null, 31, 6],
+    [4, '8" MWD', 'MWD9', 8, '2 13/16', 147, null, null, 31, 1],
+    [3, '12" Non Mag Stabiliser', 'S1', 12, '2 13/16', 150, null, null, 6, 1],
+    [2, '9 5/8" Mud Motor', 'M77', '9 5/8', 3, 210, null, null, 30, 1],
+    [1, '12 1/4" PDC Bit', 'B123', '12 1/4', null, null, null, null, 1.2, 1],
+  ].forEach((r) => ws.addRow(r));
+  fs.writeFileSync(file, Buffer.from(await wb.xlsx.writeBuffer()));
+}
+
+(async () => {
+  const shots = process.argv[2] || null;
+  if (shots) fs.mkdirSync(shots, { recursive: true });
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'muds2-'));
+  const tallyFile = path.join(tmp, 'BHA3.xlsx');
+  await tally(tallyFile);
+
+  const h = await start(path.join(tmp, 'ui.db'));
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
+  page.on('dialog', (d) => d.accept());
+  const shot = async (name) => { if (shots) await page.screenshot({ path: path.join(shots, `${name}.png`) }); };
+  const go = async (v, arg) => { await page.evaluate(([x, a]) => window.go(x, a), [v, arg]); await page.waitForTimeout(500); };
+  const step = (msg) => console.log(`- ${msg}`);
+  const noErrors = (where) => assert.deepEqual(errors, [], `${where}: ${errors.join('\n')}`);
+
+  await page.goto(h.url);
+  await page.fill('input[name=full_name]', 'Site Admin');
+  await page.fill('input[name=username]', 'admin');
+  await page.fill('input[name=password]', 'secret1');
+  await page.fill('input[name=password2]', 'secret1');
+  await page.click('form.login button');
+  await page.waitForSelector('#userbox b');
+
+  // Seed a well, its programme hole sizes are not needed; reports are made through the API.
+  const db = h.db;
+  const wellId = db.saveWellMaster({
+    name: 'KW-0401', well_number: '401', rig_name: 'Rig 4', client_name: 'Operator A', contractor_name: 'Drill Co', field: 'Field A', location: 'Block 1',
+    country: 'Kuwait', contract_ref: 'C-1', well_type: 'Development', environment: 'Onshore', planned_spud_date: '2027-03-01', planned_td_m: 3000, status: 'Planned', engineer_name: 'Test Engineer',
+  });
+  db.saveReport({ well_id: wellId, report_no: 1, report_date: '2027-03-05', md: 1500 / FT });
+  const r2 = db.saveReport({ well_id: wellId, report_no: 2, report_date: '2027-03-06', md: 1650 / FT });
+
+  // 1. Casing Master with the API 5CT sizes
+  await go('s2-casing');
+  await page.click('#api');
+  await page.waitForTimeout(500);
+  const casingRows = await page.$$eval('#s2body tbody tr, main tbody tr', (r) => r.length);
+  assert.ok(casingRows >= 27, `casing rows ${casingRows}`);
+  await shot('01-casing-master');
+  step(`Casing Master: ${casingRows} rows after adding API sizes`);
+
+  // 2. Drill String Master: add one component through the form
+  await go('s2-drillstring');
+  await page.click('#newM');
+  await page.waitForSelector('.modal');
+  await shot('02a-drillstring-new');
+  const setField = async (k, v) => {
+    const sel = `.modal [data-k="${k}"]`;
+    const tag = await page.$eval(sel, (el) => el.tagName);
+    if (tag === 'SELECT') await page.selectOption(sel, String(v)); else await page.fill(sel, String(v));
+  };
+  await setField('component_type', 'Drill pipe');
+  await setField('description', '5" Drill Pipe 19.5 S-135');
+  await setField('od_mm', '5');
+  await setField('id_mm', '4.276');
+  await setField('weight_kgm', '19.5');
+  await setField('tj_od_mm', '6.625');
+  await setField('tj_id_mm', '3.25');
+  await setField('length_m', '31');
+  await page.click('.modal footer button.primary');
+  await page.waitForTimeout(500);
+  const ds = db.listDrillStringMaster({ search: 'S-135' })[0];
+  assert.ok(ds, 'drill string component saved');
+  assert.ok(Math.abs(ds.od_mm - 127) < 1e-9 && Math.abs(ds.length_m - 31 * FT) < 1e-9, `units converted ${ds.od_mm} ${ds.length_m}`);
+  await shot('02-drillstring-master');
+  step('Drill String Master: component saved in oilfield units, stored canonical');
+  noErrors('masters');
+
+  // 3. BHA import through the import dialog
+  await go('s2-bha');
+  await page.click('#impB');
+  await page.setInputFiles('#fileIn', tallyFile);
+  await page.click('#next2');
+  await page.waitForSelector('#commit:not([disabled])');
+  await shot('03a-bha-import-preview');
+  await page.click('#commit');
+  await page.waitForSelector('#fin');
+  const summary = (await page.textContent('.summary')).replace(/\s+/g, ' ');
+  await page.click('#fin');
+  await page.waitForTimeout(500);
+  const bhas = db.listBhas({ wellId });
+  assert.equal(bhas.length, 1, 'one BHA imported');
+  const bha = db.getBha(bhas[0].id);
+  assert.equal(bha.components[0].component_type, 'Bit', 'stored bit first');
+  await shot('03-bha-list');
+  step(`BHA import: ${summary.trim()}`);
+
+  // 4. BHA editor: grid and schematic, then approve
+  await page.click(`tr[data-b="${bha.id}"]`);
+  await page.waitForSelector('.modal #bGrid');
+  await shot('04a-bha-editor');
+  await page.click('.modal [data-bt="sch"]');
+  await page.waitForSelector('.modal #schBox svg');
+  await shot('04b-bha-editor-schematic');
+  await page.click('.modal footer button:has-text("Approve")');
+  await page.waitForTimeout(600);
+  assert.equal(db.getBha(bha.id).status, 'Approved', 'BHA approved from the editor');
+  if (await page.$('.modal')) await page.click('.modal [data-close]');
+  step('BHA editor: grid, schematic, approved');
+  noErrors('bha');
+
+  // 5. Report Stage 2 sections
+  await go('report', { id: r2 });
+  await page.click('#s2');
+  await page.waitForSelector('#s2tabs');
+  await shot('05-s2-2.1');
+  for (const [k] of [['2.2'], ['2.3'], ['2.4'], ['2.5'], ['2.6'], ['2.8'], ['2.9']]) {
+    await page.click(`#s2tabs [data-t="${k}"]`);
+    await page.waitForTimeout(400);
+    await shot(`05-s2-${k}`);
+  }
+  noErrors('report tabs');
+
+  // 2.2: add a casing string from the master
+  await page.click('#s2tabs [data-t="2.2"]');
+  await page.click('#addCas');
+  await page.waitForSelector('.modal');
+  await shot('06a-add-casing');
+  await page.fill('.modal input#cq', '13-3/8" 68');
+  await page.waitForTimeout(400);
+  await page.click('.modal tr[data-pick]');
+  await page.waitForTimeout(300);
+  await page.fill('#s2body [data-ck="shoe_md_m"]', String(1200 / FT));
+  await page.press('#s2body [data-ck="shoe_md_m"]', 'Tab');
+  await page.waitForTimeout(600);
+  await shot('06-casing-added');
+
+  // 2.5: pick the BHA, 2.7 schematic in all views
+  await page.click('#s2tabs [data-t="2.5"]');
+  await page.waitForTimeout(300);
+  const opt = await page.$('#s2body [data-k="bha_id"]');
+  if (opt) await page.selectOption('#s2body [data-k="bha_id"]', String(bha.id));
+  await page.waitForTimeout(600);
+  await shot('07-s2-2.5-bha');
+  await page.click('#s2tabs [data-t="2.7"]');
+  await page.waitForSelector('#schBox svg');
+  for (const v of ['full', 'bha', 'component', 'depth', 'dimension', 'technical']) {
+    await page.click(`[data-v="${v}"]`);
+    await page.waitForSelector('#schBox svg');
+    if (v === 'component') { await page.click('#schBox g.comp[data-i="0"]'); await page.waitForTimeout(200); }
+    await shot(`08-schematic-${v}`);
+  }
+  const [png] = await Promise.all([page.waitForEvent('download'), page.click('#xPng')]);
+  const pngFile = path.join(tmp, 'x.png'); await png.saveAs(pngFile);
+  assert.deepEqual([...fs.readFileSync(pngFile).subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47], 'PNG signature');
+  const [pdf] = await Promise.all([page.waitForEvent('download'), page.click('#xPdf')]);
+  const pdfFile = path.join(tmp, 'x.pdf'); await pdf.saveAs(pdfFile);
+  assert.equal(fs.readFileSync(pdfFile).subarray(0, 5).toString(), '%PDF-', 'PDF signature');
+  if (shots) { fs.copyFileSync(pngFile, path.join(shots, 'export.png')); fs.copyFileSync(pdfFile, path.join(shots, 'export.pdf')); }
+  step(`schematic: 6 views drawn, PNG ${fs.statSync(pngFile).size} bytes, PDF ${fs.statSync(pdfFile).size} bytes`);
+  noErrors('schematic');
+
+  // Save
+  await page.click('#sv');
+  await page.waitForTimeout(700);
+  const saved = db.getReportS2(r2);
+  assert.equal(saved.s2.bha_id, bha.id, 'BHA linked to the report');
+  await shot('09-saved');
+  step(`saved: ${saved.casing.length} casing string(s), BHA ${saved.s2.bha_id}`);
+  noErrors('save');
+
+  console.log('Stage 2 UI run passed');
+  await browser.close();
+  h.server.close();
+})().catch((e) => { console.error(e); process.exit(1); });

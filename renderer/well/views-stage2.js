@@ -1,0 +1,501 @@
+'use strict';
+/* global S1, can, $, $$, esc, blank, toast, call, go, main, s1view, loadUnits, uu, ul, dv, dn, cv, uh, pill, kpi, opt, issuesList,
+   fields, readFields, openModal, dataTable, openImport, downloadTemplate, importHistoryHtml, bindImportHistory, Units, BHA,
+   bhaSchematicSvg, exportSchematicPng, exportSchematicPdf, SCHEMATIC_VIEWS, fmtQ, TYPE_COLORS, setWell */
+// Stage 2: Casing Master, Drill String Master, BHA configurations and the daily report sections
+// 2.1 well information · 2.2 cased hole · 2.3 open hole · 2.4 bit · 2.5 drill string · 2.6 BHA import ·
+// 2.7 BHA visualization · 2.8 drilling parameters · 2.9 time distribution.
+
+// ---------- master lists (casing, drill string) ----------
+const CASING_FIELDS = [
+  { k: 'description', label: 'Description', req: true, cls: 'wide' }, { k: 'od_mm', label: 'OD', type: 'number', q: 'length', req: true },
+  { k: 'weight_kgm', label: 'Weight', type: 'number', q: 'linear_weight' }, { k: 'id_mm', label: 'ID', type: 'number', q: 'length' },
+  { k: 'wall_mm', label: 'Wall thickness', type: 'number', q: 'length' }, { k: 'drift_mm', label: 'Drift', type: 'number', q: 'length' },
+  { k: 'grade', label: 'Grade' }, { k: 'connection', label: 'Connection' },
+];
+const DS_FIELDS = () => [
+  { k: 'component_type', label: 'Component type', type: 'select', options: BHA.TYPES }, { k: 'description', label: 'Component description', req: true, cls: 'wide' },
+  { k: 'od_mm', label: 'OD', type: 'number', q: 'length' }, { k: 'id_mm', label: 'ID', type: 'number', q: 'length' },
+  { k: 'weight_kgm', label: 'Weight', type: 'number', q: 'linear_weight' }, { k: 'tj_od_mm', label: 'Tool joint OD', type: 'number', q: 'length' },
+  { k: 'tj_id_mm', label: 'Tool joint ID', type: 'number', q: 'length' }, { k: 'length_m', label: 'Component length', type: 'number', q: 'depth' },
+  { k: 'connection', label: 'Connection' }, { k: 'manufacturer', label: 'Manufacturer' }, { k: 'notes', label: 'Notes', cls: 'full' },
+];
+
+async function masterScreen(cfg, o = {}) {
+  await loadUnits(S1.wellId);
+  const tab = o.tab || 'list';
+  const reopen = (x = {}) => window.S1VIEWS[cfg.view]({ ...o, ...x });
+  const list = await call(cfg.list, { search: o.search || '', type: o.type || '', includeInactive: !!o.inactive });
+  main.innerHTML = `<div class="page-head"><div><div class="crumb">Stage 2 · Master data</div><h1>${esc(cfg.title)}</h1></div><span class="spacer"></span>
+      <button class="btn" id="tpl">Download template</button>${can('edit') ? `${cfg.extraButtons || ''}<button class="btn" id="imp">Import from Excel</button><button class="btn primary" id="newM">+ ${esc(cfg.newLabel)}</button>` : ''}</div>
+    <div class="toolbar"><div class="tabs" style="margin:0;border:0"><button data-tab="list" class="${tab === 'list' ? 'on' : ''}">${esc(cfg.title)}</button><button data-tab="hist" class="${tab === 'hist' ? 'on' : ''}">Import history</button></div></div>
+    <div id="tabBody" class="panel" style="padding:0"></div>`;
+  $$('[data-tab]').forEach((b) => { b.onclick = () => reopen({ tab: b.dataset.tab }); });
+  $('#tpl').onclick = () => downloadTemplate(cfg.module, null);
+  if ($('#imp')) $('#imp').onclick = () => openImport(cfg.module, { title: `Import ${cfg.title}`, onDone: () => reopen({ tab: 'list' }) });
+  const edit = (row) => openModal({
+    title: row.id ? row.description : cfg.newLabel, size: 'medium',
+    body: `<div class="formrow" id="mf">${fields(cfg.fields(), row)}</div>${row.used ? `<p class="hint">Used ${row.used} time${row.used === 1 ? '' : 's'}.</p>` : ''}`,
+    buttons: [{ label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (m) => { await call(cfg.save, { ...readFields($('#mf', m.body)), id: row.id || null, row_version: row.row_version, status: row.status || 'Active' }); toast('Saved'); reopen(); } }],
+  });
+  if ($('#newM')) $('#newM').onclick = () => edit({});
+  if (cfg.bindExtra) cfg.bindExtra(reopen);
+  const body = $('#tabBody');
+  if (tab === 'hist') { body.style.padding = '12px'; body.innerHTML = await importHistoryHtml(cfg.module, null); bindImportHistory(body, cfg.module, () => reopen()); return; }
+  body.innerHTML = `<div class="toolbar" style="padding:10px 12px 0"><input id="mq" placeholder="${esc(cfg.searchHint)}" value="${esc(o.search || '')}" style="max-width:300px">
+      ${cfg.typeFilter ? `<select id="mt" style="width:auto">${opt(BHA.TYPES, o.type || '', { blankLabel: 'All types' })}</select>` : ''}
+      <label style="display:flex;gap:6px;align-items:center;font-size:12.5px"><input type="checkbox" id="minc" style="width:auto" ${o.inactive ? 'checked' : ''}> Show inactive</label>
+      <span class="spacer"></span><span class="muted">${list.length} shown</span></div>
+    <div class="scroll" style="max-height:640px;border:0;margin-top:8px">${dataTable(cfg.columns(), list, {
+    empty: cfg.empty, cls: 'data compact', rowAttr: (r) => `class="clickable ${r.status === 'Inactive' ? 'inactive' : ''}" data-row="${r.id}"`,
+    tools: can('edit') ? (r) => `<button class="btn sm" data-st="${r.id}">${r.status === 'Active' ? 'Deactivate' : 'Activate'}</button>` : null })}</div>`;
+  let t;
+  $('#mq').oninput = () => { clearTimeout(t); t = setTimeout(async () => { await reopen({ search: $('#mq').value }); const q = $('#mq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }, 300); };
+  if ($('#mt')) $('#mt').onchange = () => reopen({ type: $('#mt').value });
+  $('#minc').onchange = () => reopen({ inactive: $('#minc').checked });
+  $$('[data-st]', body).forEach((b) => { b.onclick = async (ev) => { ev.stopPropagation(); const r = list.find((x) => x.id === Number(b.dataset.st)); await call(cfg.status, r.id, r.status === 'Active' ? 'Inactive' : 'Active'); reopen(); }; });
+  $$('tr[data-row]', body).forEach((tr) => tr.addEventListener('click', (ev) => { if (ev.target.closest('button') || !can('edit')) return; edit(list.find((x) => x.id === Number(tr.dataset.row))); }));
+}
+
+s1view('s2-casing', (o) => masterScreen({
+  view: 's2-casing', title: 'Casing Master', newLabel: 'New casing', module: 'casing', list: 'listCasingMaster', save: 'saveCasingMaster', status: 'setCasingStatus',
+  searchHint: 'Search size, weight, grade, connection', fields: () => CASING_FIELDS, empty: 'No casing yet. Import your casing list, add casing by hand, or add the API 5CT standard sizes.',
+  extraButtons: '<button class="btn" id="api">Add API 5CT standard sizes</button>',
+  bindExtra: (reopen) => { if ($('#api')) $('#api').onclick = async () => { const n = await call('addApiCasingSizes'); toast(n ? `${n} API casing sizes added` : 'All API sizes are already in the list'); reopen(); }; },
+  columns: () => [
+    { k: 'description', label: 'Description', fmt: (r) => `<b>${esc(r.description)}</b>` }, { k: 'od_mm', label: 'OD', q: 'length', d: 3 },
+    { k: 'weight_kgm', label: 'Weight', q: 'linear_weight', d: 1 }, { k: 'id_mm', label: 'ID', q: 'length', d: 3 }, { k: 'wall_mm', label: 'Wall', q: 'length', d: 3 },
+    { k: 'drift_mm', label: 'Drift', q: 'length', d: 3 }, { k: 'grade', label: 'Grade' }, { k: 'connection', label: 'Connection' }, { k: 'source', label: 'Source' },
+    { k: 'used', label: 'Used', num: true }, { k: 'status', label: 'Status', fmt: (r) => pill(r.status) },
+  ],
+}, o), 's2-casing');
+
+s1view('s2-drillstring', (o) => masterScreen({
+  view: 's2-drillstring', title: 'Drill String Master', newLabel: 'New component', module: 'drillstring', list: 'listDrillStringMaster', save: 'saveDrillStringMaster', status: 'setDrillStringStatus',
+  searchHint: 'Search description, type, maker, connection', fields: DS_FIELDS, typeFilter: true, empty: 'No components yet. Import your drill string list or add components by hand.',
+  columns: () => [
+    { k: 'component_type', label: 'Type', fmt: (r) => `<span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${TYPE_COLORS[r.component_type] || '#bbb'};margin-right:6px"></span>${esc(r.component_type)}` },
+    { k: 'description', label: 'Component description', fmt: (r) => `<b>${esc(r.description)}</b>` }, { k: 'od_mm', label: 'OD', q: 'length', d: 3 }, { k: 'id_mm', label: 'ID', q: 'length', d: 3 },
+    { k: 'weight_kgm', label: 'Weight', q: 'linear_weight', d: 1 }, { k: 'tj_od_mm', label: 'TJ OD', q: 'length', d: 3 }, { k: 'tj_id_mm', label: 'TJ ID', q: 'length', d: 3 },
+    { k: 'length_m', label: 'Length', q: 'depth', d: 2 }, { k: 'connection', label: 'Connection' }, { k: 'used', label: 'Used', num: true }, { k: 'status', label: 'Status', fmt: (r) => pill(r.status) },
+  ],
+}, o), 's2-drillstring');
+
+// ---------- BHA editor and schematic ----------
+const COMP_COLS = [
+  ['component_type', 'Type', 'type'], ['description', 'Description', 'text'], ['serial_no', 'Serial no.', 'text'],
+  ['od_mm', 'OD', 'length'], ['id_mm', 'ID', 'length'], ['tj_od_mm', 'TJ OD', 'length'], ['tj_id_mm', 'TJ ID', 'length'],
+  ['weight_kgm', 'Weight', 'linear_weight'], ['length_m', 'Length', 'depth'], ['quantity', 'Qty', 'int'], ['fill_to_surface', 'To surface', 'check'],
+];
+// Editable component grid with live checks (same rules as the import), bit first (row 1 = bottom of the string).
+function bhaComponentGrid(root, comps, { readOnly = false, master = [], holeSizeMm = null, onChange = () => {} } = {}) {
+  const render = () => {
+    const chk = BHA.validate(comps, { master, holeSizeMm });
+    const byRow = (i) => chk.issues.filter((x) => x.index === i);
+    root.innerHTML = `<datalist id="dlMaster">${master.map((m) => `<option value="${esc(m.description)}">`).join('')}</datalist>
+      <div class="scroll" style="max-height:520px"><table class="edit compact" id="bhaGrid"><thead><tr><th>#</th>${COMP_COLS.map(([, l, q]) => `<th class="${['length', 'linear_weight', 'depth', 'int'].includes(q) ? 'num' : ''}">${['length', 'linear_weight', 'depth'].includes(q) ? uh(l, q) : esc(l)}</th>`).join('')}<th>Checks</th>${readOnly ? '' : '<th></th>'}</tr></thead>
+      <tbody>${comps.map((c, i) => {
+        const iss = byRow(i);
+        const cls = iss.some((x) => x.severity === 'error') ? 'row-error' : iss.some((x) => x.severity === 'warning') ? 'row-warn' : '';
+        return `<tr data-i="${i}" class="${cls}"><td class="muted">${i + 1}${i === 0 ? ' <span class="tag">bottom</span>' : ''}</td>${COMP_COLS.map(([k, , q]) => {
+          if (readOnly) return `<td class="${q === 'text' || q === 'type' ? '' : 'num'}">${q === 'check' ? (c[k] ? '✓' : '') : ['length', 'linear_weight', 'depth'].includes(q) ? esc(dv(c[k], q, 3)) : esc(c[k] ?? '')}</td>`;
+          if (q === 'type') return `<td><select data-c="${k}" style="min-width:120px">${opt(BHA.TYPES, c[k] || BHA.classify(c.description))}</select></td>`;
+          if (q === 'check') return `<td style="text-align:center"><input type="checkbox" data-c="${k}" style="width:auto" ${c[k] ? 'checked' : ''}></td>`;
+          if (q === 'text') return `<td><input data-c="${k}" value="${esc(c[k] ?? '')}" ${k === 'description' ? 'list="dlMaster" style="min-width:200px"' : 'style="min-width:80px"'}></td>`;
+          return `<td class="num"><input data-c="${k}" ${q !== 'int' ? `data-q="${q}"` : ''} type="number" step="any" style="width:80px" value="${esc(q === 'int' ? (c[k] ?? '') : dn(c[k], q))}"></td>`;
+        }).join('')}<td style="font-size:11.5px;max-width:260px">${iss.map((x) => `<div class="${x.severity}">${esc(x.message)}</div>`).join('')}</td>
+        ${readOnly ? '' : `<td style="white-space:nowrap"><button class="x" data-up="${i}" title="Move up the string">↑</button><button class="x" data-down="${i}" title="Move toward the bit">↓</button><button class="x" data-rm="${i}" title="Remove">×</button></td>`}</tr>`;
+      }).join('')}</tbody></table></div>
+      ${chk.general.length ? issuesList(chk.general) : ''}
+      ${readOnly ? '' : '<div class="toolbar" style="margin-top:8px"><button class="btn sm" id="addComp">+ Add component on top</button><button class="btn sm" id="addBit">+ Add at the bottom</button><span class="muted">Row 1 is the bottom of the string (the bit). Pick a description from the Drill String Master to fill its sizes.</span></div>'}`;
+    if (readOnly) return;
+    $$('[data-c]', root).forEach((el) => {
+      el.onchange = () => {
+        const i = Number(el.closest('tr').dataset.i); const k = el.dataset.c;
+        let v = el.type === 'checkbox' ? el.checked : el.value;
+        if (el.dataset.q) v = cv(el.value, el.dataset.q); else if (el.type === 'number') v = el.value === '' ? null : Number(el.value);
+        comps[i][k] = v === '' ? null : v;
+        if (k === 'description') {
+          const m = master.find((x) => x.description === v);
+          if (m) for (const f of ['component_type', 'od_mm', 'id_mm', 'tj_od_mm', 'tj_id_mm', 'weight_kgm', 'length_m', 'connection']) if (m[f] !== null && m[f] !== undefined) comps[i][f] = m[f];
+          if (m) comps[i].master_id = m.id; else comps[i].component_type = BHA.classify(v, comps[i].component_type === 'Other' ? '' : null);
+        }
+        onChange(); render();
+      };
+    });
+    $$('[data-rm]', root).forEach((b) => { b.onclick = () => { comps.splice(Number(b.dataset.rm), 1); onChange(); render(); }; });
+    $$('[data-up]', root).forEach((b) => { b.onclick = () => { const i = Number(b.dataset.up); if (i < comps.length - 1) { [comps[i], comps[i + 1]] = [comps[i + 1], comps[i]]; onChange(); render(); } }; });
+    $$('[data-down]', root).forEach((b) => { b.onclick = () => { const i = Number(b.dataset.down); if (i > 0) { [comps[i], comps[i - 1]] = [comps[i - 1], comps[i]]; onChange(); render(); } }; });
+    $('#addComp', root).onclick = () => { comps.push({ component_type: 'Other', description: '', quantity: 1 }); onChange(); render(); };
+    $('#addBit', root).onclick = () => { comps.unshift({ component_type: 'Bit', description: '', quantity: 1 }); onChange(); render(); };
+  };
+  render();
+  return { render };
+}
+
+// Schematic panel: view picker, the drawing, click a component for its details, PNG / PDF export.
+function schematicPanel(root, getData) {
+  let view = localStorage.getItem('s2view') || 'full';
+  let selected = null;
+  const render = () => {
+    const d = getData();
+    if (!d || !d.components.length) { root.innerHTML = '<div class="empty">No components to draw yet.</div>'; return; }
+    const string = BHA.stringDepths(d.components.map((c) => ({ ...c, component_type: c.component_type || BHA.classify(c.description) })), d.bitDepthM);
+    const sch = bhaSchematicSvg(string, { view, title: d.title, holeSizeMm: d.holeSizeMm, casing: d.casing, selected, bitDepthM: d.bitDepthM });
+    const sel = selected !== null ? string.rows[selected] : null;
+    root.innerHTML = `<div class="toolbar"><div class="tabs" style="margin:0;border:0">${SCHEMATIC_VIEWS.map(([k, l]) => `<button data-v="${k}" class="${k === view ? 'on' : ''}">${esc(l)}</button>`).join('')}</div>
+        <span class="spacer"></span><button class="btn sm" id="xPng">Export PNG</button><button class="btn sm" id="xPdf">Export PDF</button></div>
+      <div class="kpis">${kpi('Total string length', esc(fmtQ(string.total_length_m, 'depth', 1)))}${kpi('BHA length', esc(fmtQ(string.bha_length_m, 'depth', 1)), `${string.bha_count} components below the drill pipe`)}
+        ${kpi('Weight in air', esc(fmtQ(string.air_weight_kg, 'mass', 0)), 'sum of weight per length × length')}${kpi('Bit depth', esc(fmtQ(d.bitDepthM, 'depth', 1)))}</div>
+      <div style="display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:12px;align-items:start">
+        <div class="scroll" style="max-height:900px;background:#fff;border:1px solid var(--line);border-radius:8px" id="schBox">${sch.svg}</div>
+        <div class="panel" style="margin:0" id="schSel">${sel ? `<h2>${esc(`${selected + 1}. ${sel.description}`)}</h2>
+          <table class="compact data">${[['Type', esc(sel.component_type)], ['Serial no.', esc(sel.serial_no || '–')], ['OD', esc(fmtQ(sel.od_mm, 'length'))], ['ID', esc(fmtQ(sel.id_mm, 'length'))],
+            ['Tool joint OD', esc(fmtQ(sel.tj_od_mm, 'length'))], ['Tool joint ID', esc(fmtQ(sel.tj_id_mm, 'length'))], ['Weight', esc(fmtQ(sel.weight_kgm, 'linear_weight', 1))],
+            ['Length each', esc(fmtQ(sel.length_m, 'depth', 2))], ['Quantity', esc(sel.quantity ?? 1)], ['Total length', esc(fmtQ(sel.total_length_m, 'depth', 2))],
+            ['Top depth', esc(fmtQ(sel.top_md_m, 'depth', 1))], ['Bottom depth', esc(fmtQ(sel.bottom_md_m, 'depth', 1))], ['Connection', esc(sel.connection || '–')]].map(([k, v]) => `<tr><td class="muted">${k}</td><td>${v}</td></tr>`).join('')}</table>`
+    : '<div class="muted">Click a component on the drawing to see its details.</div>'}</div></div>`;
+    $$('[data-v]', root).forEach((b) => { b.onclick = () => { view = b.dataset.v; localStorage.setItem('s2view', view); render(); }; });
+    $$('#schBox g.comp', root).forEach((g) => { g.addEventListener('click', () => { selected = Number(g.dataset.i); render(); }); });
+    const fname = `${(d.title || 'drill-string').replace(/[^\w.-]+/g, '_')}_${view}`;
+    $('#xPng', root).onclick = () => exportSchematicPng(sch, fname).catch((e) => toast(e.message, true));
+    $('#xPdf', root).onclick = () => exportSchematicPdf(sch, fname).catch((e) => toast(e.message, true));
+  };
+  render();
+  return { render };
+}
+
+// Full BHA editor (modal): name, hole size, components, checks, schematic, save / approve / copy / master.
+async function bhaDialog(id, { wellId = null, bitDepthM = null, casing = [], onDone = () => {} } = {}) {
+  const master = await call('listDrillStringMaster', {});
+  const b = id ? await call('getBha', id, { bitDepthM }) : { name: '', well_id: wellId, status: 'Draft', components: [] };
+  const comps = b.components.map((c) => ({ ...c }));
+  const ro = b.status === 'Approved' || !can('edit');
+  const m = openModal({
+    title: id ? `${b.name}${b.well_name ? ` · ${b.well_name}` : ' · BHA Master'}` : 'New BHA', size: 'large',
+    body: `<div class="formrow" id="bf">${fields([{ k: 'name', label: 'BHA name', req: true, cls: 'wide', ro }, { k: 'bha_no', label: 'BHA no.', type: 'number', ro }, { k: 'hole_size_mm', label: 'Hole size', type: 'number', q: 'hole_size', ro }, { k: 'purpose', label: 'Purpose', ro }, { k: 'notes', label: 'Notes', cls: 'full', ro }], b)}</div>
+      <div style="margin:6px 0">${pill(b.status)} ${b.source ? `<span class="tag">${esc(b.source)}</span>` : ''} ${b.source_file ? `<span class="muted">${esc(b.source_file)}</span>` : ''} ${b.approved_by ? `<span class="muted">approved by ${esc(b.approved_by)} ${esc(b.approved_at)}</span>` : ''}</div>
+      <div class="tabs"><button data-bt="grid" class="on">Components</button><button data-bt="sch">Schematic</button></div>
+      <div id="bGrid"></div><div id="bSch" style="display:none"></div>`,
+    buttons: [
+      ...(id && can('edit') ? [{ label: 'Delete', cls: 'danger', onClick: async () => { if (!confirm('Delete this BHA?')) return false; await call('deleteBha', id); toast('BHA deleted'); onDone(null); return true; } }] : []),
+      ...(id && can('edit') ? [{ label: b.well_id ? 'Save to BHA Master' : 'Copy to the current well', onClick: async () => { const nid = await call('copyBha', id, { wellId: b.well_id ? null : (wellId || S1.wellId) }); toast(b.well_id ? 'Saved in the BHA Master' : 'Copied to the well as a draft'); onDone(b.well_id ? null : nid); return true; } }] : []),
+      ...(id && ro && can('edit') ? [{ label: 'Copy to edit', onClick: async () => { const nid = await call('copyBha', id, { wellId: b.well_id }); toast('Copied as a new draft'); onDone(nid); bhaDialog(nid, { wellId, bitDepthM, casing, onDone }); return true; } }] : []),
+      'spacer', { label: 'Close' },
+      ...(!ro ? [{ label: 'Save', cls: 'primary', onClick: async (mm) => {
+        const head = readFields($('#bf', mm.body));
+        const nid = await call('saveBha', { ...head, id: id || null, well_id: b.well_id ?? wellId, row_version: b.row_version, components: comps });
+        toast('BHA saved'); onDone(nid); return true;
+      } }] : []),
+      ...(id && b.status !== 'Approved' && can('approve') ? [{ label: 'Approve', cls: 'primary', onClick: async () => { await call('approveBha', id); toast('BHA approved'); onDone(id); return true; } }] : []),
+    ],
+  });
+  const holeOf = () => { const v = $('[data-k="hole_size_mm"]', m.body); return v && v.value !== '' ? cv(v.value, 'hole_size') : b.hole_size_mm; };
+  const grid = bhaComponentGrid($('#bGrid', m.body), comps, { readOnly: ro, master, holeSizeMm: holeOf() });
+  const sch = schematicPanel($('#bSch', m.body), () => ({ components: comps, bitDepthM: bitDepthM ?? comps.reduce((a, c) => a + (Number(c.length_m) || 0) * (Number(c.quantity) || 1), 0), title: $('[data-k="name"]', m.body).value || 'BHA', holeSizeMm: holeOf(), casing }));
+  $$('[data-bt]', m.body).forEach((t) => { t.onclick = () => { $$('[data-bt]', m.body).forEach((x) => x.classList.toggle('on', x === t)); $('#bGrid', m.body).style.display = t.dataset.bt === 'grid' ? '' : 'none'; $('#bSch', m.body).style.display = t.dataset.bt === 'sch' ? '' : 'none'; if (t.dataset.bt === 'sch') sch.render(); else grid.render(); }; });
+  return m;
+}
+
+// BHA list for a well and the BHA Master.
+s1view('s2-bha', async (o = {}) => {
+  const wells = await call('listWellMasters', {});
+  if (!S1.wellId && wells.length) setWell(wells[0].id);
+  await loadUnits(S1.wellId);
+  const [mine, tpl, others] = await Promise.all([S1.wellId ? call('listBhas', { wellId: S1.wellId }) : [], call('listBhas', { master: true }), call('listBhas', {})]);
+  const reopen = () => window.S1VIEWS['s2-bha'](o);
+  const cols = (withWell) => [
+    { k: 'bha_no', label: 'No.', num: true }, { k: 'name', label: 'Name', fmt: (r) => `<b>${esc(r.name)}</b>` }, ...(withWell ? [{ k: 'well_name', label: 'Well' }] : []),
+    { k: 'hole_size_mm', label: 'Hole size', q: 'hole_size', d: 3 }, { k: 'components', label: 'Components', num: true }, { k: 'source', label: 'Source' },
+    { k: 'reports', label: 'Reports', num: true }, { k: 'status', label: 'Status', fmt: (r) => pill(r.status) }, { k: 'updated_at', label: 'Last change' },
+  ];
+  main.innerHTML = `<div class="page-head"><div><div class="crumb">Stage 2 · Drill string</div><h1>BHA configurations</h1></div><span class="spacer"></span>
+      ${can('edit') ? '<button class="btn" id="impB">Import BHA (Excel / PDF)</button><button class="btn primary" id="newB">+ New BHA</button>' : ''}</div>
+    <div class="wellbar"><span class="muted">Well</span><select id="bw">${wells.map((w) => `<option value="${w.id}" ${w.id === S1.wellId ? 'selected' : ''}>${esc(w.name)} · ${esc(w.well_code)}</option>`).join('')}</select></div>
+    <div class="panel"><h2>BHAs on this well</h2>${dataTable(cols(false), mine, { empty: 'No BHA on this well yet. Import a tally, build one from the Drill String Master, or copy one from the BHA Master or another well.', cls: 'data compact', rowAttr: (r) => `class="clickable" data-b="${r.id}"` })}</div>
+    <div class="panel"><h2>BHA Master (saved BHAs for any well)</h2>${dataTable(cols(false), tpl, { empty: 'Nothing saved yet. Open a BHA and choose "Save to BHA Master".', cls: 'data compact', rowAttr: (r) => `class="clickable" data-b="${r.id}"` })}</div>
+    <div class="panel"><h2>Other wells' BHAs</h2>${dataTable(cols(true), others.filter((x) => x.well_id !== S1.wellId), { empty: 'No other wells have BHAs yet.', cls: 'data compact', rowAttr: (r) => `class="clickable" data-b="${r.id}"`,
+      tools: can('edit') ? (r) => `<button class="btn sm" data-copy="${r.id}">Copy to this well</button>` : null })}</div>
+    <div class="panel"><h2>Import history</h2><div id="bh"></div></div>`;
+  $('#bw').onchange = (e) => { setWell(e.target.value); reopen(); };
+  if ($('#newB')) $('#newB').onclick = () => bhaDialog(null, { wellId: S1.wellId, onDone: reopen });
+  if ($('#impB')) $('#impB').onclick = () => openImport('bha', { wellId: S1.wellId, title: 'Import BHA tally', onDone: reopen, options: { name: null } });
+  $$('tr[data-b]').forEach((tr) => tr.addEventListener('click', (ev) => { if (ev.target.closest('button')) return; bhaDialog(Number(tr.dataset.b), { wellId: S1.wellId, onDone: reopen }); }));
+  $$('[data-copy]').forEach((b) => { b.onclick = async (ev) => { ev.stopPropagation(); await call('copyBha', Number(b.dataset.copy), { wellId: S1.wellId }); toast('Copied to this well as a draft'); reopen(); }; });
+  $('#bh').innerHTML = await importHistoryHtml('bha', S1.wellId);
+  bindImportHistory($('#bh'), 'bha', reopen);
+}, 's2-bha');
+
+// ---------- daily report, Stage 2 ----------
+const S2_TABS = [
+  ['2.1', 'Well information'], ['2.2', 'Cased hole'], ['2.3', 'Open hole'], ['2.4', 'Bit information'], ['2.5', 'Drill string'],
+  ['2.6', 'BHA import'], ['2.7', 'BHA visualization'], ['2.8', 'Drilling parameters'], ['2.9', 'Time distribution'],
+];
+
+s1view('s2-report', async (o = {}) => {
+  // No report chosen: pick the well and the report.
+  if (!o.id) {
+    const wells = await call('listWellMasters', {});
+    if (!wells.length) { main.innerHTML = '<div class="panel empty">No wells yet.</div>'; return; }
+    if (!wells.some((w) => w.id === S1.wellId)) setWell(wells[0].id);
+    const reps = await call('listReports', S1.wellId);
+    main.innerHTML = `<div class="page-head"><div><div class="crumb">Daily reporting · Stage 2</div><h1>Well geometry & drill string</h1></div></div>
+      <div class="wellbar"><span class="muted">Well</span><select id="rw">${wells.map((w) => `<option value="${w.id}" ${w.id === S1.wellId ? 'selected' : ''}>${esc(w.name)} · ${esc(w.well_code)}</option>`).join('')}</select>
+        <span style="flex:1"></span><button class="btn primary" id="newR">+ New daily report</button></div>
+      <div class="panel" style="padding:0">${dataTable([{ k: 'report_no', label: 'No.', num: true }, { k: 'report_date', label: 'Date' }, { k: 'activity', label: 'Activity' }, { k: 'updated_at', label: 'Last edited' }],
+        reps, { empty: 'No daily reports for this well yet. Start one with "New daily report".', rowAttr: (r) => `class="clickable" data-r="${r.id}"` })}</div>`;
+    $('#rw').onchange = (e) => { setWell(e.target.value); go('s2-report'); };
+    $('#newR').onclick = () => go('report', { wellId: S1.wellId });
+    $$('tr[data-r]').forEach((tr) => { tr.onclick = () => go('s2-report', { id: Number(tr.dataset.r) }); });
+    return;
+  }
+  const data = await call('getReportS2', o.id);
+  setWell(data.report.well_id);
+  await loadUnits(data.report.well_id);
+  const L = data.lookups;
+  // Working copy of every section.
+  const st = {
+    s2: { ...data.s2 }, casing: data.casing.map((c) => ({ ...c })), openhole: { ...data.openhole }, bit: { ...data.bit, nozzles: (data.bit.nozzles || []).map((z) => ({ ...z })) },
+    time: data.time.map((t) => ({ ...t })), bha: data.bha,
+  };
+  if (!st.time.length) st.time.push({ from_time: '00:00', to_time: '', category: '', description: '', npt: false });
+  if (!st.bit.nozzles.length) st.bit.nozzles.push({ count: null, size_32nd: null });
+  let tab = o.tab || '2.1';
+  let check = data.check;
+  let dirty = false;
+  const payload = () => ({ ...st.s2, casing: st.casing, openhole: st.openhole, bit: st.bit, time: st.time.filter((t) => t.to_time || t.hours || t.category || t.description) });
+  main.innerHTML = `<div class="page-head"><div><div class="crumb">Daily report · Stage 2 · ${esc(data.well ? data.well.name : '')}</div><h1>Report #${esc(data.report.report_no)} · ${esc(data.report.report_date)}</h1></div><span class="spacer"></span>
+      <span class="dirty-flag hidden" id="dirty2">Unsaved changes</span>
+      <button class="btn" id="toRep">Mud report ›</button><button class="btn" id="val">Validate</button>${can('edit') ? '<button class="btn" id="sv">Save</button><button class="btn primary" id="svv">Validate & save</button>' : ''}</div>
+    ${data.carried ? `<div class="notice">Started from report #${esc(data.prev.report_no)}: casing, open hole, bit, BHA and people are carried forward. Check them and save.</div>` : ''}
+    ${data.s2.validated_at ? `<div class="notice ok">Validated and saved by ${esc(data.s2.validated_by)} at ${esc(data.s2.validated_at)}.</div>` : ''}
+    <div class="tabs" id="s2tabs">${S2_TABS.map(([k, l]) => `<button data-t="${k}">${k} ${esc(l)}</button>`).join('')}</div>
+    <div class="panel" id="s2body"></div>
+    <div class="panel"><h2>Checks</h2><div id="s2check"></div></div>`;
+  const markDirty = () => { dirty = true; $('#dirty2').classList.remove('hidden'); };
+  const showCheck = () => {
+    const items = [...check.errors.map((e) => ({ severity: 'error', message: `[${e.section}] ${e.message}` })), ...check.warnings.map((e) => ({ severity: 'warning', message: `[${e.section}] ${e.message}` }))];
+    $('#s2check').innerHTML = issuesList(items, 'Well geometry and drill string check out.');
+    $$('#s2tabs [data-t]').forEach((b) => {
+      const n = check.errors.filter((e) => e.section === b.dataset.t || (b.dataset.t === '2.5' && e.section === '2.5')).length;
+      b.classList.toggle('on', b.dataset.t === tab);
+      b.innerHTML = `${b.dataset.t} ${esc(S2_TABS.find((x) => x[0] === b.dataset.t)[1])}${n ? ` <span class="badge bad">${n}</span>` : ''}`;
+    });
+  };
+  let tmr;
+  const recheck = () => { clearTimeout(tmr); tmr = setTimeout(async () => { try { check = await call('validateReportS2', o.id, payload()); showCheck(); renderCalc(); } catch (e) { /* shown */ } }, 350); };
+  const changed = () => { markDirty(); recheck(); };
+  const calcBox = (label, val) => `<div class="field"><label>${esc(label)}</label><div class="calc">${val}</div></div>`;
+  let renderCalc = () => {};
+  const bind = (root, obj) => {
+    $$('[data-k]', root).forEach((el) => {
+      el.addEventListener('change', () => {
+        const v = readFields(el.parentElement)[el.dataset.k];
+        obj[el.dataset.k] = v;
+        changed();
+      });
+    });
+  };
+  const body = $('#s2body');
+
+  const tabs = {
+    '2.1': () => {
+      body.innerHTML = `<h2>2.1 Well information</h2><div class="formrow" id="wi">${fields([
+        { k: 'dmr_no', label: 'DMR report number' }, { k: 'report_time', label: 'Report time', type: 'time' },
+        { k: 'engineer1_id', label: 'Engineer 1', type: 'select', options: L.engineers.map((e) => [e.id, `${e.name}${e.employee_id ? ` (${e.employee_id})` : ''}`]) },
+        { k: 'engineer2_id', label: 'Engineer 2', type: 'select', options: L.engineers.map((e) => [e.id, `${e.name}${e.employee_id ? ` (${e.employee_id})` : ''}`]) },
+        { k: 'operator_rep', label: 'Operator representative', list: 'dlOp' }, { k: 'contractor_rep', label: 'Contractor representative', list: 'dlCo' },
+        { k: 'activity', label: 'Current activity', type: 'select', options: L.activities },
+        { k: 'md_m', label: 'MD', type: 'number', q: 'depth' }, { k: 'tvd_m', label: 'TVD', type: 'number', q: 'depth' },
+        { k: 'inc_deg', label: 'Inclination', type: 'number', q: 'angle' }, { k: 'azi_deg', label: 'Azimuth', type: 'number', q: 'angle' },
+        { k: 'interval_id', label: 'Interval (approved mud programme)', type: 'select', options: L.intervals.map((i) => [i.id, i.label]) },
+        { k: 'formation', label: 'Formation', type: 'select', options: L.formations.map((f) => f.name) },
+        { k: 'npt_hours', label: 'NPT hours', type: 'number', q: 'time_hours' },
+      ], st.s2)}<div id="c21"></div></div>
+      <datalist id="dlOp">${[...new Set(L.reps.map((r) => r.o).filter(Boolean))].map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+      <datalist id="dlCo">${[...new Set(L.reps.map((r) => r.c).filter(Boolean))].map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+      ${!L.intervals.length ? '<p class="hint">No approved mud programme intervals for this well yet (Well management → Approved mud programme).</p>' : ''}
+      ${!L.formations.length ? '<p class="hint">No formations for this well yet (Well management → Formation database).</p>' : ''}`;
+      bind($('#wi'), st.s2);
+      $('[data-k="interval_id"]', body).addEventListener('change', (e) => { const it = L.intervals.find((x) => String(x.id) === e.target.value); st.s2.interval_label = it ? it.label : null; });
+      // Formation at the current MD from the formation tops.
+      renderCalc = () => {
+        const f = L.formations.filter((x) => st.s2.md_m !== null && st.s2.md_m !== undefined && x.top_md_m <= st.s2.md_m).pop();
+        $('#c21').innerHTML = `${calcBox('Drilled since last report', esc(check.calc.drilled_m === null ? '–' : fmtQ(check.calc.drilled_m, 'depth', 1)))}${calcBox('Previous report MD', esc(data.prev ? fmtQ(data.prev.md_m, 'depth', 1) : '–'))}${f ? calcBox('Formation at this MD (tops)', esc(f.name)) : ''}`;
+      };
+    },
+    '2.2': () => {
+      const master = [];
+      const draw = async () => {
+        body.innerHTML = `<h2>2.2 Cased hole</h2><table class="edit compact"><thead><tr><th>#</th><th>Description</th><th class="num">${uh('OD', 'length')}</th><th class="num">${uh('Weight', 'linear_weight')}</th><th class="num">${uh('ID', 'length')}</th><th>Grade</th><th class="num">${uh('Top MD', 'depth')}</th><th class="num">${uh('Shoe MD', 'depth')}</th><th class="num">${uh('Length', 'depth')}</th><th>Liner</th><th></th></tr></thead>
+          <tbody>${st.casing.map((c, i) => `<tr data-i="${i}"><td>${i + 1}</td><td>${esc(c.description)}</td><td class="num">${esc(dv(c.od_mm, 'length', 3))}</td><td class="num">${esc(dv(c.weight_kgm, 'linear_weight', 1))}</td><td class="num">${esc(dv(c.id_mm, 'length', 3))}</td><td>${esc(c.grade || '')}</td>
+            <td class="num"><input data-ck="top_md_m" data-q="depth" type="number" step="any" style="width:90px" value="${esc(dn(c.top_md_m, 'depth'))}"></td>
+            <td class="num"><input data-ck="shoe_md_m" data-q="depth" type="number" step="any" style="width:90px" value="${esc(dn(c.shoe_md_m, 'depth'))}"></td>
+            <td class="num calc">${esc(c.shoe_md_m !== null && c.shoe_md_m !== undefined && c.top_md_m !== null && c.top_md_m !== undefined ? dv(c.shoe_md_m - c.top_md_m, 'depth', 1) : '')}</td>
+            <td style="text-align:center"><input type="checkbox" data-ck="liner" style="width:auto" ${c.liner ? 'checked' : ''}></td><td><button class="x" data-rm="${i}">×</button></td></tr>`).join('') || `<tr><td colspan="11" class="empty">No casing on this report yet.</td></tr>`}</tbody></table>
+          <div class="toolbar" style="margin-top:8px"><button class="btn" id="addCas">+ Add new casing</button>${L.holeSizes.some((h) => h.casing_size_mm) ? '<span class="muted">Shoe depths can come from the approved drilling programme: pick the casing and the shoe is suggested.</span>' : ''}</div>`;
+        $$('[data-ck]', body).forEach((el) => { el.onchange = () => { const c = st.casing[Number(el.closest('tr').dataset.i)]; c[el.dataset.ck] = el.type === 'checkbox' ? el.checked : cv(el.value, 'depth'); changed(); draw(); }; });
+        $$('[data-rm]', body).forEach((b) => { b.onclick = () => { st.casing.splice(Number(b.dataset.rm), 1); changed(); draw(); }; });
+        $('#addCas').onclick = () => addCasing();
+      };
+      // Add New Casing: search the Casing Master, pick, then top and shoe depth.
+      const addCasing = async () => {
+        let q = '';
+        const m = openModal({ title: 'Add casing from the Casing Master', size: 'medium', body: '<input id="cq" placeholder="Search size, weight, grade or description"><div id="cl" style="margin-top:8px"></div>', buttons: [{ label: 'Close' }] });
+        const list = async () => {
+          const rows = await call('listCasingMaster', { search: q });
+          $('#cl', m.body).innerHTML = rows.length ? dataTable([{ k: 'description', label: 'Description' }, { k: 'od_mm', label: 'OD', q: 'length', d: 3 }, { k: 'weight_kgm', label: 'Weight', q: 'linear_weight', d: 1 }, { k: 'id_mm', label: 'ID', q: 'length', d: 3 }, { k: 'grade', label: 'Grade' }],
+            rows, { cls: 'data compact', rowAttr: (r) => `class="clickable" data-pick="${r.id}"` }) : '<div class="empty">Nothing found. Add casing in Stage 2 → Casing Master (the API 5CT sizes can be added there in one step).</div>';
+          $$('[data-pick]', m.body).forEach((tr) => { tr.onclick = () => {
+            const c = rows.find((x) => x.id === Number(tr.dataset.pick));
+            const prog = L.holeSizes.find((h) => h.casing_size_mm && Math.abs(h.casing_size_mm - c.od_mm) < 1);
+            st.casing.push({ casing_master_id: c.id, description: c.description, od_mm: c.od_mm, weight_kgm: c.weight_kgm, id_mm: c.id_mm, grade: c.grade, top_md_m: 0, shoe_md_m: prog ? prog.td_md_m : null, liner: false });
+            st.casing.sort((a, b) => (b.od_mm || 0) - (a.od_mm || 0));
+            m.close(); changed(); draw();
+          }; });
+        };
+        $('#cq', m.body).oninput = (e) => { q = e.target.value; list(); };
+        list();
+      };
+      void master;
+      draw();
+      renderCalc = () => {};
+    },
+    '2.3': () => {
+      const holes = L.holeSizes;
+      body.innerHTML = `<h2>2.3 Open hole</h2><div class="formrow" id="oh">${fields([
+        { k: 'hole_size_mm', label: 'Hole size', type: 'number', q: 'hole_size' },
+        { k: 'start_md_m', label: 'Section start MD', type: 'number', q: 'depth' }, { k: 'end_md_m', label: 'Current / end MD', type: 'number', q: 'depth' },
+        { k: 'washout_pct', label: 'Washout', type: 'number', q: 'percent' },
+      ], st.openhole)}<div id="c23" style="display:contents"></div></div>
+      ${holes.length ? `<div class="toolbar"><span class="muted">From the drilling programme:</span>${holes.map((h, i) => `<button class="btn sm" data-h="${i}">${esc(h.label)} · ${esc(fmtQ(h.hole_size_mm, 'hole_size'))}</button>`).join('')}</div>` : ''}
+      <div class="toolbar"><button class="btn sm" id="fromShoe">Start at the last casing shoe</button><button class="btn sm" id="toMd">End at the report MD</button></div>
+      <p class="hint">Volume = π/4 × hole size² × interval length; with washout, the volume is increased by the washout percentage.</p>`;
+      bind($('#oh'), st.openhole);
+      $$('[data-h]', body).forEach((b) => { b.onclick = () => { const h = holes[Number(b.dataset.h)]; st.openhole.hole_size_mm = h.hole_size_mm; changed(); tabs['2.3'](); }; });
+      $('#fromShoe').onclick = () => { st.openhole.start_md_m = check.calc.last_shoe_m; changed(); tabs['2.3'](); };
+      $('#toMd').onclick = () => { st.openhole.end_md_m = st.s2.md_m; changed(); tabs['2.3'](); };
+      renderCalc = () => { $('#c23').innerHTML = `${calcBox('Interval length', esc(fmtQ(check.calc.oh_length_m, 'depth', 1)))}${calcBox('Open hole volume', esc(fmtQ(check.calc.oh_volume_m3, 'volume', 1)))}${calcBox('Volume with washout', esc(fmtQ(check.calc.oh_volume_washout_m3, 'volume', 1)))}`; };
+    },
+    '2.4': () => {
+      const drawNoz = () => `<table class="edit compact" style="max-width:360px"><thead><tr><th class="num">Count</th><th class="num">Size (1/32")</th><th></th></tr></thead><tbody>${st.bit.nozzles.map((z, i) => `<tr data-z="${i}"><td class="num"><input data-zk="count" type="number" step="1" style="width:70px" value="${esc(z.count ?? '')}"></td><td class="num"><input data-zk="size_32nd" type="number" step="1" style="width:70px" value="${esc(z.size_32nd ?? '')}"></td><td><button class="x" data-zrm="${i}">×</button></td></tr>`).join('')}</tbody></table><button class="btn sm" id="addZ" style="margin-top:6px">+ Nozzle size</button>`;
+      body.innerHTML = `<h2>2.4 Bit information</h2><div class="formrow" id="bt">${fields([
+        { k: 'bit_no', label: 'Bit no.' }, { k: 'manufacturer', label: 'Manufacturer' }, { k: 'bit_type', label: 'Type', type: 'select', options: ['PDC', 'Tricone (milled tooth)', 'Tricone (insert)', 'Hybrid', 'Impregnated', 'Core head', 'Other'] },
+        { k: 'iadc_code', label: 'IADC code' }, { k: 'serial_no', label: 'Serial no.' }, { k: 'size_mm', label: 'Size', type: 'number', q: 'hole_size' },
+        { k: 'depth_in_m', label: 'Depth in', type: 'number', q: 'depth' }, { k: 'depth_out_m', label: 'Depth out', type: 'number', q: 'depth' },
+        { k: 'hours', label: 'Bit hours', type: 'number', q: 'time_hours' }, { k: 'dull_grade', label: 'Dull grade (IADC)' },
+      ], st.bit)}<div id="c24" style="display:contents"></div></div><h3>Nozzles</h3><div id="noz">${drawNoz()}</div>
+      <p class="hint">TFA = sum of π/4 × (n/32 in)² over every nozzle.</p>`;
+      bind($('#bt'), st.bit);
+      const bindNoz = () => {
+        $$('[data-zk]', body).forEach((el) => { el.onchange = () => { st.bit.nozzles[Number(el.closest('tr').dataset.z)][el.dataset.zk] = el.value === '' ? null : Number(el.value); changed(); }; });
+        $$('[data-zrm]', body).forEach((b) => { b.onclick = () => { st.bit.nozzles.splice(Number(b.dataset.zrm), 1); $('#noz').innerHTML = drawNoz(); bindNoz(); changed(); }; });
+        $('#addZ').onclick = () => { st.bit.nozzles.push({ count: null, size_32nd: null }); $('#noz').innerHTML = drawNoz(); bindNoz(); };
+      };
+      bindNoz();
+      renderCalc = () => { $('#c24').innerHTML = calcBox('Total flow area (TFA)', esc(check.calc.tfa_mm2 ? fmtQ(check.calc.tfa_mm2, 'area', 3) : '–')); };
+    },
+    '2.5': async () => {
+      const bhas = await call('listBhas', { wellId: data.report.well_id });
+      const bha = st.s2.bha_id ? await call('getBha', st.s2.bha_id, { bitDepthM: st.s2.bit_depth_m ?? st.s2.md_m }) : null;
+      st.bha = bha;
+      body.innerHTML = `<h2>2.5 Drill string</h2><div class="formrow" id="ds">${fields([
+        { k: 'bha_id', label: 'BHA / drill string on this report', type: 'select', options: bhas.map((b) => [b.id, `${b.bha_no ? `#${b.bha_no} ` : ''}${b.name} (${b.status})`]), cls: 'wide' },
+        { k: 'bit_depth_m', label: 'Bit depth (blank = MD)', type: 'number', q: 'depth' },
+      ], st.s2)}</div>
+      <div class="toolbar">${can('edit') ? '<button class="btn" id="newBha">+ New BHA from the Drill String Master</button><button class="btn" id="cpBha">Copy a saved BHA</button>' : ''}${bha ? '<button class="btn" id="edBha">Open BHA</button>' : ''}</div>
+      ${bha ? `<div style="margin:8px 0">${pill(bha.status)} ${bha.source ? `<span class="tag">${esc(bha.source)}</span>` : ''} ${bha.status === 'Draft' ? '<span class="muted">Draft: it can still be changed. Approve it once it is checked.</span>' : ''}</div><div id="dsGrid"></div>` : '<div class="empty">No BHA on this report. Pick one above, build a new one, copy a saved one, or import a tally (2.6).</div>'}`;
+      bind($('#ds'), st.s2);
+      $('[data-k="bha_id"]', body).addEventListener('change', () => setTimeout(() => tabs['2.5'](), 50));
+      $('[data-k="bit_depth_m"]', body).addEventListener('change', () => setTimeout(() => tabs['2.5'](), 50));
+      if (bha) {
+        const master = await call('listDrillStringMaster', {});
+        bhaComponentGrid($('#dsGrid'), bha.string.rows.map((r) => ({ ...r })), { readOnly: true, master, holeSizeMm: st.openhole.hole_size_mm });
+        $('#dsGrid').insertAdjacentHTML('beforeend', `<div class="kpis" style="margin-top:8px">${kpi('Total string length', esc(fmtQ(bha.string.total_length_m, 'depth', 1)))}${kpi('BHA length', esc(fmtQ(bha.string.bha_length_m, 'depth', 1)))}${kpi('Top of string', esc(fmtQ(bha.string.top_md_m, 'depth', 1)), 'zero when the string reaches surface')}${kpi('Weight in air', esc(fmtQ(bha.string.air_weight_kg, 'mass', 0)))}</div>`);
+      }
+      const after = async (nid) => { if (nid) { st.s2.bha_id = nid; changed(); } tabs['2.5'](); };
+      if ($('#newBha')) $('#newBha').onclick = () => bhaDialog(null, { wellId: data.report.well_id, bitDepthM: st.s2.bit_depth_m ?? st.s2.md_m, casing: st.casing, onDone: after });
+      if ($('#edBha')) $('#edBha').onclick = () => bhaDialog(bha.id, { wellId: data.report.well_id, bitDepthM: st.s2.bit_depth_m ?? st.s2.md_m, casing: st.casing, onDone: after });
+      if ($('#cpBha')) $('#cpBha').onclick = async () => {
+        const [tpl, all] = await Promise.all([call('listBhas', { master: true }), call('listBhas', {})]);
+        const rows = [...tpl.map((b) => ({ ...b, where: 'BHA Master' })), ...all.map((b) => ({ ...b, where: b.well_name }))];
+        const m = openModal({ title: 'Copy a saved BHA to this well', size: 'medium', body: rows.length ? dataTable([{ k: 'where', label: 'From' }, { k: 'name', label: 'BHA' }, { k: 'components', label: 'Components', num: true }, { k: 'status', label: 'Status' }], rows, { cls: 'data compact', rowAttr: (r) => `class="clickable" data-cp="${r.id}"` }) : '<div class="empty">No saved BHAs yet.</div>', buttons: [{ label: 'Close' }] });
+        $$('[data-cp]', m.body).forEach((tr) => { tr.onclick = async () => { const nid = await call('copyBha', Number(tr.dataset.cp), { wellId: data.report.well_id }); m.close(); toast('Copied as a draft for this well'); after(nid); }; });
+      };
+      renderCalc = () => {};
+    },
+    '2.6': async () => {
+      body.innerHTML = `<h2>2.6 BHA import</h2>
+        <div class="formrow">${fields([{ k: 'bha_name', label: 'Name for the imported BHA', cls: 'wide' }, { k: 'bha_hole', label: 'Hole size (to check ODs)', type: 'number', q: 'hole_size' }], { bha_name: `BHA report #${data.report.report_no}`, bha_hole: st.openhole.hole_size_mm })}</div>
+        <div class="toolbar">${can('edit') ? '<button class="btn primary" id="impT">Import BHA tally (Excel or PDF)</button>' : ''}<button class="btn" id="tplB">Download template</button></div>
+        <ul class="hint" style="line-height:1.7">
+          <li>Excel (.xlsx, .xlsm, .csv) and PDF tallies with text are read; each PDF page is offered as a table. A scanned PDF (a picture of a page) has no text to read: import the Excel version.</li>
+          <li>Columns are matched to the Drill String Master fields; you can change the mapping and the unit of each column (inch, mm, ft, m, lb/ft).</li>
+          <li>Every row is checked: missing component names, missing dimensions, duplicate serial numbers or rows, component sequence (one bit, at the bottom; tools in a sensible order), units that look wrong, tools not in the Drill String Master and unrecognised tools. Rows can be corrected before importing.</li>
+          <li>The tally can list the string from the bit up or from the top down; it is stored with the bit first. The original file is kept with the import history.</li>
+        </ul>
+        <h3>Import history</h3><div id="ih"></div>`;
+      $('#tplB').onclick = () => downloadTemplate('bha', data.report.well_id);
+      if ($('#impT')) $('#impT').onclick = () => openImport('bha', { wellId: data.report.well_id, title: 'Import BHA tally', options: { report_id: o.id, name: $('[data-k="bha_name"]', body).value, hole_size_mm: cv($('[data-k="bha_hole"]', body).value, 'hole_size') },
+        onDone: async (res) => { if (res && res.target_id) { st.s2.bha_id = res.target_id; } tab = '2.5'; showCheck(); recheck(); await tabs['2.5'](); } });
+      $('#ih').innerHTML = await importHistoryHtml('bha', data.report.well_id);
+      bindImportHistory($('#ih'), 'bha', () => tabs['2.6']());
+      renderCalc = () => {};
+    },
+    '2.7': async () => {
+      const bha = st.s2.bha_id ? await call('getBha', st.s2.bha_id, { bitDepthM: st.s2.bit_depth_m ?? st.s2.md_m }) : null;
+      body.innerHTML = `<h2>2.7 BHA visualization</h2><div id="sch"></div>`;
+      if (!bha) { $('#sch').innerHTML = '<div class="empty">No BHA on this report yet (2.5).</div>'; return; }
+      schematicPanel($('#sch'), () => ({ components: bha.components, bitDepthM: st.s2.bit_depth_m ?? st.s2.md_m, title: `${data.well ? data.well.name : ''} · ${bha.name} · report #${data.report.report_no}`, holeSizeMm: st.openhole.hole_size_mm, casing: st.casing }));
+      renderCalc = () => {};
+    },
+    '2.8': () => {
+      body.innerHTML = `<h2>2.8 Drilling parameters</h2><div class="formrow" id="dp">${fields([
+        { k: 'wob_min_kn', label: 'WOB min', type: 'number', q: 'force' }, { k: 'wob_max_kn', label: 'WOB max', type: 'number', q: 'force' },
+        { k: 'rpm_min', label: 'RPM min', type: 'number', q: 'rotary_speed' }, { k: 'rpm_max', label: 'RPM max', type: 'number', q: 'rotary_speed' },
+        { k: 'rop_min_mh', label: 'ROP min', type: 'number', q: 'rop' }, { k: 'rop_max_mh', label: 'ROP max', type: 'number', q: 'rop' },
+        { k: 'rot_weight_kn', label: 'Rotating weight', type: 'number', q: 'force' }, { k: 'so_weight_kn', label: 'Slack-off weight', type: 'number', q: 'force' },
+        { k: 'pu_weight_kn', label: 'Pick-up weight', type: 'number', q: 'force' }, { k: 'drilling_hours', label: 'Drilling hours (if no time distribution)', type: 'number', q: 'time_hours' },
+      ], st.s2)}<div id="c28" style="display:contents"></div></div>
+      <p class="hint">Average ROP = depth drilled since the previous report ÷ drilling hours (Drilling and Sliding rows of the time distribution).</p>`;
+      bind($('#dp'), st.s2);
+      renderCalc = () => { $('#c28').innerHTML = `${calcBox('Depth drilled', esc(fmtQ(check.calc.drilled_m, 'depth', 1)))}${calcBox('Drilling hours', esc(fmtQ(check.calc.drilling_hours || st.s2.drilling_hours, 'time_hours', 2)))}${calcBox('Average ROP', esc(fmtQ(check.calc.avg_rop_mh, 'rop', 1)))}`; };
+    },
+    '2.9': () => {
+      const draw = () => {
+        body.innerHTML = `<h2>2.9 Time distribution</h2><table class="edit compact"><thead><tr><th>From</th><th>To</th><th class="num">Hours</th><th>Activity</th><th>Description</th><th>NPT</th><th></th></tr></thead>
+          <tbody>${st.time.map((t, i) => `<tr data-i="${i}"><td><input data-tk="from_time" type="time" value="${esc(t.from_time || '')}"></td><td><input data-tk="to_time" placeholder="hh:mm" title="hh:mm, 24:00 for midnight" style="width:110px" value="${esc(t.to_time || '')}"></td>
+            <td class="num calc">${esc(t.hours !== null && t.hours !== undefined ? Number(t.hours).toFixed(2) : '')}</td>
+            <td><select data-tk="category">${opt(L.timeCategories, t.category, { blankLabel: '' })}</select></td><td><input data-tk="description" style="min-width:260px" value="${esc(t.description || '')}"></td>
+            <td style="text-align:center"><input type="checkbox" data-tk="npt" style="width:auto" ${t.npt ? 'checked' : ''}></td><td><button class="x" data-rm="${i}">×</button></td></tr>`).join('')}</tbody></table>
+          <div class="toolbar" style="margin-top:8px"><button class="btn sm" id="addT">+ Add row</button><span class="spacer"></span><span id="tsum"></span></div>`;
+        $$('[data-tk]', body).forEach((el) => { el.onchange = () => {
+          const t = st.time[Number(el.closest('tr').dataset.i)];
+          t[el.dataset.tk] = el.type === 'checkbox' ? el.checked : el.value;
+          const mm = (s) => { const x = String(s || '').match(/^(\d{1,2}):(\d{2})$/); return x ? Number(x[1]) * 60 + Number(x[2]) : null; };
+          const a = mm(t.from_time); let b2 = mm(t.to_time); if (a !== null && b2 !== null) { if (b2 <= a) b2 += 1440; t.hours = (b2 - a) / 60; }
+          changed(); draw();
+        }; });
+        $$('[data-rm]', body).forEach((b) => { b.onclick = () => { st.time.splice(Number(b.dataset.rm), 1); changed(); draw(); }; });
+        $('#addT').onclick = () => { const last = st.time[st.time.length - 1]; st.time.push({ from_time: last ? last.to_time : '00:00', to_time: '', category: '', description: '', npt: false }); draw(); };
+        renderCalc();
+      };
+      renderCalc = () => { if ($('#tsum')) $('#tsum').innerHTML = `Total <b>${(check.calc.time_hours || 0).toFixed(2)} h</b> of 24 · NPT ${(check.calc.npt_from_time || 0).toFixed(2)} h · drilling ${(check.calc.drilling_hours || 0).toFixed(2)} h ${Math.abs((check.calc.time_hours || 0) - 24) < 0.01 ? '<span class="pill s-approved">24 h</span>' : '<span class="pill s-in-progress">not 24 h</span>'}`; };
+      draw();
+    },
+  };
+  const openTab = async (t) => { tab = t; showCheck(); await tabs[t](); renderCalc(); };
+  $$('#s2tabs [data-t]').forEach((b) => { b.onclick = () => openTab(b.dataset.t); });
+  $('#val').onclick = async () => { check = await call('validateReportS2', o.id, payload()); showCheck(); renderCalc(); toast(check.errors.length ? `${check.errors.length} problems to correct` : 'Well geometry and drill string check out'); };
+  const save = async (strict) => {
+    const r = await call('saveReportS2', o.id, payload(), { strict });
+    dirty = false; $('#dirty2').classList.add('hidden');
+    toast(strict ? 'Validated and saved' : 'Saved');
+    check = r; showCheck();
+    if (strict) go('s2-report', { id: o.id, tab: tab === '2.7' || tab === '2.6' || tab === '2.5' ? '2.8' : tab });
+  };
+  if ($('#sv')) $('#sv').onclick = () => save(false).catch(() => {});
+  if ($('#svv')) $('#svv').onclick = () => save(true).catch(() => {});
+  $('#toRep').onclick = () => { if (dirty && !confirm('Leave without saving the Stage 2 changes?')) return; go('report', { id: o.id }); };
+  await openTab(tab);
+}, 's2-report');

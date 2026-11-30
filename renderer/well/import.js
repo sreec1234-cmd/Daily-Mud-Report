@@ -6,6 +6,7 @@
 const IMPORT_OPTIONS = {
   inventory: [['updateExisting', 'Update products that already exist (matched by product code)', true], ['linkToWell', 'Also assign the imported products to the selected well', true]],
   obm: [['linkToWell', 'Select the imported formulations for the selected well', true]],
+  bha: [['dp_to_surface', 'The drill pipe at the top reaches surface: its length follows the bit depth on each report', true]],
 };
 
 // Which modules read PDF documents (from the import specifications, asked once).
@@ -22,13 +23,13 @@ async function downloadTemplate(module, wellId) {
   downloadBytes(bytes, `${module}-template.xlsx`);
 }
 
-function openImport(module, { wellId = null, title = 'Import from Excel', onDone = () => {} } = {}) {
+function openImport(module, { wellId = null, title = 'Import from Excel', onDone = () => {}, options: extraOptions = {} } = {}) {
   let session = null; // from importStart
   let setup = null; // sheet, headerRow, headers, mapping, units, top
   let edits = {};
   let preview = null;
   let onlyProblems = true;
-  const options = Object.fromEntries((IMPORT_OPTIONS[module] || []).map(([k, , d]) => [k, d]));
+  const options = { ...Object.fromEntries((IMPORT_OPTIONS[module] || []).map(([k, , d]) => [k, d])), ...extraOptions };
 
   const m = openModal({ title, body: '<div id="wiz"></div>', buttons: [] });
   const wiz = $('#wiz', m.body);

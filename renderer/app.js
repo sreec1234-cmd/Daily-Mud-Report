@@ -290,6 +290,7 @@ async function viewReport({ id, wellId }) {
       <button class="btn" id="next" ${report.next_id ? '' : 'disabled'}>Next day ›</button>
       <span class="spacer"></span>
       <span class="dirty-flag hidden" id="dirty">Unsaved changes</span>
+      ${report.id ? '<button class="btn" id="s2">Well geometry &amp; drill string ›</button>' : ''}
       ${report.id ? '<button class="btn danger" id="del">Delete report</button>' : ''}
       <button class="btn primary" id="save">Save report</button>
     </div>
@@ -472,6 +473,7 @@ async function viewReport({ id, wellId }) {
   $('#prev').onclick = () => go('report', { id: report.prev_id });
   $('#next').onclick = () => go('report', { id: report.next_id });
   if (report.id) {
+    $('#s2').onclick = () => go('s2-report', { id: report.id });
     $('#del').onclick = async () => {
       if (!confirm(`Delete report #${report.report_no} (${report.report_date})? This cannot be undone.`)) return;
       await call('deleteReport', report.id);

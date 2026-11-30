@@ -18,6 +18,7 @@ is not needed to run the program.
 |---|---|
 | `npm test` | 33 tests, 33 pass (9 existing daily-reporting tests unchanged, 12 Stage 1 tests, 5 document import tests, 7 master list and pit colour tests) |
 | `npm run test:ui` | Full workflow passes, no browser errors |
+| Stage 2 | 41 tests pass in total with Stage 2; `node test/ui/stage2.js` passes. See docs/stage2/STAGE2.md |
 
 ## What the tests cover
 

@@ -7,6 +7,7 @@
     "start": "electron .",
     "test": "node --test test/*.test.js",
     "test:ui": "node test/ui/workflow.js",
+    "test:ui2": "node test/ui/stage2.js",
     "dev:web": "node test/ui/harness.js"
   },
   "license": "UNLICENSED",

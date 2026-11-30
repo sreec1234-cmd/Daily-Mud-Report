@@ -188,3 +188,10 @@ table.compact td, table.compact th { padding: 4px 6px; font-size: 12px; }
 .pill.s-planned { background: var(--accent-soft); color: var(--accent); }
 .pill.s-suspended, .pill.s-standby, .pill.s-under-maintenance { background: var(--warn-soft); color: var(--warn); }
 .pill.s-abandoned, .pill.s-discontinued { background: var(--group); color: var(--danger); }
+
+/* Stage 2: BHA grid validation and schematic */
+tr.row-error td { background: color-mix(in srgb, var(--danger) 12%, transparent); }
+tr.row-warn td { background: color-mix(in srgb, #d99a00 14%, transparent); }
+.badge.bad { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
+#schBox svg g.comp { cursor: pointer; }
+#schBox svg g.comp:hover rect, #schBox svg g.comp:hover path { opacity: .85; }
