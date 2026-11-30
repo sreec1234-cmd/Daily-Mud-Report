@@ -34,6 +34,13 @@ function migrateV3(mdb) {
   FLUID_TYPES.forEach(([name, code, color], i) => db.run('INSERT INTO fluid_types(name, code, color, sort, builtin) VALUES (?,?,?,?,1)', [name, code, color, i]));
 }
 
+function migrateV5(mdb) {
+  const { V5_SQL, SI_UNITS } = require('../stage2/schema');
+  mdb.db.exec(V5_SQL);
+  const si = mdb._scalar("SELECT id FROM unit_profiles WHERE kind = 'si' AND builtin = 1");
+  if (si) for (const [q, u] of SI_UNITS) mdb.db.run('INSERT OR IGNORE INTO unit_profile_items(profile_id, quantity, unit) VALUES (?,?,?)', [si, q, u]);
+}
+
 function migrateV4(mdb) {
   mdb.db.exec(V4_SQL);
 }
@@ -370,4 +377,4 @@ const CORE_PERMS = {
   listUsers: 'admin', listRoles: 'read', saveUser: 'admin', changeOwnPassword: 'read', auditLog: 'read',
 };
 
-module.exports = { revisioned, migrateV2, migrateV3, migrateV4, coreMethods, CORE_PERMS, hashPassword, isBlank, num, str, nowIso, MODULES, ROLE_RANK, PERM_RANK };
+module.exports = { revisioned, migrateV2, migrateV3, migrateV4, migrateV5, coreMethods, CORE_PERMS, hashPassword, isBlank, num, str, nowIso, MODULES, ROLE_RANK, PERM_RANK };

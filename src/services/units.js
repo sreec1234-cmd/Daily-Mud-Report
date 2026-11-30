@@ -41,13 +41,22 @@
     // Marsh funnel time is measured for one quart; it is kept in s/qt (a time for another volume is not
     // proportional, so no conversion is offered).
     funnel_viscosity: { label: 'Funnel viscosity', canonical: 's/qt', units: { 's/qt': 1 } },
+    // Weight on bit and hook loads: 1 lbf = 4.4482216152605 N (exact by definition of the pound and g0);
+    // 1 tonne-force = 9.80665 kN.
+    force:       { label: 'Force (WOB, hook load)', canonical: 'kN', units: { klb: 4.4482216152605, kN: 1, lbf: 0.0044482216152605, tonf: 9.80665 } },
+    // Pipe weight per length: 1 lb/ft = 0.45359237 kg / 0.3048 m = 1.4881639435695537 kg/m.
+    linear_weight: { label: 'Weight per length', canonical: 'kg/m', units: { 'lb/ft': 0.45359237 / FT, 'kg/m': 1 } },
+    rotary_speed: { label: 'Rotary speed', canonical: 'rpm', units: { rpm: 1 } },
+    // Nozzle flow area: 1 in² = 645.16 mm² (exact).
+    area:        { label: 'Area (TFA)', canonical: 'mm2', units: { in2: 645.16, mm2: 1 } },
+    time_hours:  { label: 'Time', canonical: 'hr', units: { hr: 1 } },
   };
 
   // Display names for unit codes.
   const LABELS = {
     'kg/m3': 'kg/m³', m3: 'm³', 'm3/min': 'm³/min', 'm3/hr': 'm³/hr', degC: '°C', degF: '°F', 'mPa.s': 'mPa·s',
     'lb/100ft2': 'lb/100ft²', 'deg/100ft': '°/100ft', 'deg/30m': '°/30m', 'deg/10m': '°/10m', deg: '°',
-    'm3/stk': 'm³/stk', um: 'µm', 'g/cc': 'g/cm³',
+    'm3/stk': 'm³/stk', um: 'µm', 'g/cc': 'g/cm³', in2: 'in²', mm2: 'mm²',
   };
 
   const PROFILES = {
@@ -56,12 +65,14 @@
       pressure: 'psi', temperature: 'degF', volume: 'bbl', viscosity: 'cP', stress: 'lb/100ft2', fluid_loss: 'mL',
       concentration: 'ppb', rop: 'ft/hr', dogleg: 'deg/100ft', angle: 'deg', displacement: 'bbl/stk', mass: 'lb',
       concentration_ion: 'mg/L', voltage: 'V', percent: '%', screen_opening: 'um', funnel_viscosity: 's/qt',
+      force: 'klb', linear_weight: 'lb/ft', rotary_speed: 'rpm', area: 'in2', time_hours: 'hr',
     },
     si: {
       depth: 'm', length: 'mm', dimension: 'm', hole_size: 'mm', mud_weight: 'kg/m3', density: 'kg/m3', flow_rate: 'm3/hr',
       pressure: 'kPa', temperature: 'degC', volume: 'm3', viscosity: 'cP', stress: 'Pa', fluid_loss: 'mL',
       concentration: 'kg/m3', rop: 'm/hr', dogleg: 'deg/30m', angle: 'deg', displacement: 'm3/stk', mass: 'kg',
       concentration_ion: 'mg/L', voltage: 'V', percent: '%', screen_opening: 'um', funnel_viscosity: 's/qt',
+      force: 'kN', linear_weight: 'kg/m', rotary_speed: 'rpm', area: 'mm2', time_hours: 'hr',
     },
   };
 
@@ -82,6 +93,9 @@
     '°/100ft': 'deg/100ft', 'deg/100 ft': 'deg/100ft', '°/30m': 'deg/30m', 'deg/30 m': 'deg/30m', '°': 'deg', degrees: 'deg', degree: 'deg',
     'bbl/stroke': 'bbl/stk', 'gal/stroke': 'gal/stk', ppm: 'ppm', 'mg/l': 'mg/L', v: 'V', volts: 'V', pct: '%', percent: '%',
     micron: 'um', microns: 'um', 'µm': 'um', μm: 'um',
+    'kips': 'klb', kip: 'klb', 'k lbs': 'klb', 'klbs': 'klb', 'klbf': 'klb', 'lbs': 'lbf', 'kn': 'kN', 'ton': 'tonf', tons: 'tonf', 't': 'tonf', mt: 'tonf',
+    'lbs/ft': 'lb/ft', 'ppf': 'lb/ft', '#/ft': 'lb/ft', 'lbm/ft': 'lb/ft', 'kg/mtr': 'kg/m', 'in²': 'in2', 'sq in': 'in2', 'sq.in': 'in2', 'mm²': 'mm2',
+    hrs: 'hr', hours: 'hr', h: 'hr', 'r/min': 'rpm',
     'sec/qt': 's/qt', 's/quart': 's/qt', 'sec/quart': 's/qt', 'sec': 's/qt', s: 's/qt',
   };
 

@@ -7,7 +7,7 @@ const path = require('path');
 const engine = require('../services/importer');
 const Units = require('../services/units');
 
-const SPEC_FILES = ['products', 'obm', 'programme', 'mudprog', 'survey', 'formations', 'engineers'];
+const SPEC_FILES = ['products', 'obm', 'programme', 'mudprog', 'survey', 'formations', 'engineers', '../stage2/casing', '../stage2/drillstring'];
 let SPECS = null;
 function specs() {
   if (!SPECS) {
@@ -27,7 +27,7 @@ const publicFields = (spec) => spec.fields.map(({ key, label, type, required, qu
 
 const methods = {
   importSpecsList() {
-    return Object.entries(specs()).map(([module, s]) => ({ module, title: s.title, wellScoped: !!s.wellScoped, pdf: !!s.extract && s.pdf !== false, fields: publicFields(s) }));
+    return Object.entries(specs()).map(([module, s]) => ({ module, title: s.title, wellScoped: !!s.wellScoped, pdf: (!!s.extract || s.pdf === true) && s.pdf !== false, fields: publicFields(s) }));
   },
 
   async importStart(module, wellId, file) {
@@ -39,7 +39,7 @@ const methods = {
     }
     if (!file || !file.bytes || !file.name) throw new Error('No file received.');
     const isPdf = /\.pdf$/i.test(file.name);
-    if (isPdf && (!spec.extract || spec.pdf === false)) throw new Error(`${spec.title} can be imported from Excel only. Use the Excel template.`);
+    if (isPdf && ((!spec.extract && spec.pdf !== true) || spec.pdf === false)) throw new Error(`${spec.title} can be imported from Excel only. Use the Excel template.`);
     const read = await engine.readDocument(file.name, file.bytes);
     let sheets = read.sheets;
     if (!sheets.length) throw new Error('The workbook has no worksheets.');

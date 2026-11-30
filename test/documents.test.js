@@ -227,5 +227,5 @@ test('scanned PDFs and modules without document import are refused with a messag
   const notProgramme = makePdf([[{ x: 40, y: 40, text: 'Daily report summary with no programme tables in it at all.', size: 10 }]]);
   await assert.rejects(db.importStart('mudprog', wellId, { name: 'x.pdf', bytes: notProgramme }), /No approved mud programme tables were found/);
   const specs = db.importSpecsList();
-  assert.deepStrictEqual(specs.filter((x) => x.pdf).map((x) => x.module).sort(), ['formations', 'mudprog', 'pddp']);
+  assert.deepStrictEqual(specs.filter((x) => x.pdf).map((x) => x.module).sort(), ['bha', 'formations', 'mudprog', 'pddp']);
 });

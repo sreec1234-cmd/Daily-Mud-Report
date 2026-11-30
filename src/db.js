@@ -7,9 +7,9 @@
 const fs = require('fs');
 const path = require('path');
 const initSqlJs = require('sql.js');
-const { migrateV2, migrateV3, migrateV4 } = require('./stage1/core');
+const { migrateV2, migrateV3, migrateV4, migrateV5 } = require('./stage1/core');
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (
@@ -263,6 +263,18 @@ class MudDatabase {
       } catch (err) {
         this.db.run('ROLLBACK');
         throw new Error(`Database upgrade to version 4 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 5) {
+      // Stage 2: casing and drill string masters, BHA configurations, report geometry / bit / parameters / time.
+      this.db.run('BEGIN');
+      try {
+        migrateV5(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 5 failed, nothing was changed: ${err.message}`);
       }
       this._migrated = true;
     }

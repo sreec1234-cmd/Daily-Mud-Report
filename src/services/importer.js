@@ -187,8 +187,10 @@ function buildRecords({ rows, headerRow, mapping, units, fields, edits = {} }) {
             try { c = Units.toCanonical(n, f.quantity, units[f.key]); } catch (err) { rec._errors.push({ type: 'unit', field: f.key, message: err.message }); return; }
             rec._orig[f.key] = { value: n, unit: units[f.key] };
           }
-          if (f.min !== undefined && n < f.min) rec._errors.push({ type: 'range', field: f.key, message: `${f.label} ${n} is below ${f.min}` });
-          if (f.max !== undefined && n > f.max) rec._errors.push({ type: 'range', field: f.key, message: `${f.label} ${n} is above ${f.max}` });
+          // Limits are in the field's canonical unit; the message shows them in the unit of the file.
+          const lim = (x) => (f.quantity ? `${+Units.fromCanonical(x, f.quantity, units[f.key]).toPrecision(4)} ${units[f.key]}` : x);
+          if (f.min !== undefined && c < f.min) rec._errors.push({ type: 'range', field: f.key, message: `${f.label} ${n} is below ${lim(f.min)}` });
+          if (f.max !== undefined && c > f.max) rec._errors.push({ type: 'range', field: f.key, message: `${f.label} ${n} is above ${lim(f.max)}` });
           rec[f.key] = c;
           return;
         }
