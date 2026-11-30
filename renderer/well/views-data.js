@@ -115,8 +115,12 @@ const OBM_FIELDS = [
   { k: 'fluid_loss_additive', label: 'Fluid loss additive' }, { k: 'brine_type', label: 'Brine type' }, { k: 'weighting_material', label: 'Weighting material' },
   { k: 'mud_weight_kgm3', label: 'Mud weight', type: 'number', q: 'mud_weight' }, { k: 'reference_formulation', label: 'Reference formulation' },
   { k: 'temp_min_c', label: 'Temperature min', type: 'number', q: 'temperature' }, { k: 'temp_max_c', label: 'Temperature max', type: 'number', q: 'temperature' },
+  { k: 'fluid_class', label: 'Fluid class' }, { k: 'contract_type', label: 'Contract' }, { k: 'unit_size', label: 'Unit size' },
+  { k: 'unit_price', label: 'Unit price', type: 'number' }, { k: 'currency', label: 'Currency' },
   { k: 'remarks', label: 'Remarks', type: 'textarea', cls: 'full' },
 ];
+// Unit price as stored, with its currency when the price list states one.
+const obmPrice = (r) => (blank(r.unit_price) ? '' : `${esc(Number(r.unit_price).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 3 }))}${r.currency ? ` ${esc(r.currency)}` : ''}`);
 const compRow = (c = {}) => `<tr><td><input data-k="product_name" value="${esc(c.product_name || '')}" list="dlProds"></td><td><input data-k="function" value="${esc(c.function || '')}"></td>
   <td class="num"><input data-k="concentration_kgm3" data-q="concentration" type="number" step="any" value="${esc(dn(c.concentration_kgm3, 'concentration'))}"></td><td><button class="x" data-rmc>×</button></td></tr>`;
 
@@ -191,16 +195,17 @@ s1view('s1-obm', async () => {
   const chosenRev = new Set(chosen.map((c) => c.revision_id));
   const reload = () => go('s1-obm');
   h.body.innerHTML = `
-    <div class="toolbar"><span class="muted">${list.length} formulations in the master. ${chosen.length} selected for this well.</span><span class="spacer"></span>
+    <div class="toolbar"><span class="muted">${list.length} formulations in the master. ${chosen.length} selected for this well.</span><input id="obmFind" placeholder="Search ID, name, contract" style="width:220px;margin-left:10px"><span class="spacer"></span>
       <button class="btn" id="tpl">Download template</button>${can('edit') ? '<button class="btn" id="imp">Import from Excel</button><button class="btn" id="newF">+ New formulation</button><button class="btn primary" id="saveSel">Save selection for this well</button>' : ''}</div>
     <div class="panel" style="padding:0">${dataTable([
     { k: 'pick', label: 'Use', fmt: (r) => { const revId = r.approved_revision_id || r.latest_revision_id; const on = chosen.some((c) => c.formulation_code === r.formulation_code); return `<input type="checkbox" style="width:auto" data-pick="${revId}" ${on ? 'checked' : ''} ${can('edit') ? '' : 'disabled'}>`; } },
     { k: 'formulation_code', label: 'Formulation ID', fmt: (r) => `<b>${esc(r.formulation_code)}</b>` }, { k: 'name', label: 'Name' }, { k: 'mud_system', label: 'Mud system' },
     { k: 'base_oil', label: 'Base oil' }, { k: 'owr', label: 'OWR' }, { k: 'mud_weight_kgm3', label: 'Mud weight', q: 'mud_weight' },
+    { k: 'contract_type', label: 'Contract' }, { k: 'unit_size', label: 'Unit size' }, { k: 'unit_price', label: 'Unit price', num: true, fmt: obmPrice },
     { k: 'latest_revision', label: 'Latest revision', fmt: (r) => `${r.latest_revision} ${pill(r.latest_status)}` },
     { k: 'ap', label: 'Approved', fmt: (r) => (r.approved_revision_id ? '<span class="tag approved">approved</span>' : '<span class="muted">none</span>') },
   ], list, { empty: 'No formulations yet. Import the OBM master or add one.', rowAttr: (r) => `class="clickable" data-form="${r.id}"` })}</div>
-    ${chosen.length ? `<div class="panel"><h2>Selected for this well</h2>${dataTable([{ k: 'formulation_code', label: 'ID' }, { k: 'name', label: 'Name' }, { k: 'revision_no', label: 'Revision', num: true }, { k: 'status', label: 'Status', fmt: (r) => pill(r.status) }, { k: 'mud_weight_kgm3', label: 'Mud weight', q: 'mud_weight' }], chosen, { cls: 'data compact' })}
+    ${chosen.length ? `<div class="panel"><h2>Selected for this well</h2>${dataTable([{ k: 'formulation_code', label: 'ID' }, { k: 'name', label: 'Name' }, { k: 'revision_no', label: 'Revision', num: true }, { k: 'status', label: 'Status', fmt: (r) => pill(r.status) }, { k: 'mud_weight_kgm3', label: 'Mud weight', q: 'mud_weight' }, { k: 'contract_type', label: 'Contract' }, { k: 'unit_size', label: 'Unit size' }, { k: 'unit_price', label: 'Unit price', num: true, fmt: obmPrice }], chosen, { cls: 'data compact' })}
       ${chosen.some((c) => c.status !== 'Approved') ? '<div class="notice warn" style="margin-top:8px">Some selected formulations are not approved yet. Approve them before the well setup can be approved.</div>' : ''}</div>` : ''}
     <div id="naSlot"></div>
     <div class="panel"><h2>Import history</h2><div id="histSlot"></div></div>`;
@@ -209,6 +214,7 @@ s1view('s1-obm', async () => {
   if ($('#newF')) $('#newF').onclick = () => obmEditor(null, reload);
   if ($('#saveSel')) $('#saveSel').onclick = async () => { await call('setWellFormulations', S1.wellId, $$('[data-pick]:checked').map((c) => Number(c.dataset.pick))); toast('Selection saved'); reload(); };
   $$('tr[data-form]').forEach((tr) => tr.addEventListener('click', (e) => { if (e.target.closest('input')) return; obmDetail(Number(tr.dataset.form), reload); }));
+  $('#obmFind').oninput = (e) => { const t = e.target.value.trim().toLowerCase(); $$('tr[data-form]').forEach((tr) => { tr.style.display = !t || tr.textContent.toLowerCase().includes(t) ? '' : 'none'; }); };
   naPanel('obm', $('#naSlot'), 'a well drilled only with water-based mud');
   $('#histSlot').innerHTML = await importHistoryHtml('obm', null);
   bindImportHistory($('#histSlot'), 'obm', reload);

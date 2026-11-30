@@ -41,11 +41,12 @@ const methods = {
   listObmFormulations({ search = '' } = {}) {
     const q = `%${String(search).trim()}%`;
     return this._all(`SELECT f.*, r.id AS latest_revision_id, r.revision_no AS latest_revision, r.status AS latest_status, r.mud_weight_kgm3, r.owr, r.base_oil,
+        r.fluid_class, r.contract_type, r.unit_size, r.unit_price, r.currency,
         (SELECT COUNT(*) FROM obm_formulation_revisions WHERE formulation_id = f.id) AS revisions,
         (SELECT id FROM obm_formulation_revisions WHERE formulation_id = f.id AND status = 'Approved') AS approved_revision_id
       FROM obm_formulations f
       JOIN obm_formulation_revisions r ON r.id = (SELECT id FROM obm_formulation_revisions WHERE formulation_id = f.id ORDER BY revision_no DESC LIMIT 1)
-      WHERE f.deleted_at IS NULL AND (f.formulation_code LIKE ?1 OR f.name LIKE ?1 OR COALESCE(f.mud_system,'') LIKE ?1 OR COALESCE(r.base_oil,'') LIKE ?1)
+      WHERE f.deleted_at IS NULL AND (f.formulation_code LIKE ?1 OR f.name LIKE ?1 OR COALESCE(f.mud_system,'') LIKE ?1 OR COALESCE(r.base_oil,'') LIKE ?1 OR COALESCE(r.contract_type,'') LIKE ?1)
       ORDER BY f.formulation_code`, [q]);
   },
   getObmRevision(id) {
@@ -120,7 +121,8 @@ const methods = {
     };
   },
   listWellFormulations(wellId) {
-    return this._all(`SELECT r.id AS revision_id, r.revision_no, r.status, f.formulation_code, f.name, r.mud_weight_kgm3, r.owr
+    return this._all(`SELECT r.id AS revision_id, r.revision_no, r.status, f.formulation_code, f.name, r.mud_weight_kgm3, r.owr,
+      r.contract_type, r.unit_size, r.unit_price, r.currency
       FROM well_formulations wf JOIN obm_formulation_revisions r ON r.id = wf.revision_id JOIN obm_formulations f ON f.id = r.formulation_id
       WHERE wf.well_id = ? ORDER BY f.formulation_code`, [wellId]);
   },

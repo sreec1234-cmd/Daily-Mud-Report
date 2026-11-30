@@ -132,7 +132,7 @@ Step 2 then offers **Read from workbook** first, already mapped; the original sh
   becomes one formulation with its mud system, oil/water ratio, weighting material, mud weight, fluid class,
   unit size, unit price and contract. The ID is made from contract, type and mud weight (for example
   `DEV-OBM-80/20-CACO3-MW7.4`) so a new price list updates the same formulations. A price list is not ticked
-  for the well as a whole; tick the mud types you use.
+  for the well as a whole; tick the mud types you use. The OBM formulations list and the "Selected for this well" table show contract, unit size and unit price; the search box above the list filters it. The price list states no currency, so the price is shown without one until a currency column or a "Price KWD" style header is given.
 - **Planned wellpath report** (planning software export): the station table is found under the report header,
   with its units from the row under the headers (`[ft]`, `[°/100ft]`). TVDSS, grid coordinates, latitude and
   longitude, toolface and comments are kept. Two stations at the same depth (a casing point and a KOP marker)

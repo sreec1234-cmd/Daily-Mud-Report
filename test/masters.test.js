@@ -145,6 +145,11 @@ test('whole-mud price list: one formulation per mud type and weight, with price,
   const r = db.getObmFormulation(f.id).revisions[0];
   near(r.mud_weight_kgm3, Units.toCanonical(7.4, 'mud_weight', 'ppg'));
   assert.deepEqual([r.owr, r.weighting_material, r.fluid_class, r.unit_size, r.unit_price, r.contract_type], ['80/20', 'CaCO3', 'Whole Mud', '1 bbl', 20.5, 'Dev Wells']);
+  // The price reaches the lists the screens show (master list and the well's selection).
+  assert.deepEqual([f.unit_price, f.unit_size, f.contract_type], [20.5, '1 bbl', 'Dev Wells']);
+  db.setWellFormulations(wellId, [f.latest_revision_id]);
+  const w = db.listWellFormulations(wellId)[0];
+  assert.deepEqual([w.unit_price, w.unit_size, w.contract_type], [20.5, '1 bbl', 'Dev Wells']);
 });
 
 // ---------------- wellpath report ----------------
