@@ -109,6 +109,9 @@ async function tally(file) {
   const pEmu = db.saveProductMaster({ code: 'UI-EMU', name: 'Emulsifier (synthetic)', category: 'Emulsifier', unit: 'drum', sg: 0.94, packaging: '55 gal drum', unit_price: 640 });
   db.setWellProducts(wellId, [pBar, pEmu]);
   const pitA = db.savePit(wellId, { pit_code: 'PA', name: 'Active 1', pit_type: 'Active', shape: 'Rectangular', length_m: 6, width_m: 2.5, height_m: 2.4, initial_volume_m3: 20 });
+  // Fluid master: a whole mud formulation of the OBM Master, assigned to the well, at 13.89 per bbl.
+  const obmRev = db.saveObmFormulation({ formulation_code: 'UI-OBM-11', name: 'OBM 80/20 MW-11.0', owr: '80/20', mud_weight_kgm3: 11 * 119.826427, fluid_class: 'Whole Mud', unit_size: '1 /bbl', unit_price: 13.89 }).revision_id;
+  db.addWellFormulations(wellId, [obmRev], { approve: true });
   const pitR = db.savePit(wellId, { pit_code: 'PR', name: 'Reserve 1', pit_type: 'Reserve', shape: 'Rectangular', length_m: 6, width_m: 2.5, height_m: 2.4, initial_volume_m3: 10 });
   // Solids control equipment of the well configuration (used by 12.0).
   db.saveShaker(wellId, { shaker_code: 'SHK-1', name: 'Shaker 1', manufacturer: 'Synthetic', model: 'S-4', number_of_screens: 4, rated_capacity_m3min: 600 * 0.003785411784, screens: [{ mesh: '120' }, { mesh: '120' }, { mesh: '80' }, { mesh: '80' }] });
@@ -442,34 +445,50 @@ async function tally(file) {
   step('product inventory: receipts, consumption by pit with volume added, transfer out, closing stock and cost');
   noErrors('product inventory');
 
-  // 14.0 Fluid inventory (volumes in bbl): Active 1 opens at 20 m3 (125.80 bbl), Reserve 1 at 10 m3 (62.90 bbl), hole 0.
+  // 14.0 Fluid inventory (volumes in bbl): Active 1 opens at 20 m3 (125.80 bbl), Reserve 1 at 10 m3 (62.90 bbl); the hole
+  // volume is calculated from the geometry typed in 1.0 to 5.0 (first report with fluids: the hole is full already).
   await page.click('#s2tabs [data-t="2.14"]');
   await page.waitForSelector('#flSub');
+  assert.match(await page.textContent('#flHole'), /Hole volume not calculated: no hole size for 450\.0 m/, 'no open hole size yet');
+  // 3.0 Open hole: 12-1/4" from the shoe (1,200 ft) to the MD; the hole volume follows.
+  await page.click('#s2tabs [data-t="2.3"]');
+  await page.fill('#s2body [data-k="hole_size_mm"]', '12.25');
+  await page.press('#s2body [data-k="hole_size_mm"]', 'Tab');
+  await page.waitForTimeout(500);
+  await page.click('#s2tabs [data-t="2.14"]');
+  await page.waitForSelector('#flHoleV');
   const flRow = '#flT tbody tr:last-child';
+  // Whole mud from the fluid master: 100 bbl at 13.89 per bbl into the reserve pit.
   await page.click('#flAdd');
+  assert.equal(await page.$eval(`${flRow} [data-fk="sub_type"]`, (e) => e.value), 'Whole mud from mud plant');
+  assert.equal(await page.$eval(`${flRow} [data-fk="fluid_id"]`, (e) => e.value), String(obmRev), 'the only fluid of the master is chosen');
   await page.selectOption(`${flRow} [data-fk="to_loc"]`, String(pitR));
   await page.fill(`${flRow} [data-fk="volume_m3"]`, '100');
+  await page.waitForTimeout(600);
+  assert.equal(await page.textContent(`${flRow} [data-fc]`), '1,389.00', 'cost = 100 bbl × 13.89');
+  assert.equal(await page.$$eval('#flT [data-fk="to_loc"] option[value="hole"]', (o) => o.length), 0, 'a calculated hole takes no receipts');
   await page.click('[data-fsub="transfer"]');
   await page.click('#flAdd');
   await page.selectOption(`${flRow} [data-fk="from_loc"]`, String(pitR));
   await page.selectOption(`${flRow} [data-fk="to_loc"]`, String(pitA));
   await page.fill(`${flRow} [data-fk="volume_m3"]`, '50');
-  await page.click('#flAdd');
-  await page.selectOption(`${flRow} [data-fk="from_loc"]`, String(pitA));
-  await page.selectOption(`${flRow} [data-fk="to_loc"]`, 'hole');
-  await page.fill(`${flRow} [data-fk="volume_m3"]`, '80');
+  await page.selectOption(`${flRow} [data-fk="fluid_id"]`, String(obmRev));
   await page.click('[data-fsub="loss"]');
   await page.click('#flAdd');
+  await page.selectOption(`${flRow} [data-fk="sub_type"]`, 'Formation (downhole)');
+  await page.waitForTimeout(400);
   assert.equal(await page.$eval(`${flRow} [data-fk="from_loc"]`, (e) => e.value), 'hole', 'a downhole loss comes out of the hole');
   await page.fill(`${flRow} [data-fk="volume_m3"]`, '10');
-  await page.waitForTimeout(600);
-  // Active 1 = 125.80 + 50 − 80 + 9.41 (treatment products of 13.0) = 105.21; hole = 80 − 10 = 70; circulating 175.2.
+  await page.waitForTimeout(700);
+  // Active 1 = 125.80 + 50 + 9.41 (products of 13.0) − 10 (hole loss made up from Active 1, the pit filling the hole).
   const locTxt = (k) => page.textContent(`#flLoc tr[data-lk="${k}"] [data-c="closing"]`);
-  assert.match(await locTxt(String(pitA)), /^105\.21$/, 'active pit with the treatment volume');
+  assert.match(await locTxt(String(pitA)), /^175\.21$/, 'active pit with the product volume and the hole make-up');
   assert.match(await locTxt(String(pitR)), /^112\.90?$/);
-  assert.match(await locTxt('hole'), /^70(\.0+)?$/);
-  assert.match(await page.textContent('#flKpis'), /Circulating volume\s*175\.2 bbl/);
-  assert.match(await page.textContent('#cVol'), /175\.2 bbl/, 'circulating volume card');
+  const holeTxt = (await page.textContent('#flHoleV')).replace(/\s*bbl.*/, '');
+  assert.ok(Number(holeTxt.replace(/,/g, '')) > 0, 'hole volume calculated');
+  assert.equal(await page.textContent(`#flLoc tr[data-lk="${pitA}"] [data-c="transfers"]`), '+40', 'transfer in 50, hole make-up 10');
+  assert.match(await page.textContent('#flStock'), /OBM 80\/20 MW-11\.0.*\+100.*−50.*50/s, 'fluid stock: received 100, used 50, closing 50');
+  assert.match(await page.textContent('#cDaily'), /3,919\.00/, 'daily cost: products 2,530 + whole mud 1,389');
   // Measured volume of the reserve pit: 110 bbl, 2.90 bbl less; booked as a correction.
   await page.fill(`#flLoc [data-fm="${pitR}"]`, '110');
   await page.waitForTimeout(600);
@@ -479,12 +498,13 @@ async function tally(file) {
   assert.match(await locTxt(String(pitR)), /^110(\.0+)?$/, 'correction booked');
   assert.equal(await page.$eval('#flSub .on', (b) => b.dataset.fsub), 'adjustment');
   await shot('10f-fluid-inventory');
-  step('fluid inventory: receipt, transfers to the hole, downhole loss, treatment volume, measured volume booked');
+  step(`fluid inventory: whole mud from the fluid master with cost, transfer, downhole loss made up from the active pit, hole ${holeTxt} bbl calculated, measured volume booked`);
   noErrors('fluid inventory');
   // Active inventory: products and fluids together.
   await page.click('#s2tabs [data-t="inv"]');
   await page.waitForSelector('#aiKpis');
-  assert.match(await page.textContent('#aiKpis'), /Fluid on location\s*285\.2 bbl/);
+  assert.match(await page.textContent('#aiKpis'), /Fluid on location/);
+  assert.match(await page.textContent('#aiKpis'), /whole mud 694\.50/, 'whole mud stock value 50 bbl × 13.89');
   assert.match(await page.textContent('#aiProducts'), /Barite \(synthetic\).*350/s);
   assert.match(await page.textContent('#aiFluids'), /Reserve 1.*110/s);
   await shot('10g-active-inventory');
@@ -501,16 +521,19 @@ async function tally(file) {
   assert.ok(Math.abs(mud.checks[0].mw - 12 * 119.826427) < 1e-6, 'mud weight stored in kg/m3');
   assert.equal(mud.check.calc[0].pv, 21);
   await page.waitForSelector('#s2tabs .on[data-t="inv"]', { state: 'attached' });
-  assert.match(await page.textContent('#cDaily'), /2,530\.00/, 'saved daily cost');
+  assert.match(await page.textContent('#cDaily'), /3,919\.00/, 'saved daily cost');
   await shot('09-saved');
   if (shots) { await page.setViewportSize({ width: 1440, height: 4200 }); await page.waitForTimeout(300); await page.screenshot({ path: path.join(shots, '09b-report-full.png') }); await page.setViewportSize({ width: 1440, height: 900 }); }
   const invSaved = db.getReportInventory(r2);
   assert.equal(invSaved.saved, true); assert.equal(invSaved.tx.length, 5);
   assert.equal(invSaved.check.stock.find((x) => x.product_id === pBar).closing, 350);
   const flSaved = db.getReportFluids(r2);
-  assert.equal(flSaved.saved, true); assert.equal(flSaved.tx.length, 5); assert.equal(flSaved.measured[String(pitR)] !== undefined, true);
-  assert.ok(Math.abs(flSaved.check.locations.find((l) => l.key === 'hole').closing_m3 - 70 * 0.158987294928) < 1e-9, 'hole volume stored in m3');
-  assert.ok(Math.abs(db._get('SELECT hole FROM volumes WHERE report_id = ?', [r2]).hole - 70) < 1e-3, 'dashboard volumes in bbl');
+  assert.equal(flSaved.saved, true); assert.equal(flSaved.tx.length, 4); assert.equal(flSaved.measured[String(pitR)] !== undefined, true);
+  assert.equal(flSaved.check.totals.hole_auto, true);
+  const holeSaved = flSaved.check.locations.find((l) => l.key === 'hole').closing_m3;
+  assert.ok(Math.abs(holeSaved / 0.158987294928 - Number(holeTxt.replace(/,/g, ''))) < 0.06, 'saved hole volume = the one shown');
+  assert.ok(Math.abs(db._get('SELECT hole FROM volumes WHERE report_id = ?', [r2]).hole - holeSaved / 0.158987294928) < 1e-3, 'dashboard volumes in bbl');
+  assert.ok(Math.abs(flSaved.check.totals.fluid_cost - 1389) < 1e-6);
   const solSaved = db.getReportSolids(r2);
   assert.equal(solSaved.saved, true); assert.equal(solSaved.shakers[0].screens[0].mesh, '140'); assert.equal(solSaved.shakers[0].hours, 24);
   assert.ok(Math.abs(solSaved.equipment.find((e) => e.category === 'Centrifuge').uf_kgm3 - 16.5 * 119.826427) < 1e-6, 'density stored in kg/m3');

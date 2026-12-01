@@ -7,9 +7,11 @@
 const fs = require('fs');
 const path = require('path');
 const initSqlJs = require('sql.js');
-const { migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, migrateV7, migrateV8, migrateV9, migrateV10, migrateV11 } = require('./stage1/core');
+const { migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, migrateV7, migrateV8, migrateV9, migrateV10, migrateV11, migrateV12 } = require('./stage1/core');
 
-const SCHEMA_VERSION = 11;
+const SCHEMA_VERSION = 12;
+// Whole mud received in 14.0 Fluid inventory is part of the daily cost.
+const { FLUID_COST_SQL } = require('./stage2/reportfluids');
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (
@@ -350,6 +352,18 @@ class MudDatabase {
       }
       this._migrated = true;
     }
+    if (v < 12) {
+      // 14.0 fluid inventory: fluid master and price on the lines, calculated hole volume and the pit filling the hole.
+      this.db.run('BEGIN');
+      try {
+        migrateV12(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 12 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
     this.db.run(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   }
 
@@ -565,7 +579,7 @@ class MudDatabase {
              s.hole_size,
              (SELECT mw FROM mud_checks WHERE report_id = r.id ORDER BY seq LIMIT 1) AS mw,
              (SELECT COALESCE(SUM(u.used * COALESCE(u.unit_price, p.unit_price)), 0)
-                FROM product_usage u JOIN products p ON p.id = u.product_id WHERE u.report_id = r.id) AS daily_cost
+                FROM product_usage u JOIN products p ON p.id = u.product_id WHERE u.report_id = r.id) + ${FLUID_COST_SQL('r.id')} AS daily_cost
       FROM reports r LEFT JOIN sections s ON s.id = r.section_id
       WHERE r.well_id = ?
       ORDER BY r.report_date DESC, r.report_no DESC`, [wellId]);
@@ -717,7 +731,7 @@ class MudDatabase {
              v.active, v.reserve, v.hole,
              COALESCE(v.loss_downhole, 0) + COALESCE(v.loss_surface, 0) + COALESCE(v.loss_sce, 0) AS losses,
              (SELECT COALESCE(SUM(u.used * COALESCE(u.unit_price, p.unit_price)), 0)
-                FROM product_usage u JOIN products p ON p.id = u.product_id WHERE u.report_id = r.id) AS daily_cost
+                FROM product_usage u JOIN products p ON p.id = u.product_id WHERE u.report_id = r.id) + ${FLUID_COST_SQL('r.id')} AS daily_cost
       FROM reports r
       LEFT JOIN sections s ON s.id = r.section_id
       LEFT JOIN mud_checks c ON c.report_id = r.id
@@ -760,6 +774,9 @@ class MudDatabase {
     return round(this._scalar(`
       SELECT COALESCE(SUM(u.used * COALESCE(u.unit_price, p.unit_price)), 0)
       FROM product_usage u JOIN products p ON p.id = u.product_id JOIN reports r ON r.id = u.report_id
+      WHERE r.well_id = ? AND (r.report_date < ? OR (r.report_date = ? AND r.report_no <= ?))`,
+      [wellId, ref.report_date, ref.report_date, ref.report_no]) + this._scalar(`
+      SELECT COALESCE(SUM(${FLUID_COST_SQL('r.id')}), 0) FROM reports r
       WHERE r.well_id = ? AND (r.report_date < ? OR (r.report_date = ? AND r.report_no <= ?))`,
       [wellId, ref.report_date, ref.report_date, ref.report_no]));
   }

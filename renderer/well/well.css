@@ -313,3 +313,6 @@ tr.row-warn td { background: color-mix(in srgb, #d99a00 14%, transparent); }
 .tag.warn { background: var(--warn-soft); color: var(--warn); }
 .tag.bad { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
 #flFlow .step { flex-basis: 92px; min-width: 92px; }
+.check-line select { width: auto; min-width: 180px; max-width: 280px; }
+.fl-hole .kpi.hl { background: var(--accent-soft); border-color: var(--accent); }
+.fl-loc td, .fl-loc th { white-space: nowrap; }
