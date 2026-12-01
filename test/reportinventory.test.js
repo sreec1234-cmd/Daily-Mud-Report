@@ -115,3 +115,28 @@ test('product lines of the old report screen are shown as transactions and keep 
   db.saveReport({ id: r0, well_id: wellId, report_no: 0, report_date: '2027-01-04' });
   assert.equal(db._scalar('SELECT COUNT(*) FROM product_usage WHERE report_id = ?', [r0]), 1);
 });
+
+test('adjustments follow their reason; incomplete lines are skipped by a plain save; "1,000 kg" is a thousand kg', async () => {
+  const { db, bar, emu, r1 } = await setup();
+  near(parsePack('1,000 kg big bag').si, 1000); near(parsePack('1,5 MT').si, 1500); near(parsePack('2,500.5 lb').si, 2500.5 * LB, 1e-9);
+  const v = db.validateReportInventory(r1, [
+    { tx_type: 'receipt', sub_type: 'Purchase', product_id: bar, qty: 100 },
+    { tx_type: 'adjustment', sub_type: 'Damaged', product_id: bar, qty: 5 },
+    { tx_type: 'adjustment', sub_type: 'Returned', product_id: bar, qty: -3 },
+    { tx_type: 'adjustment', sub_type: 'Correction', product_id: bar, qty: -1 },
+    { tx_type: 'adjustment', product_id: emu, qty: 2 },
+  ]);
+  near(v.stock.find((s) => s.product_id === bar).closing, 100 - 5 + 3 - 1);
+  assert.ok(v.errors.some((e) => /choose damaged, returned or correction/.test(e.message)));
+  const res = db.saveReportInventory(r1, [
+    { tx_type: 'receipt', sub_type: 'Purchase', product_id: bar, qty: 100 },
+    { tx_type: 'adjustment', sub_type: 'Damaged', product_id: bar, qty: 5 },
+    { tx_type: 'consumption', sub_type: 'Treatment', product_id: bar, qty: null },
+    { tx_type: 'transfer_out', sub_type: 'Rig', product_id: null, qty: 4 },
+  ]);
+  assert.equal(res.skipped, 2);
+  assert.equal(db.getReportInventory(r1).tx.length, 2);
+  const u = db._get('SELECT * FROM product_usage WHERE report_id = ? AND product_id = ?', [r1, bar]);
+  assert.deepEqual([u.received, u.used, u.returned], [100, 0, 5]);
+  assert.throws(() => db.saveReportInventory(r1, [{ tx_type: 'consumption', sub_type: 'Treatment', product_id: bar, qty: null }], { strict: true }), /enter the quantity/);
+});

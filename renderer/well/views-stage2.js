@@ -598,6 +598,7 @@ async function mountReportSections(host, o) {
     so.fromConfig = false; so.saved = true;
     const ivs = await call('saveReportInventory', o.id, iv.tx, { strict });
     iv.saved = true;
+    if (ivs.skipped) toast(`${ivs.skipped} product line${ivs.skipped > 1 ? 's were' : ' was'} not saved: no product or quantity (13.0 Product inventory)`, true);
     check = r; mudCheck = m; pumpCheck = p; solidsCheck = sv; invCheck = ivs; dirty = false; showCheck();
   };
   await openTab(tab);
@@ -764,12 +765,13 @@ function inventoryTab(body, iv, cb) {
   const fq = (v) => (v === null || v === undefined ? '' : (+Number(v).toFixed(3)).toLocaleString('en-US', { maximumFractionDigits: 3 }));
   const money = (v) => (v === null || v === undefined ? '' : Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
   const prodSel = (i, cur) => `<select data-ik="product_id" data-ix="${i}" ${ro ? 'disabled' : ''}><option value="">Choose a product…</option>${groups.map((g) => `<optgroup label="${esc(g)}">${cat.filter((p) => (p.category || 'Other') === g).map((p) => `<option value="${p.product_id}" ${Number(cur) === p.product_id ? 'selected' : ''}>${esc(p.name)} (${esc(p.unit || 'unit')}) · ${esc(p.code)}</option>`).join('')}</optgroup>`).join('')}</select>`;
-  const subSel = (i, t) => `<select data-ik="sub_type" data-ix="${i}" ${ro ? 'disabled' : ''}><option value=""></option>${T[t.tx_type].subs.map((x) => `<option ${t.sub_type === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
+  const SUB_LABEL = { Damaged: 'Damaged (stock down)', Returned: 'Returned to stock (stock up)', Correction: 'Correction (+ or −)' };
+  const subSel = (i, t) => `<select data-ik="sub_type" data-ix="${i}" ${ro ? 'disabled' : ''}><option value=""></option>${T[t.tx_type].subs.map((x) => `<option value="${esc(x)}" ${t.sub_type === x ? 'selected' : ''}>${esc(SUB_LABEL[x] || x)}</option>`).join('')}</select>`;
   const pitSel = (i, t) => `<select data-ik="pit_id" data-ix="${i}" ${ro ? 'disabled' : ''}><option value="">${iv.pits.length ? 'Choose a pit…' : 'No pits configured'}</option>${['Active', 'Suction', 'Reserve'].concat([...new Set(iv.pits.map((x) => x.pit_type).filter((x) => !['Active', 'Suction', 'Reserve'].includes(x)))]).map((ty) => {
     const list = iv.pits.filter((x) => (x.pit_type || 'Other') === ty || (!x.pit_type && ty === 'Other'));
     return list.length ? `<optgroup label="${esc(ty)}">${list.map((x) => `<option value="${x.id}" ${Number(t.pit_id) === x.id ? 'selected' : ''}>${esc(x.name)} · ${esc(x.pit_code)}</option>`).join('')}</optgroup>` : '';
   }).join('')}</select>`;
-  const qty = (i, t) => `<span class="qty"><input data-ik="qty" data-ix="${i}" type="number" step="any" ${t.tx_type === 'adjustment' ? '' : 'min="0"'} value="${esc(t.qty ?? '')}" ${ro ? 'readonly' : ''} placeholder="${t.tx_type === 'adjustment' ? '+ / −' : '0'}"><span class="u">${esc((prod(t.product_id) || {}).unit || '')}</span></span>`;
+  const qty = (i, t) => `<span class="qty"><input data-ik="qty" data-ix="${i}" type="number" step="any" ${t.tx_type === 'adjustment' ? '' : 'min="0"'} value="${esc(t.qty ?? '')}" ${ro ? 'readonly' : ''} placeholder="${t.tx_type === 'adjustment' && t.sub_type === 'Correction' ? '+ / −' : '0'}"><span class="u">${esc((prod(t.product_id) || {}).unit || '')}</span></span>`;
   const txt = (i, k, v, ph = '') => `<input data-ik="${k}" data-ix="${i}" value="${esc(v ?? '')}" placeholder="${esc(ph)}" ${ro ? 'readonly' : ''}>`;
   const rm = (i) => (ro ? '' : `<button class="x" data-irm="${i}" title="Remove">×</button>`);
   const lines = (type) => iv.tx.map((t, i) => [t, i]).filter(([t]) => t.tx_type === type);
@@ -777,7 +779,7 @@ function inventoryTab(body, iv, cb) {
     receipt: `<th>Product</th><th>Source</th><th class="num">Quantity</th><th>Reference (waybill, ticket)</th><th>Remarks</th><th></th>`,
     consumption: `<th>Product</th><th>Used for</th><th>Pit</th><th class="num">Quantity</th><th class="num">${uh('Volume added', 'volume')}</th><th class="num">Cost</th><th>Remarks</th><th></th>`,
     transfer_out: `<th>Product</th><th>To</th><th class="num">Quantity</th><th>Reference (destination, ticket)</th><th>Remarks</th><th></th>`,
-    adjustment: `<th>Product</th><th>Reason</th><th class="num">Quantity (+ / −)</th><th>Remarks</th><th></th>`,
+    adjustment: `<th>Product</th><th>Reason</th><th class="num">Quantity</th><th>Remarks</th><th></th>`,
   };
   const row = {
     receipt: (t, i) => `<td>${prodSel(i, t.product_id)}</td><td>${subSel(i, t)}</td><td class="num">${qty(i, t)}</td><td>${txt(i, 'reference', t.reference)}</td><td>${txt(i, 'remarks', t.remarks)}</td><td>${rm(i)}</td>`,

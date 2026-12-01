@@ -99,7 +99,7 @@ Fluids and circulation, Solids control, Products and cost), each with its number
 
 **13.0 Product inventory.** Opening stock → receipts (purchase, transfer in), consumption (fresh mix or treatment,
 into a pit of the well: active, suction, reserve and the other pit types), transfers out (rig, warehouse, other) and
-adjustments (damaged, returned, correction; + or −) → closing stock = opening + receipts − consumption − transfers out
+adjustments (damaged: stock down; returned to stock: stock up; correction: + or −) → closing stock = opening + receipts − consumption − transfers out
 ± adjustments. The opening stock is everything before the report, so editing an earlier report carries forward; a
 closing stock below zero is an error, below the well's minimum stock a warning. Products: those assigned to the well
 (all active products when none is assigned), plus any with stock. Cost = quantity consumed × unit price (well price,
@@ -230,7 +230,7 @@ Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well 
 
 ## Tests
 
-- `npm test`: 81 tests pass: product inventory in `test/reportinventory.test.js`, solids control and mud cleaner screens in `test/reportsolids.test.js`, mud pumps in `test/reportpumps.test.js`, hole sections and actual survey in `test/wellpath.test.js`, mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
+- `npm test`: 82 tests pass: product inventory in `test/reportinventory.test.js`, solids control and mud cleaner screens in `test/reportsolids.test.js`, mud pumps in `test/reportpumps.test.js`, hole sections and actual survey in `test/wellpath.test.js`, mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
   design export, work string PDF, picture grid) in `test/bhaformats.test.js`; synthetic look-alike data only.
 - `node test/ui/stage2.js [screenshotDir]`: browser run of Casing Master with API sizes, Drill String Master entry
   in oilfield units, BHA tally import, BHA editor and approval, a BHA picture read by OCR, report sections 1.0 to 13.0 (numbering and groups, product inventory: receipts, consumption by pit, transfer out, closing stock, volume added and cost, solids control: screens, hours, shaker load and densities, mud cleaner screens in the configuration, mud checks in oilfield units, six-check limit, fluid and salt types, mud pumps: SPM above the maximum flagged, two pumps at 100 SPM = 992.9 gpm), adding casing, all six

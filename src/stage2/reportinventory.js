@@ -1,7 +1,7 @@
 'use strict';
 // Daily report section 13.0: product inventory. Transactions of the day for each product of the well:
 //   receipt (purchase, transfer in), consumption (fresh mix or treatment, into a pit), transfer out (rig, warehouse),
-//   adjustment (damaged, returned, correction; + or −).
+//   adjustment: damaged (stock down), returned to stock (stock up), correction (+ or −).
 // Closing stock = opening stock + receipts − consumption − transfers out ± adjustments, with the opening stock taken
 // from every earlier report of the well (so editing an earlier report carries forward). The day's totals are kept in
 // step in the product_usage table, which the report list, dashboard, costs and the stock of earlier versions read:
@@ -18,6 +18,12 @@ const TYPES = {
   transfer_out: { label: 'Transfer out', subs: ['Rig', 'Warehouse', 'Other'] },
   adjustment: { label: 'Adjustment', subs: ['Damaged', 'Returned', 'Correction'] },
 };
+// Direction of an adjustment follows its reason: damaged takes stock off, returned (to stock) puts it back, the
+// quantity is entered without a sign; a correction carries its own sign.
+const ADJ_SIGN = { Damaged: -1, Returned: 1 };
+const adjQty = (t) => { const q = num(t.qty); if (q === null) return null; return ADJ_SIGN[t.sub_type] ? ADJ_SIGN[t.sub_type] * Math.abs(q) : q; };
+// A line that can be stored: a product and a quantity (not 0).
+const complete = (t) => !!t.product_id && TYPES[t.tx_type] && num(t.qty) !== null && num(t.qty) !== 0;
 const MASS = { kg: 1, g: 0.001, lb: 0.45359237, lbs: 0.45359237, mt: 1000, tonne: 1000, tonnes: 1000, t: 1000 };
 const VOLUME = { l: 0.001, ltr: 0.001, litre: 0.001, liter: 0.001, litres: 0.001, liters: 0.001, gal: 0.003785411784, usg: 0.003785411784, gallon: 0.003785411784, gallons: 0.003785411784, bbl: 0.158987294928, m3: 1 };
 const PACK_UNITS = ['kg', 'lb', 'tonne', 'L', 'gal', 'bbl', 'm3'];
@@ -50,7 +56,9 @@ CREATE TABLE report_inventory (
 // "25 kg sack", "50 lb", "55 gal drum", "1 MT big bag", "208 L" → { size, unit, kind, si } (si: kg or m3 per pack).
 function parsePack(text) {
   if (isBlank(text)) return null;
-  const m = String(text).toLowerCase().replace(',', '.').match(/(\d+(?:\.\d+)?)\s*-?\s*(kg|g|lbs?|mt|tonnes?|t|l|ltr|litres?|liters?|gal(?:lons?)?|usg|bbl|m3|m³)\b/);
+  // "1,000 kg" (thousands) → 1000; "1,5 MT" (decimal comma) → 1.5.
+  const tx = String(text).toLowerCase().replace(/(\d),(\d{3})(?!\d)/g, '$1$2').replace(/(\d),(\d)/g, '$1.$2');
+  const m = tx.match(/(\d+(?:\.\d+)?)\s*-?\s*(kg|g|lbs?|mt|tonnes?|t|l|ltr|litres?|liters?|gal(?:lons?)?|usg|bbl|m3|m³)\b/);
   if (!m) return null;
   return packOf(Number(m[1]), m[2].replace('m³', 'm3'));
 }
@@ -98,13 +106,16 @@ function evaluateInventory(catalog, tx, pits = []) {
     if (!p) { errors.push({ section: SECTION, message: `${n} (${type.label}): choose a product.` }); return out; }
     const label = `${type.label} of ${p.name}`;
     if (qty === null) { errors.push({ section: SECTION, message: `${label}: enter the quantity.` }); return out; }
-    if (t.tx_type === 'adjustment') { if (qty === 0) errors.push({ section: SECTION, message: `${label}: the quantity cannot be 0 (use + to add, − to take off).` }); }
+    if (t.tx_type === 'adjustment') {
+      if (qty === 0) errors.push({ section: SECTION, message: `${label}: the quantity cannot be 0.` });
+      else if (!t.sub_type) errors.push({ section: SECTION, message: `${label}: choose damaged, returned or correction.` });
+    }
     else if (qty <= 0) errors.push({ section: SECTION, message: `${label}: the quantity must be more than 0.` });
     if (t.sub_type && !type.subs.includes(t.sub_type)) errors.push({ section: SECTION, message: `${label}: "${t.sub_type}" is not one of ${type.subs.join(', ')}.` });
     const s = sum(p.product_id);
     if (t.tx_type === 'receipt') s.receipt += qty;
     if (t.tx_type === 'transfer_out') s.transfer_out += qty;
-    if (t.tx_type === 'adjustment') { if (qty > 0) s.adj_plus += qty; else s.adj_minus += -qty; }
+    if (t.tx_type === 'adjustment') { const a = adjQty(t); if (a > 0) s.adj_plus += a; else s.adj_minus += -a; }
     if (t.tx_type === 'consumption') {
       if (!t.sub_type) errors.push({ section: SECTION, message: `${label}: choose fresh mix or treatment.` });
       if (!t.pit_id && isBlank(t.pit_label)) warnings.push({ section: SECTION, message: `${label}: no pit chosen.` });
@@ -226,10 +237,13 @@ const methods = {
   saveReportInventory(reportId, txIn, { strict = false } = {}) {
     const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
     if (!report) throw new Error('Report not found.');
-    const tx = (txIn || []).map(cleanTx).filter((t) => t.product_id || t.qty !== null);
+    // Incomplete lines (no product or quantity) are checked by Validate & save; a plain save keeps the complete ones.
+    const all = (txIn || []).map(cleanTx);
+    const tx = all.filter(complete);
+    const skipped = all.length - tx.length;
     const catalog = this._inventoryCatalog(report);
     const pits = this._inventoryPits(report.well_id);
-    const res = evaluateInventory(catalog, tx, pits);
+    const res = evaluateInventory(catalog, strict ? all : tx, pits);
     if (strict && res.errors.length) throw new Error(`Correct these before saving: ${res.errors.map((e) => `[${sectionName(e.section)}] ${e.message}`).join(' ')}`);
     return this._tx(() => {
       this._run('DELETE FROM report_inventory_tx WHERE report_id = ?', [reportId]);
@@ -250,7 +264,7 @@ const methods = {
         const g = per.get(t.product_id);
         if (t.tx_type === 'receipt') g.received += t.qty;
         if (t.tx_type === 'transfer_out') g.returned += t.qty;
-        if (t.tx_type === 'adjustment') { if (t.qty > 0) g.received += t.qty; else g.returned += -t.qty; }
+        if (t.tx_type === 'adjustment') { const a = adjQty(t); if (a > 0) g.received += a; else g.returned += -a; }
         if (t.tx_type === 'consumption') { g.used += t.qty; g.cost += t.qty * (t.unit_price ?? priceOf.get(t.product_id) ?? 0); }
       });
       for (const [pid, g] of per) {
@@ -264,7 +278,7 @@ const methods = {
       this._run("UPDATE reports SET updated_at = datetime('now','localtime') WHERE id = ?", [reportId]);
       this._audit({ well_id: report.well_id, module: 'dmr', action: strict ? 'validate-save-inventory' : 'save-inventory', entity: 'reports', entity_id: reportId,
         details: { transactions: tx.length, daily_cost: res.totals.daily_cost, errors: res.errors.length } });
-      return { saved: true, ...res };
+      return { saved: true, skipped, ...res };
     });
   },
 };
