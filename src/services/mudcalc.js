@@ -213,8 +213,63 @@
     return { calc: r, errors, warnings };
   }
 
-  // All checks of a report: the same, with the check number on every message.
-  function evaluate(m) {
+  // Specification of the approved mud programme interval for each property: [property key, where the value comes
+  // from ('c' entered, 'x' calculated), spec min column, spec max column]. Values and limits are canonical.
+  const SPEC = [
+    ['mw', 'c', 'mw_min_kgm3', 'mw_max_kgm3'], ['fv', 'c', 'fv_min_sqt', 'fv_max_sqt'],
+    ['pv', 'x', 'pv_min_mpas', 'pv_max_mpas'], ['yp', 'x', 'yp_min_pa', 'yp_max_pa'],
+    ['gel10s', 'c', 'gel10s_min_pa', 'gel10s_max_pa'], ['gel10m', 'c', 'gel10m_min_pa', 'gel10m_max_pa'],
+    ['api_fl', 'c', null, 'api_fl_max_ml'], ['hthp_fl', 'c', null, 'hthp_fl_max_ml'], ['es', 'c', 'es_min_v', null],
+    ['ca', 'c', 'calcium_min_mgl', 'calcium_max_mgl'], ['cl', 'c', 'chloride_min_mgl', 'chloride_max_mgl'],
+    ['total_solids', 'x', null, 'total_solids_max_pct'], ['mbt', 'c', 'mbt_min_kgm3', 'mbt_max_kgm3'], ['ph', 'c', 'ph_min', 'ph_max'],
+    ['lgs_vol', 'x', null, 'lgs_max_pct'], ['wps_mgl', 'x', 'wps_min_mgl', 'wps_max_mgl'], ['lime', 'x', 'excess_lime_min_kgm3', 'excess_lime_max_kgm3'],
+    ['kcl', 'c', 'kcl_min_pct', 'kcl_max_pct'],
+  ];
+  // O/W ratio spec: "75/25-85/15" is a range of the oil fraction; a single "80/20" is a target (shown, not judged).
+  function owrRange(t) {
+    const m = String(t || '').match(/\d+(?:\.\d+)?\s*[/:]\s*\d+(?:\.\d+)?/g) || [];
+    const oil = m.map((x) => { const [a, b] = x.split(/[/:]/).map(Number); return a + b > 0 ? 100 * a / (a + b) : null; }).filter((v) => v !== null);
+    if (oil.length >= 2) return { min: Math.min(...oil), max: Math.max(...oil) };
+    return oil.length ? { target: oil[0] } : null;
+  }
+  // Limits of each property from an interval row: { key: { min, max } }, only where a limit is given.
+  function specLimits(row) {
+    const out = {};
+    if (!row) return out;
+    for (const [k, , lo, hi] of SPEC) {
+      const min = lo ? num(row[lo]) : null; const max = hi ? num(row[hi]) : null;
+      if (min !== null || max !== null) out[k] = { min, max };
+    }
+    const o = owrRange(row.owr);
+    if (o) out.ratio = { ...o, text: row.owr };
+    return out;
+  }
+  // In or out of specification for one check: { key: { value, min, max, status: 'ok'|'low'|'high' } }.
+  function specStatus(c, x, limits) {
+    const out = {};
+    if (!limits) return out;
+    const tol = (v) => 1e-6 * Math.max(1, Math.abs(v));
+    for (const [k, src] of SPEC) {
+      const L = limits[k];
+      if (!L) continue;
+      const v = num(src === 'c' ? c[k] : x[k]);
+      if (v === null) continue;
+      const status = L.min !== null && v < L.min - tol(L.min) ? 'low' : L.max !== null && v > L.max + tol(L.max) ? 'high' : 'ok';
+      out[k] = { value: v, min: L.min, max: L.max, status };
+    }
+    if (limits.ratio && limits.ratio.min !== undefined && x.ratio_oil !== undefined && x.ratio !== null) {
+      const v = x.ratio_oil; const L = limits.ratio;
+      out.ratio = { value: v, min: L.min, max: L.max, status: v < L.min - 0.5 ? 'low' : v > L.max + 0.5 ? 'high' : 'ok' };
+    }
+    return out;
+  }
+  const SPEC_LABELS = { mw: 'Mud weight', fv: 'Funnel viscosity', pv: 'PV', yp: 'YP', gel10s: 'Gel 10 sec', gel10m: 'Gel 10 min', api_fl: 'API filtrate',
+    hthp_fl: 'HTHP filtrate', es: 'Electrical stability', ca: 'Calcium', cl: 'Chlorides', total_solids: 'Total solids', mbt: 'MBT', ph: 'pH',
+    lgs_vol: 'LGS', wps_mgl: 'Water phase salinity', lime: 'Excess lime', kcl: 'KCl', ratio: 'Oil ratio' };
+
+  // All checks of a report: the same, with the check number on every message. limits: specLimits() of the
+  // mud programme interval; values outside them are warnings.
+  function evaluate(m, limits = null) {
     const errors = []; const warnings = []; const calc = [];
     const checks = (m && m.checks) || [];
     if (checks.length > MAX_CHECKS) errors.push({ section: '2.10', message: `At most ${MAX_CHECKS} mud checks per report.` });
@@ -226,9 +281,13 @@
       x.errors.forEach((e) => errors.push({ section: '2.10', message: `Check ${i + 1}: ${e}` }));
       x.warnings.forEach((e) => warnings.push({ section: '2.10', message: `Check ${i + 1}: ${e}` }));
       if (c.time && !/^\d{1,2}:\d{2}$/.test(String(c.time).trim())) warnings.push({ section: '2.10', message: `Check ${i + 1}: time should be hh:mm.` });
+      const sp = specStatus(c, x.calc, limits);
+      x.calc.spec = sp;
+      const out = Object.keys(sp).filter((k) => sp[k].status !== 'ok');
+      if (out.length) warnings.push({ section: '2.10', spec: true, message: `Check ${i + 1}: out of the mud programme specification: ${out.map((k) => `${SPEC_LABELS[k]} ${sp[k].status === 'low' ? 'below minimum' : 'above maximum'}`).join(', ')}.` });
     });
     return { errors, warnings, calc };
   }
 
-  return { FLUIDS, SALTS, MODELS, SPEEDS, MAX_CHECKS, DEFAULTS, LB100FT2, PPB, RPM_TO_RATE, fluidOf, brineSg, wtFromSolution, rheology, calcCheck, evaluate };
+  return { FLUIDS, SALTS, MODELS, SPEEDS, MAX_CHECKS, DEFAULTS, LB100FT2, PPB, RPM_TO_RATE, fluidOf, brineSg, wtFromSolution, rheology, calcCheck, evaluate, SPEC, SPEC_LABELS, specLimits, specStatus, owrRange };
 }));

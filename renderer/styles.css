@@ -161,3 +161,16 @@ table.edit td.num input { text-align: right; }
 /* 2.10 mud properties: the rheological model used in the report */
 tr.sel-model td { background: var(--accent-soft); }
 .checks td.calc input[readonly] { color: var(--ink); cursor: default; }
+
+/* 2.10 mud properties against the mud programme specification */
+.spec-bar { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; margin: 10px 0 4px; }
+.spec-bar .field { min-width: 320px; }
+.checks td.spec-lim { color: var(--muted); white-space: nowrap; font-size: 12px; padding: 0 10px; }
+.checks td.spec-ok input { border-color: var(--ok); box-shadow: inset 3px 0 0 var(--ok); }
+.checks td.spec-low input, .checks td.spec-high input { border-color: var(--danger); background: var(--warn-soft); color: var(--danger); font-weight: 600; box-shadow: inset 3px 0 0 var(--danger); }
+.spec-key { display: inline-block; padding: 0 6px; border: 1px solid; border-radius: 4px; font-size: 11px; }
+.spec-key.spec-ok { border-color: var(--ok); color: var(--ok); }
+.spec-key.spec-high { border-color: var(--danger); color: var(--danger); }
+.checks tr.spec-status td { background: var(--head); }
+.badge.bad { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
+.badge.ok { background: var(--ok-soft); color: var(--ok); }

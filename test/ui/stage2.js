@@ -262,6 +262,10 @@ async function tally(file) {
   noErrors('schematic');
 
   // 2.10 mud properties (oilfield units): OBM with CaCl2, then the calculated rows and the models.
+  const mpId = db.createMudProgrammeRevision(wellId);
+  db.saveMudProgrammeIntervals(typeof mpId === 'object' ? mpId.id : mpId, [{ source: 'manual', hole_section: '12-1/4"', mud_system: 'OBM', start_md_m: 0, end_md_m: 6000,
+    mw_min_kgm3: 1300, mw_max_kgm3: 1400, pv_min_mpas: 18, pv_max_mpas: 28, es_min_v: 500, owr: '75/25-85/15' }]);
+  db.approveMudProgramme(typeof mpId === 'object' ? mpId.id : mpId);
   await page.click('#s2tabs [data-t="2.10"]');
   await page.waitForSelector('#mudT');
   await page.selectOption('[data-ms="fluid_type"]', 'OBM');
@@ -279,14 +283,27 @@ async function tally(file) {
   assert.ok(Math.abs(wt - 100 * 62600 / (62600 + 140000)) < 0.01, `CaCl2 %wt ${wt}`);
   assert.ok(Number(await calcOf('corrected_solids')) > 0 && Number(await calcOf('lgs_vol')) > 0 && Number(await calcOf('hgs_vol')) > 0, 'solids split');
   assert.match(await page.textContent('#mudModels'), /Herschel-Bulkley/);
+  // Against the approved mud programme interval found from the report MD.
+  assert.match(await page.textContent('#mudSpec'), /Approved/);
+  assert.match(await page.textContent('#mudT tr:has([data-mk="mw"]) .spec-lim'), /10\.8\d? – 11\.6\d?/, 'MW specification in ppg');
+  assert.ok(await page.$('#mudT td.spec-high [data-mk="mw"]'), '12 ppg is above the maximum');
+  assert.ok(await page.$('#mudT td.spec-ok [data-cc="0"][data-cr="pv"]'), 'PV 21 within 18 to 28');
+  assert.ok(await page.$('#mudT td.spec-ok [data-cc="0"][data-cr="ratio"]'), 'O/W within 75/25 to 85/15');
+  assert.ok(await page.$('#mudT td.spec-high [data-mk="es"]') === null && await page.$('#mudT td.spec-ok [data-mk="es"]'), 'ES 650 above the 500 V minimum');
+  assert.match(await page.textContent('[data-ss="0"]'), /1 out of spec/);
+  assert.match(await page.textContent('#s2check'), /out of the mud programme specification: Mud weight above maximum/);
+  await put('mw', 11.5); await page.waitForTimeout(200);
+  assert.match(await page.textContent('[data-ss="0"]'), /In spec/);
+  await shot('10a-mud-spec');
+  await put('mw', 12);
   assert.ok(await page.$('#mudChart svg path'), 'model chart drawn');
   await shot('10-mud-obm');
   // Up to six checks.
   for (let i = 0; i < 5; i++) { await page.click('#addMc'); await page.waitForSelector('#mudT'); }
-  assert.equal(await page.$$eval('#mudT thead th.num', (t) => t.length), 6);
+  assert.equal(await page.$$eval('#mudT thead th.num', (t) => t.length), 7, 'specification column and 6 checks');
   assert.equal(await page.$eval('#addMc', (b) => b.disabled), true, 'no seventh check');
   for (let i = 0; i < 4; i++) { await page.click('#mudT [data-rmc="5"], #mudT [data-rmc="4"], #mudT [data-rmc="3"], #mudT [data-rmc="2"]'); await page.waitForTimeout(150); }
-  assert.equal(await page.$$eval('#mudT thead th.num', (t) => t.length), 2);
+  assert.equal(await page.$$eval('#mudT thead th.num', (t) => t.length), 3);
   await put('mw', 12.1, 1); await put('r600', 50, 1); await put('r300', 30, 1);
   // SBM reads S/W; NaCl and formate change the brine rows; WBM shows its own chemistry.
   await page.selectOption('[data-ms="fluid_type"]', 'SBM');

@@ -38,7 +38,28 @@ function clean(m) {
   return { fluid_type: fluid, salt_type: salt, rheo_model: model, base_sg: num(m.base_sg), lgs_sg: num(m.lgs_sg), hgs_sg: num(m.hgs_sg), checks };
 }
 
+const FT = 0.3048;
 const methods = {
+  // Specification for the report from the well's mud programme (the approved revision, else the latest draft):
+  // the interval chosen in 2.1 (or intervalId), else the interval holding the report MD.
+  _mudSpec(report, intervalId, mdM) {
+    const prog = this.currentMudProgramme ? this.currentMudProgramme(report.well_id) : null;
+    if (!prog || !prog.rows.length) return null;
+    const s2 = this._get('SELECT interval_id, md_m FROM report_s2 WHERE report_id = ?', [report.id]) || {};
+    const legacyFt = (this.getSettings().depth_unit || 'm') === 'ft';
+    const md = num(mdM) ?? num(s2.md_m) ?? (num(report.md) === null ? null : legacyFt ? report.md * FT : report.md);
+    const want = intervalId !== undefined && intervalId !== null && intervalId !== '' ? Number(intervalId) : s2.interval_id;
+    let row = want ? prog.rows.find((r) => r.id === Number(want)) : null;
+    let how = row ? 'interval' : null;
+    if (!row && md !== null) { row = prog.rows.find((r) => num(r.start_md_m) !== null && num(r.end_md_m) !== null && md >= r.start_md_m - 0.01 && md <= r.end_md_m + 0.01); how = row ? 'depth' : null; }
+    const pick = (r) => ({ id: r.id, hole_section: r.hole_section, mud_system: r.mud_system, start_md_m: r.start_md_m, end_md_m: r.end_md_m });
+    return {
+      programme: { id: prog.id, revision_no: prog.revision_no, status: prog.status },
+      intervals: prog.rows.map(pick), interval: row ? { ...pick(row), owr: row.owr } : null, how, md_m: md,
+      limits: row ? MudCalc.specLimits(row) : null,
+    };
+  },
+
   getReportMud(reportId) {
     const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
     if (!report) throw new Error('Report not found.');
@@ -59,12 +80,21 @@ const methods = {
       m.checks = old.slice(0, MudCalc.MAX_CHECKS).map((c) => fromLegacy(c, settings));
     }
     const out = clean(m);
-    return { ...out, saved: !!row, carried, legacy, updated_at: row ? row.updated_at : null, updated_by: row ? row.updated_by : null, check: MudCalc.evaluate(out) };
+    const spec = this._mudSpec(report);
+    return { ...out, spec, saved: !!row, carried, legacy, updated_at: row ? row.updated_at : null, updated_by: row ? row.updated_by : null, check: MudCalc.evaluate(out, spec && spec.limits) };
   },
 
+  // m.interval_id: the mud programme interval chosen on screen (not saved yet).
   validateReportMud(reportId, m) {
-    if (!this._scalar('SELECT COUNT(*) FROM reports WHERE id = ?', [reportId])) throw new Error('Report not found.');
-    return MudCalc.evaluate(clean(m));
+    const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
+    if (!report) throw new Error('Report not found.');
+    const spec = this._mudSpec(report, m.interval_id, m.md_m);
+    return { ...MudCalc.evaluate(clean(m), spec && spec.limits), spec };
+  },
+  getMudSpec(reportId, intervalId, mdM) {
+    const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
+    if (!report) throw new Error('Report not found.');
+    return this._mudSpec(report, intervalId, mdM);
   },
 
   // strict: refuse when the checks find errors (Validate & save).
@@ -73,7 +103,8 @@ const methods = {
     if (!report) throw new Error('Report not found.');
     if ((m.checks || []).length > MudCalc.MAX_CHECKS) throw new Error(`At most ${MudCalc.MAX_CHECKS} mud checks per report.`);
     const v = clean(m);
-    const res = MudCalc.evaluate(v);
+    const spec = this._mudSpec(report, m.interval_id, m.md_m);
+    const res = MudCalc.evaluate(v, spec && spec.limits);
     if (strict && res.errors.length) throw new Error(`Correct these before saving: ${res.errors.map((e) => `[${e.section}] ${e.message}`).join(' ')}`);
     return this._tx(() => {
       this._run(`INSERT INTO report_mud(report_id, fluid_type, salt_type, base_sg, lgs_sg, hgs_sg, rheo_model, checks_json, updated_at, updated_by)
@@ -109,5 +140,5 @@ const methods = {
   },
 };
 
-const perms = { getReportMud: 'read', validateReportMud: 'read', saveReportMud: 'edit' };
+const perms = { getReportMud: 'read', validateReportMud: 'read', getMudSpec: 'read', saveReportMud: 'edit' };
 module.exports = { methods, perms, CHECK_KEYS };

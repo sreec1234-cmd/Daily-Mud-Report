@@ -194,3 +194,35 @@ test('database version 6 has the mud properties table and the SI units for it', 
   const oil = db._profileItems(db._scalar("SELECT id FROM unit_profiles WHERE kind = 'oilfield'"));
   assert.deepEqual([oil.cake_thickness, oil.consistency], ['1/32in', 'lb.s^n/100ft2']);
 });
+
+test('2.10 compares each check with the mud programme interval specification', async () => {
+  const { db, wellId } = await setup();
+  const pid = db.createMudProgrammeRevision(wellId);
+  const id = typeof pid === 'object' ? pid.id : pid;
+  db.saveMudProgrammeIntervals(id, [
+    { source: 'manual', hole_section: '16"', mud_system: 'WBM', start_md_m: 0, end_md_m: 1000, mw_min_kgm3: 1080, mw_max_kgm3: 1150 },
+    { source: 'manual', hole_section: '12-1/4"', mud_system: 'OBM', start_md_m: 1000, end_md_m: 2500, mw_min_kgm3: 1300, mw_max_kgm3: 1400, pv_min_mpas: 18, pv_max_mpas: 28,
+      yp_min_pa: 12 * M.LB100FT2, yp_max_pa: 20 * M.LB100FT2, hthp_fl_max_ml: 4, es_min_v: 500, owr: '75/25 - 85/15', excess_lime_min_kgm3: 3 * M.PPB, excess_lime_max_kgm3: 5 * M.PPB },
+  ]);
+  db.approveMudProgramme(id);
+  const r = db.saveReport({ well_id: wellId, report_no: 1, report_date: '2027-01-05', mud_type: 'OBM' });
+  db.saveReportS2(r, { md_m: 1800 });
+  const m = db.getReportMud(r);
+  assert.equal(m.spec.how, 'depth'); assert.equal(m.spec.interval.hole_section, '12-1/4"'); assert.equal(m.spec.programme.status, 'Approved');
+  const checks = [{ mw: 1450, r600: 60, r300: 38, hthp_fl: 3.2, es: 450, oil: 64, water: 16, pom: 1 }];
+  const v = db.validateReportMud(r, { ...m, checks });
+  const s = v.calc[0].spec;
+  assert.equal(s.mw.status, 'high'); assert.equal(s.pv.status, 'ok'); assert.equal(s.yp.status, 'ok'); assert.equal(s.hthp_fl.status, 'ok');
+  assert.equal(s.es.status, 'low'); assert.equal(s.ratio.status, 'ok'); assert.equal(s.lime.status, 'low');
+  assert.ok(v.warnings.some((w) => w.spec && /Mud weight above maximum, Electrical stability below minimum, Excess lime below minimum/.test(w.message)));
+  assert.equal(v.errors.length, 0, 'out of specification is a warning, not an error');
+  // The interval chosen in 2.1 (or on screen) wins over the depth.
+  const first = db.currentMudProgramme(wellId).rows[0].id;
+  const w = db.validateReportMud(r, { ...m, checks: [{ mw: 1100 }], interval_id: first });
+  assert.equal(w.spec.how, 'interval'); assert.equal(w.calc[0].spec.mw.status, 'ok');
+  assert.ok(db.saveReportMud(r, { ...m, checks, interval_id: first }).saved);
+  // Without a mud programme there is no specification.
+  const other = await setup();
+  const r2 = other.db.saveReport({ well_id: other.wellId, report_no: 1, report_date: '2027-01-05' });
+  assert.equal(other.db.getReportMud(r2).spec, null);
+});

@@ -104,6 +104,15 @@ curves; the model chosen for the report is highlighted. A new report starts with
 densities and model. Checks entered on the old mud properties screen are read into 2.10 (from the units of the
 general settings).
 
+**Specification from the mud programme.** 2.10 compares every check with the well's mud programme (the approved
+revision; a draft is used and labelled when none is approved). The interval is the one chosen in 2.1, else the one
+holding the report MD; it can be changed above the table. A Specification column shows the limits in the display
+units: mud weight, funnel viscosity, PV, YP, gels 10 s and 10 min, API and HTHP filtrate (max), electrical
+stability (min), calcium, chlorides, total solids (max), MBT, pH, LGS (max), water phase salinity, excess lime, KCl
+and the O/W ratio when it is given as a range (75/25-85/15; a single ratio is shown as the target). Values inside the
+limits are outlined green, outside red; each check shows "In spec" or how many properties are out, and the Checks
+list names them (warnings: the report can still be saved).
+
 A new report starts from the previous one (people, interval, formation, casing, open hole, bit, BHA, parameters).
 "Validate & save" refuses to save with errors; "Save" keeps the draft and shows the checks.
 
@@ -142,7 +151,7 @@ type, salt, densities, model, the checks as JSON in canonical units).
 
 | Permission | Methods |
 |---|---|
-| read | `listCasingMaster`, `listDrillStringMaster`, `listBhas`, `getBha`, `getReportS2`, `validateReportS2`, `getReportMud`, `validateReportMud` |
+| read | `listCasingMaster`, `listDrillStringMaster`, `listBhas`, `getBha`, `getReportS2`, `validateReportS2`, `getReportMud`, `validateReportMud`, `getMudSpec` |
 | edit | `saveCasingMaster`, `setCasingStatus`, `addApiCasingSizes`, `saveDrillStringMaster`, `setDrillStringStatus`, `saveBha`, `copyBha`, `deleteBha`, `saveReportS2`, `saveReportMud` |
 | approve | `approveBha` |
 
@@ -150,7 +159,7 @@ Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well 
 
 ## Tests
 
-- `npm test`: 63 tests pass: mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
+- `npm test`: 64 tests pass: mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
   design export, work string PDF, picture grid) in `test/bhaformats.test.js`; synthetic look-alike data only.
 - `node test/ui/stage2.js [screenshotDir]`: browser run of Casing Master with API sizes, Drill String Master entry
   in oilfield units, BHA tally import, BHA editor and approval, a BHA picture read by OCR, report sections 2.1 to 2.10 (mud checks in oilfield units, six-check limit, fluid and salt types), adding casing, all six

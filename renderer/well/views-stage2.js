@@ -253,10 +253,12 @@ async function mountReportSections(host, o) {
   if (!st.bit.nozzles.length) st.bit.nozzles.push({ count: null, size_32nd: null });
   let tab = S2_TABS.some((t) => t[0] === o.tab) ? o.tab : '2.1';
   let check = data.check;
-  let mudCheck = MudCalc.evaluate(md);
+  let spec = mud0.spec;
+  const limits = () => (spec && spec.limits) || null;
+  let mudCheck = MudCalc.evaluate(md, limits());
   let dirty = false;
   const payload = () => ({ ...st.s2, casing: st.casing, openhole: st.openhole, bit: st.bit, time: st.time.filter((t) => t.to_time || t.hours || t.category || t.description) });
-  const mudPayload = () => ({ ...md, checks: md.checks });
+  const mudPayload = () => ({ ...md, checks: md.checks, interval_id: st.s2.interval_id, md_m: st.s2.md_m });
   host.innerHTML = `<div class="toolbar" style="margin-bottom:6px"><h2 style="margin:0">Report sections</h2><span class="spacer"></span>
       <button class="btn" id="val">Validate</button>${can('edit') ? '<button class="btn primary" id="svv">Validate & save</button>' : ''}</div>
     ${data.carried ? `<div class="notice">Started from report #${esc(data.prev.report_no)}: casing, open hole, bit, BHA and people are carried forward. Check them and save.</div>` : ''}
@@ -479,10 +481,25 @@ async function mountReportSections(host, o) {
       draw();
     },
   };
-  tabs['2.10'] = () => mudTab(body, md, {
-    getCheck: () => mudCheck,
-    changed: (full) => { markDirty(); mudCheck = MudCalc.evaluate(md); showCheck(); if (full) tabs['2.10'](); },
-  });
+  tabs['2.10'] = async () => {
+    // The specification follows the interval of 2.1 (or the report MD) as it is on screen.
+    try { spec = await call('getMudSpec', o.id, st.s2.interval_id || null, st.s2.md_m ?? null); } catch (e) { /* keep the last one */ }
+    mudCheck = MudCalc.evaluate(md, limits()); showCheck();
+    const draw = () => mudTab(body, md, {
+      getCheck: () => mudCheck,
+      spec: () => spec,
+      intervalId: () => st.s2.interval_id,
+      setInterval: async (id) => {
+        const it = L.intervals.find((x) => String(x.id) === String(id));
+        st.s2.interval_id = it ? it.id : null; st.s2.interval_label = it ? it.label : null;
+        markDirty(); recheck();
+        spec = await call('getMudSpec', o.id, st.s2.interval_id, st.s2.md_m ?? null);
+        mudCheck = MudCalc.evaluate(md, limits()); showCheck(); draw();
+      },
+      changed: (full) => { markDirty(); mudCheck = MudCalc.evaluate(md, limits()); showCheck(); if (full) draw(); },
+    });
+    draw();
+  };
   const openTab = async (t) => { tab = t; showCheck(); await tabs[t](); renderCalc(); };
   $$('#s2tabs [data-t]').forEach((b) => { b.onclick = () => openTab(b.dataset.t); });
   const validate = async () => {
@@ -565,6 +582,28 @@ function mudTab(body, md, cb) {
     if (r.sg) v *= 1000;
     return r.q ? dv(v, r.q, r.d ?? (r.sg ? undefined : 2)) : Number(v).toLocaleString('en-US', { maximumFractionDigits: r.d ?? 1 });
   };
+  const sp = cb.spec ? cb.spec() : null;
+  const lim = (sp && sp.limits) || {};
+  const keyOf = (r) => r.k || r.c;
+  // Limits shown in the display units of the row.
+  const limText = (r) => {
+    const L = lim[keyOf(r)];
+    if (!L) return '';
+    if (keyOf(r) === 'ratio') return L.text || '';
+    const f = (v) => (r.q ? dv(v, r.q, r.d) : Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 }));
+    if (L.min !== null && L.max !== null) return `${f(L.min)} – ${f(L.max)}`;
+    return L.min !== null ? `≥ ${f(L.min)}` : `≤ ${f(L.max)}`;
+  };
+  const cellCls = (r, i) => { const x = cb.getCheck().calc[i]; const st0 = x && x.spec && x.spec[keyOf(r)]; return st0 ? `spec-${st0.status}` : ''; };
+  const cellTitle = { 'spec-ok': 'Within the mud programme specification', 'spec-low': 'Below the mud programme minimum', 'spec-high': 'Above the mud programme maximum' };
+  const statusCell = (i) => {
+    const x = cb.getCheck().calc[i];
+    const s0 = (x && x.spec) || {};
+    const keys = Object.keys(s0);
+    const out = keys.filter((k) => s0[k].status !== 'ok');
+    if (!keys.length) return '<span class="muted">–</span>';
+    return out.length ? `<span class="badge bad">${out.length} out of spec</span>` : '<span class="badge ok">In spec</span>';
+  };
   const sel = (k, list, cur) => `<select data-ms="${k}">${list.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
   body.innerHTML = `<h2>2.10 Mud properties</h2>
     <div class="formrow" id="mudSet">
@@ -575,15 +614,22 @@ function mudTab(body, md, cb) {
       <div class="field"><label>HGS SG</label><input type="number" step="any" data-ms="hgs_sg" value="${esc(md.hgs_sg ?? '')}"></div>
       <div class="field"><label>Rheological model for the report</label>${sel('rheo_model', Object.entries(MudCalc.MODELS), md.rheo_model)}</div>
     </div>
+    <div class="spec-bar" id="mudSpec">${sp ? `<div class="field"><label>Specification: approved mud programme interval</label><select id="mudInt"><option value="">${sp.how === 'depth' ? '(by report MD) ' : ''}${esc(sp.interval && sp.how === 'depth' ? `${sp.interval.hole_section}${sp.interval.mud_system ? ` · ${sp.interval.mud_system}` : ''}` : '(none)')}</option>
+        ${sp.intervals.map((it) => `<option value="${it.id}" ${sp.how === 'interval' && sp.interval && sp.interval.id === it.id ? 'selected' : ''}>${esc(it.hole_section)}${it.mud_system ? ` · ${esc(it.mud_system)}` : ''} (${esc(fmtQ(it.start_md_m, 'depth', 0))} to ${esc(fmtQ(it.end_md_m, 'depth', 0))})</option>`).join('')}</select></div>
+        <span class="muted">Mud programme revision ${esc(sp.programme.revision_no)} · ${pill(sp.programme.status)}${sp.programme.status !== 'Approved' ? ' not approved yet' : ''}${sp.interval ? '' : ' · no interval holds the report MD: pick one'}</span>`
+      : '<div class="notice">No mud programme for this well yet (Well management → Approved mud programme): the checks cannot be compared with a specification.</div>'}</div>
     <div class="toolbar" style="margin:8px 0"><button class="btn sm" id="addMc" ${n >= MudCalc.MAX_CHECKS ? 'disabled' : ''}>+ Add check</button>
-      <span class="muted">${n} of ${MudCalc.MAX_CHECKS} checks · grey rows are calculated</span></div>
-    <div class="checks"><table class="edit" id="mudT"><thead><tr><th class="prop">Property</th>${md.checks.map((_, i) => `<th class="num">Check ${i + 1}${n > 1 ? ` <button class="x" data-rmc="${i}" title="Remove check">×</button>` : ''}</th>`).join('')}</tr></thead>
-      <tbody>${rows.map((r) => {
-        if (Array.isArray(r)) return `<tr class="group"><td class="prop" colspan="${n + 1}">${esc(r[0])}</td></tr>`;
+      <span class="muted">${n} of ${MudCalc.MAX_CHECKS} checks · grey rows are calculated · <span class="spec-key spec-ok">in spec</span> <span class="spec-key spec-high">out of spec</span></span></div>
+    <div class="checks"><table class="edit" id="mudT"><thead><tr><th class="prop">Property</th><th class="num">Specification</th>${md.checks.map((_, i) => `<th class="num">Check ${i + 1}${n > 1 ? ` <button class="x" data-rmc="${i}" title="Remove check">×</button>` : ''}</th>`).join('')}</tr></thead>
+      <tbody><tr class="spec-status"><td class="prop"><b>Specification status</b></td><td></td>${md.checks.map((_, i) => `<td class="num" data-ss="${i}">${statusCell(i)}</td>`).join('')}</tr>
+      ${rows.map((r) => {
+        if (Array.isArray(r)) return `<tr class="group"><td class="prop" colspan="${n + 2}">${esc(r[0])}</td></tr>`;
         const u = unitOf(r);
         const label = `${esc(r.l)}${u ? ` <span class="u">(${esc(u)})</span>` : ''}`;
-        if (r.c) return `<tr><td class="prop">${label}</td>${md.checks.map((_, i) => `<td class="calc"><input readonly tabindex="-1" data-cc="${i}" data-cr="${r.c}" value="${esc(calcVal(r, cb.getCheck().calc[i]))}"></td>`).join('')}</tr>`;
-        return `<tr><td class="prop">${label}</td>${md.checks.map((c, i) => `<td><input data-mc="${i}" data-mk="${r.k}" ${r.text ? '' : 'type="number" step="any"'} ${r.list ? `list="${r.list}"` : ''} value="${esc(inVal(r, c))}"></td>`).join('')}</tr>`;
+        const specTd = `<td class="num spec-lim">${esc(limText(r))}</td>`;
+        const td = (i, inner, extra = '') => { const c0 = cellCls(r, i); return `<td class="${extra} ${c0}" data-sk="${esc(keyOf(r))}" data-ci="${i}" title="${c0 ? cellTitle[c0] : ''}">${inner}</td>`; };
+        if (r.c) return `<tr><td class="prop">${label}</td>${specTd}${md.checks.map((_, i) => td(i, `<input readonly tabindex="-1" data-cc="${i}" data-cr="${r.c}" value="${esc(calcVal(r, cb.getCheck().calc[i]))}">`, 'calc')).join('')}</tr>`;
+        return `<tr><td class="prop">${label}</td>${specTd}${md.checks.map((c, i) => td(i, `<input data-mc="${i}" data-mk="${r.k}" ${r.text ? '' : 'type="number" step="any"'} ${r.list ? `list="${r.list}"` : ''} value="${esc(inVal(r, c))}">`)).join('')}</tr>`;
       }).join('')}</tbody></table></div>
     <datalist id="dlMudSrc">${MUD_SOURCES.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
     <h3>Rheological models</h3><div id="mudModels"></div>
@@ -597,6 +643,13 @@ function mudTab(body, md, cb) {
   const refresh = () => {
     const calc = cb.getCheck().calc;
     $$('[data-cc]', body).forEach((el) => { const r = rows.find((x) => x.c === el.dataset.cr); el.value = calcVal(r, calc[Number(el.dataset.cc)]); });
+    $$('#mudT td[data-sk]', body).forEach((td) => {
+      const r = rows.find((x) => !Array.isArray(x) && keyOf(x) === td.dataset.sk);
+      const c0 = cellCls(r, Number(td.dataset.ci));
+      td.classList.remove('spec-ok', 'spec-low', 'spec-high'); if (c0) td.classList.add(c0);
+      td.title = c0 ? cellTitle[c0] : '';
+    });
+    $$('[data-ss]', body).forEach((td) => { td.innerHTML = statusCell(Number(td.dataset.ss)); });
     drawModels();
   };
   const drawModels = () => {
@@ -640,6 +693,7 @@ function mudTab(body, md, cb) {
     cb.changed(true);
   };
   $('#mudChartSel').onchange = drawModels;
+  if ($('#mudInt')) $('#mudInt').onchange = (e) => cb.setInterval(e.target.value || null);
   drawModels();
 }
 
