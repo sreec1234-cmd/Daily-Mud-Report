@@ -30,6 +30,8 @@ const PRODUCT_FIELDS = [
   { k: 'product_group', label: 'Product group' }, { k: 'unit', label: 'Unit of measurement', req: true },
   { k: 'sg', label: 'Specific gravity', type: 'number' }, { k: 'density_kgm3', label: 'Density', type: 'number', q: 'density' },
   { k: 'packaging', label: 'Packaging type' }, { k: 'consumption_unit', label: 'Standard consumption unit' },
+  { k: 'pack_size', label: 'Pack size (per unit)', type: 'number', help: 'Net content of one unit, for the volume a product adds to the mud.' },
+  { k: 'pack_unit', label: 'Pack size unit', type: 'select', options: ['kg', 'lb', 'tonne', 'L', 'gal', 'bbl', 'm3'] },
   { k: 'supplier', label: 'Supplier' }, { k: 'unit_price', label: 'Product cost', type: 'number' }, { k: 'currency', label: 'Currency' },
   { k: 'status', label: 'Status', type: 'select', options: ['Active', 'Inactive', 'Discontinued'], req: true },
 ];

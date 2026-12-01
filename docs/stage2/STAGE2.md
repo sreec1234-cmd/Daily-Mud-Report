@@ -5,7 +5,7 @@ sections 2.1 to 2.9 and the drill string schematic. Database schema version **5*
 
 ## Using it
 
-**Daily report tabs.** Once a daily report is started (New daily report) or opened, a tab bar above it opens, in the same window: Daily report, BHA Master & well BHAs, Drill String Master, Casing Master. The tabs go away when you leave daily reporting. The BHA and master screens have a "← Back to report" button. The daily report holds the header and sections 1.0 to 12.0 (below), which open once the new report has been saved. The daily report screen no longer has the product usage, remarks or volumes sections (older reports keep their data), and costs are shown in the well's reporting currency from Currency settings. "Save report" saves the header and every section; "Validate & save" saves only when no section has errors.
+**Daily report tabs.** Once a daily report is started (New daily report) or opened, a tab bar above it opens, in the same window: Daily report, BHA Master & well BHAs, Drill String Master, Casing Master. The tabs go away when you leave daily reporting. The BHA and master screens have a "← Back to report" button. The daily report holds the header and sections 1.0 to 13.0 (below), which open once the new report has been saved. The daily report screen no longer has the product usage, remarks or volumes sections (older reports keep their data), and costs are shown in the well's reporting currency from Currency settings. "Save report" saves the header and every section; "Validate & save" saves only when no section has errors.
 
 - **Casing Master**: one row per casing size, weight and grade (OD, weight, ID, wall, drift, grade, connection).
   "Add API 5CT standard sizes" adds 27 common sizes from 4-1/2" to 20": ID = OD − 2 × wall, drift = ID − 1/8" up to
@@ -74,12 +74,12 @@ survey at the same MD (the planned point placed on the minimum-curvature arc bet
 plan view, vertical section and distance from plan against MD. Stations below the planned TD are listed but not
 compared. Table `actual_survey_stations` and `actual_survey_settings` (database version 7).
 
-**Daily report → sections 1.0 to 12.0**
+**Daily report → sections 1.0 to 13.0**
 
-The sections are listed on the left of the report in five groups (Well and hole, Drill string and BHA, Operations,
-Fluids and circulation, Solids control), each with its number; a red count shows errors to correct, an amber dot warnings. Below
+The sections are listed on the left of the report in six groups (Well and hole, Drill string and BHA, Operations,
+Fluids and circulation, Solids control, Products and cost), each with its number; a red count shows errors to correct, an amber dot warnings. Below
 1100 px wide the list becomes one scrolling row above the section. Internally the sections keep their earlier keys
-(2.1 to 2.12), so saved reports and checks are unchanged; the window and the messages show 1.0 to 12.0.
+(2.1 to 2.13), so saved reports and checks are unchanged; the window and the messages show 1.0 to 13.0.
 
 | Tab | Content | Calculated |
 |---|---|---|
@@ -94,7 +94,24 @@ Fluids and circulation, Solids control), each with its number; a red count shows
 | 9.0 Time distribution | from/to (24:00 allowed, midnight wrap), activity, NPT | hours; total must be 24 h; NPT and drilling hours |
 | 10.0 Mud properties | fluid type (OBM, SBM, WBM), salt of the brine (CaCl2, NaCl, sodium formate), oil / synthetic SG, LGS and HGS SG, rheological model; up to 6 checks | see below |
 | 11.0 Mud pumps | SPM of each pump only; everything else comes from the well configuration | displacement, flow rate per pump and in total |
+| 13.0 Product inventory | receipts, consumption (fresh mix or treatment, by pit), transfers out, adjustments | closing stock, cost, volume and weight added |
 | 12.0 Solids control equipment | screens of each shaker and mud cleaner, hours run, oil on cuttings, underflow and overflow densities | shaker load, UF − OF |
+
+**13.0 Product inventory.** Opening stock → receipts (purchase, transfer in), consumption (fresh mix or treatment,
+into a pit of the well: active, suction, reserve and the other pit types), transfers out (rig, warehouse, other) and
+adjustments (damaged, returned, correction; + or −) → closing stock = opening + receipts − consumption − transfers out
+± adjustments. The opening stock is everything before the report, so editing an earlier report carries forward; a
+closing stock below zero is an error, below the well's minimum stock a warning. Products: those assigned to the well
+(all active products when none is assigned), plus any with stock. Cost = quantity consumed × unit price (well price,
+else master price), kept with each saved line; the Daily cost and Cumulative cost cards at the top of the report follow
+the consumption as it is typed. Volume added to the mud: a product packed by volume ("55 gal drum") adds its volume, a
+product packed by weight ("100 lb sack", "25 kg") adds weight ÷ density (density, else SG × 1000); totals for fresh mix
+and treatment and per pit, with the weight added. The pack size is the new Pack size / Pack size unit of the Master
+inventory, else read from the packaging text; when it or the SG is missing the line is listed as not counted (never as
+0). Example: 100 sacks of 100 lb barite at SG 4.2 → 1.080 m³ (6.79 bbl); 2 drums of 55 gal → 2.62 bbl. The day's totals
+are kept in `product_usage` (received = receipts + positive adjustments, used = consumption, returned = transfers out +
+negative adjustments), so the report list, dashboard and stock work as before; product lines of reports entered on the
+old screen are shown as transactions.
 
 **12.0 Solids control equipment.** Shows the shale shakers and the other equipment (mud cleaners, desanders,
 desilters, degassers, centrifuges, mud coolers) entered in Well management → Solids control equipment, as soon as they
@@ -189,7 +206,7 @@ vertical scale, casing shoes and open hole drawn), dimension-wise (diameters to 
   table grids in a picture and reads each cell with tesseract.js (English model `4.0.0_best_int`, shipped with the
   program, no internet needed). Workbooks that report a million formatted rows are read up to the last row with data.
 
-## Database (version 9)
+## Database (version 10)
 
 `casing_master`, `drillstring_master`, `bha` (well_id NULL = BHA Master; status Draft/Approved; source, source file,
 copied_from, import batch), `bha_components` (seq 1 = bit), `report_s2` (one row per report), `report_casing`,
@@ -198,23 +215,24 @@ transaction; the SI unit profile gets the new quantities. Version 6 adds `report
 type, salt, densities, model, the checks as JSON in canonical units). Version 7 adds the actual survey tables;
 version 8 adds `report_pumps` (one row per report: each pump's configuration copy and SPM as JSON); version 9 adds
 `equipment_screens` (mud cleaner screens), `number_of_screens` and `screen_type` on `solids_control_equipment`, and
-`report_solids` (one row per report, JSON).
+`report_solids` (one row per report, JSON); version 10 adds `report_inventory_tx` (one row per transaction),
+`report_inventory` and `pack_size` / `pack_unit` on `products`.
 
 ## API
 
 | Permission | Methods |
 |---|---|
-| read | `listCasingMaster`, `listDrillStringMaster`, `listBhas`, `getBha`, `getReportS2`, `validateReportS2`, `getReportMud`, `validateReportMud`, `getMudSpec`, `getReportPumps`, `validateReportPumps`, `getReportSolids`, `validateReportSolids` |
-| edit | `saveCasingMaster`, `setCasingStatus`, `addApiCasingSizes`, `saveDrillStringMaster`, `setDrillStringStatus`, `saveBha`, `copyBha`, `deleteBha`, `saveReportS2`, `saveReportMud`, `saveReportPumps`, `saveReportSolids` |
+| read | `listCasingMaster`, `listDrillStringMaster`, `listBhas`, `getBha`, `getReportS2`, `validateReportS2`, `getReportMud`, `validateReportMud`, `getMudSpec`, `getReportPumps`, `validateReportPumps`, `getReportSolids`, `validateReportSolids`, `getReportInventory`, `validateReportInventory` |
+| edit | `saveCasingMaster`, `setCasingStatus`, `addApiCasingSizes`, `saveDrillStringMaster`, `setDrillStringStatus`, `saveBha`, `copyBha`, `deleteBha`, `saveReportS2`, `saveReportMud`, `saveReportPumps`, `saveReportSolids`, `saveReportInventory` |
 | approve | `approveBha` |
 
 Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well scoped).
 
 ## Tests
 
-- `npm test`: 77 tests pass: solids control and mud cleaner screens in `test/reportsolids.test.js`, mud pumps in `test/reportpumps.test.js`, hole sections and actual survey in `test/wellpath.test.js`, mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
+- `npm test`: 81 tests pass: product inventory in `test/reportinventory.test.js`, solids control and mud cleaner screens in `test/reportsolids.test.js`, mud pumps in `test/reportpumps.test.js`, hole sections and actual survey in `test/wellpath.test.js`, mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
   design export, work string PDF, picture grid) in `test/bhaformats.test.js`; synthetic look-alike data only.
 - `node test/ui/stage2.js [screenshotDir]`: browser run of Casing Master with API sizes, Drill String Master entry
-  in oilfield units, BHA tally import, BHA editor and approval, a BHA picture read by OCR, report sections 1.0 to 12.0 (numbering and groups, solids control: screens, hours, shaker load and densities, mud cleaner screens in the configuration, mud checks in oilfield units, six-check limit, fluid and salt types, mud pumps: SPM above the maximum flagged, two pumps at 100 SPM = 992.9 gpm), adding casing, all six
+  in oilfield units, BHA tally import, BHA editor and approval, a BHA picture read by OCR, report sections 1.0 to 13.0 (numbering and groups, product inventory: receipts, consumption by pit, transfer out, closing stock, volume added and cost, solids control: screens, hours, shaker load and densities, mud cleaner screens in the configuration, mud checks in oilfield units, six-check limit, fluid and salt types, mud pumps: SPM above the maximum flagged, two pumps at 100 SPM = 992.9 gpm), adding casing, all six
   schematic views, PNG and PDF export (file signatures checked), save. Passes with no browser errors.
 - `npm run test:ui` (Stage 1 workflow) still passes.

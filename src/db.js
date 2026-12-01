@@ -7,9 +7,9 @@
 const fs = require('fs');
 const path = require('path');
 const initSqlJs = require('sql.js');
-const { migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, migrateV7, migrateV8, migrateV9 } = require('./stage1/core');
+const { migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, migrateV7, migrateV8, migrateV9, migrateV10 } = require('./stage1/core');
 
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (
@@ -326,6 +326,18 @@ class MudDatabase {
       }
       this._migrated = true;
     }
+    if (v < 10) {
+      // Daily report 13.0 product inventory transactions; pack size of products.
+      this.db.run('BEGIN');
+      try {
+        migrateV10(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 10 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
     this.db.run(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   }
 
@@ -635,9 +647,10 @@ class MudDatabase {
         this._run(`INSERT INTO volumes(report_id, ${VOLUME_FIELDS.join(', ')}) VALUES (?, ${VOLUME_FIELDS.map(() => '?').join(', ')})`, [id, ...p]);
       }
 
-      this._run('DELETE FROM product_usage WHERE report_id = ?', [id]);
+      // Product lines are replaced only when sent (the daily report window keeps them in 13.0 Product inventory).
+      if (Array.isArray(r.usage)) this._run('DELETE FROM product_usage WHERE report_id = ?', [id]);
       const seen = new Set();
-      for (const u of r.usage || []) {
+      for (const u of Array.isArray(r.usage) ? r.usage : []) {
         const pid = Number(u.product_id);
         if (!pid || seen.has(pid)) continue;
         const rec = num(u.received) || 0;

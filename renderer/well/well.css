@@ -262,3 +262,36 @@ tr.row-warn td { background: color-mix(in srgb, #d99a00 14%, transparent); }
 .kpi .v.bad { color: var(--danger); }
 .solids-table td.scrs { white-space: nowrap; }
 .secnav button .nm { white-space: normal; line-height: 1.25; }
+
+/* 13.0 Product inventory */
+.inv-flow { display: flex; align-items: stretch; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.inv-flow .arr { align-self: center; color: var(--muted); }
+.inv-flow .step { flex: 1 1 110px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--panel); display: flex; flex-direction: column; gap: 2px; min-width: 110px; }
+.inv-flow .step b { font-size: 12.5px; }
+.inv-flow .step span { font-size: 11px; color: var(--muted); }
+.inv-flow .step.open { border-left: 3px solid var(--info); }
+.inv-flow .step.in { border-left: 3px solid var(--ok); }
+.inv-flow .step.use { border-left: 3px solid var(--danger); }
+.inv-flow .step.out { border-left: 3px solid var(--warn); }
+.inv-flow .step.adj { border-left: 3px solid #7c5cc4; }
+.inv-flow .step.close { border-left: 3px solid var(--accent); background: var(--accent-soft); }
+.seg { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 9px; background: var(--group); margin: 4px 0 10px; flex-wrap: wrap; }
+.seg button { border: 0; background: none; font: inherit; padding: 6px 12px; border-radius: 7px; color: var(--muted); cursor: pointer; }
+.seg button.on { background: var(--panel); color: var(--ink); font-weight: 600; box-shadow: var(--shadow); }
+.seg .cnt { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 9px; background: var(--line); color: var(--ink); font-size: 11px; text-align: center; }
+.seg button.on .cnt { background: var(--accent); color: #fff; }
+.inv-table select { min-width: 110px; }
+.inv-table td:first-child select { min-width: 190px; max-width: 230px; }
+.inv-table input[data-ik="remarks"], .inv-table input[data-ik="reference"] { width: 130px; }
+.inv-table .qty input { width: 76px; }
+.inv-table .qty { display: inline-flex; align-items: center; gap: 4px; }
+.inv-table .qty input { width: 90px; text-align: right; font-weight: 600; }
+.inv-table .qty .u { font-size: 11px; color: var(--muted); min-width: 34px; text-align: left; }
+.inv-table td.calc { background: var(--calc); font-variant-numeric: tabular-nums; }
+.inv-table td.calc.warn { color: var(--warn); }
+.inv-stock td.in { color: var(--ok); }
+.inv-stock td.out { color: var(--danger); }
+.inv-stock td.close { background: var(--accent-soft); }
+.inv-stock tr.neg td { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.inv-stock tr.low td.close { background: var(--warn-soft); }
+.inv-stock .small { font-size: 11px; }

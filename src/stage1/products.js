@@ -13,6 +13,8 @@ const FIELDS = [
   { key: 'sg', label: 'Specific Gravity', type: 'number', min: 0.1, max: 10, synonyms: ['sg', 's.g.', 'spec gravity', 'specific gravity'] },
   { key: 'density_kgm3', label: 'Density', type: 'number', quantity: 'density', unit: 'kg/m3', synonyms: ['density', 'bulk density'] },
   { key: 'packaging', label: 'Packaging Type', synonyms: ['packaging', 'package', 'pack size', 'unit size', 'packing'] },
+  { key: 'pack_size', label: 'Pack Size', type: 'number', min: 0, synonyms: ['pack qty', 'net content', 'net weight', 'net quantity', 'size per unit', 'qty per unit'] },
+  { key: 'pack_unit', label: 'Pack Size Unit', synonyms: ['pack unit', 'pack size unit', 'net content unit', 'net unit'] },
   { key: 'consumption_unit', label: 'Standard Consumption Unit', synonyms: ['consumption unit', 'usage unit', 'treatment unit'] },
   { key: 'supplier', label: 'Supplier', synonyms: ['supplier', 'vendor', 'manufacturer'] },
   { key: 'unit_price', label: 'Product Cost', type: 'number', min: 0, synonyms: ['cost', 'price', 'unit price', 'unit cost', 'rate'] },
@@ -57,7 +59,7 @@ const methods = {
       code: String(p.code).trim(), name: String(p.name).trim(), description: str(p.description), category: str(p.category),
       category_id: this._categoryId(p.category), product_group: str(p.product_group), unit: str(p.unit), sg: num(p.sg),
       density_kgm3: num(p.density_kgm3) ?? (num(p.sg) !== null ? num(p.sg) * 1000 : null), packaging: str(p.packaging),
-      unit_size: str(p.packaging), consumption_unit: str(p.consumption_unit), supplier: str(p.supplier),
+      unit_size: str(p.packaging), pack_size: num(p.pack_size), pack_unit: str(p.pack_unit), consumption_unit: str(p.consumption_unit), supplier: str(p.supplier),
       unit_price: num(p.unit_price) ?? 0, currency: str(p.currency) ? String(p.currency).toUpperCase() : null,
       status: str(p.status) || 'Active',
     };

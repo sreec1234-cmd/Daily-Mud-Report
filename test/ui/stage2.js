@@ -1,6 +1,6 @@
 'use strict';
 // End-to-end UI run of Stage 2 in a real browser (Chromium via Playwright), synthetic data only:
-// Casing Master (API sizes) → Drill String Master → BHA tally import → BHA editor → report sections 1.0 to 12.0
+// Casing Master (API sizes) → Drill String Master → BHA tally import → BHA editor → report sections 1.0 to 13.0
 // → schematic views → PNG and PDF export → validate and save.
 // Usage: node test/ui/stage2.js [screenshotDir]
 const path = require('path');
@@ -104,6 +104,12 @@ async function tally(file) {
   db.saveWellCurrency(wellId, { default_currency: 'KWD', reporting_currency: 'KWD', currencies: [] });
   // Mud pumps of the well configuration (used by 11.0 Mud pumps).
   const mp1 = db.savePump(wellId, { pump_code: 'MP-01', name: 'Pump 1', manufacturer: 'Synthetic', model: 'T-1600', pump_type: 'Triplex', liner_id_mm: 6.5 * IN, stroke_length_mm: 12 * IN, vol_efficiency: 96, mech_efficiency: 90, max_spm: 120, max_pressure_kpa: 5000 * 6.894757293 });
+  // Products and pits of the well (used by 13.0 Product inventory).
+  const pBar = db.saveProductMaster({ code: 'UI-BAR', name: 'Barite (synthetic)', category: 'Weighting agent', unit: 'sack', sg: 4.2, packaging: '100 lb sack', unit_price: 12.5 });
+  const pEmu = db.saveProductMaster({ code: 'UI-EMU', name: 'Emulsifier (synthetic)', category: 'Emulsifier', unit: 'drum', sg: 0.94, packaging: '55 gal drum', unit_price: 640 });
+  db.setWellProducts(wellId, [pBar, pEmu]);
+  const pitA = db.savePit(wellId, { pit_code: 'PA', name: 'Active 1', pit_type: 'Active', shape: 'Rectangular', length_m: 6, width_m: 2.5, height_m: 2.4 });
+  db.savePit(wellId, { pit_code: 'PR', name: 'Reserve 1', pit_type: 'Reserve', shape: 'Rectangular', length_m: 6, width_m: 2.5, height_m: 2.4 });
   // Solids control equipment of the well configuration (used by 12.0).
   db.saveShaker(wellId, { shaker_code: 'SHK-1', name: 'Shaker 1', manufacturer: 'Synthetic', model: 'S-4', number_of_screens: 4, rated_capacity_m3min: 600 * 0.003785411784, screens: [{ mesh: '120' }, { mesh: '120' }, { mesh: '80' }, { mesh: '80' }] });
   db.saveShaker(wellId, { shaker_code: 'SHK-2', name: 'Shaker 2', manufacturer: 'Synthetic', model: 'S-4', number_of_screens: 4, rated_capacity_m3min: 600 * 0.003785411784, screens: [{ mesh: '140' }, { mesh: '140' }, { mesh: '120' }, { mesh: '120' }] });
@@ -113,9 +119,9 @@ async function tally(file) {
   await go('report', { id: r2 });
   assert.match(await page.textContent('#cDaily'), /KWD$/, 'daily cost in the well currency');
   await page.waitForSelector('#s2tabs');
-  assert.equal(await page.$$eval('#s2tabs [data-t]', (b) => b.map((x) => x.dataset.t).join(' ')), '2.1 2.2 2.3 2.4 2.5 2.6 2.7 2.8 2.9 2.10 2.11 2.12', 'twelve sections under the daily report');
-  assert.equal(await page.$$eval('#s2tabs [data-t] .no', (b) => b.map((x) => x.textContent).join(' ')), '1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0 10.0 11.0 12.0', 'numbered 1.0 to 12.0');
-  assert.equal(await page.$$eval('#s2tabs .secnav-group', (g) => g.length), 5, 'grouped');
+  assert.equal(await page.$$eval('#s2tabs [data-t]', (b) => b.map((x) => x.dataset.t).join(' ')), '2.1 2.2 2.3 2.4 2.5 2.6 2.7 2.8 2.9 2.10 2.11 2.12 2.13', 'thirteen sections under the daily report');
+  assert.equal(await page.$$eval('#s2tabs [data-t] .no', (b) => b.map((x) => x.textContent).join(' ')), '1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0 10.0 11.0 12.0 13.0', 'numbered 1.0 to 13.0');
+  assert.equal(await page.$$eval('#s2tabs .secnav-group', (g) => g.length), 6, 'grouped');
   await shot('00c-report-kwd');
   step('report tabs: masters open in the report window once a daily report is started; mud properties hidden');
 
@@ -400,6 +406,42 @@ async function tally(file) {
   step('solids control: shakers and mud cleaner screens from the configuration, hours, load and densities');
   noErrors('solids control');
 
+  // 13.0 Product inventory: receipt, consumption (fresh mix / treatment by pit), transfer out, adjustment.
+  await page.click('#s2tabs [data-t="2.13"]');
+  await page.waitForSelector('#ivSub');
+  await page.click('[data-isub="receipt"]');
+  await page.click('#ivAdd');
+  await page.selectOption('#ivT tbody tr:last-child [data-ik="product_id"]', String(pBar));
+  await page.fill('#ivT tbody tr:last-child [data-ik="qty"]', '500');
+  await page.click('#ivAdd');
+  await page.selectOption('#ivT tbody tr:last-child [data-ik="product_id"]', String(pEmu));
+  await page.fill('#ivT tbody tr:last-child [data-ik="qty"]', '10');
+  await page.click('[data-isub="consumption"]');
+  await page.click('#ivAdd');
+  await page.selectOption('#ivT tbody tr:last-child [data-ik="product_id"]', String(pBar));
+  await page.selectOption('#ivT tbody tr:last-child [data-ik="sub_type"]', 'Treatment');
+  await page.selectOption('#ivT tbody tr:last-child [data-ik="pit_id"]', String(pitA));
+  await page.fill('#ivT tbody tr:last-child [data-ik="qty"]', '100');
+  await page.click('#ivAdd');
+  await page.selectOption('#ivT tbody tr:last-child [data-ik="product_id"]', String(pEmu));
+  await page.fill('#ivT tbody tr:last-child [data-ik="qty"]', '2');
+  await page.click('[data-isub="transfer_out"]');
+  await page.click('#ivAdd');
+  await page.selectOption('#ivT tbody tr:last-child [data-ik="product_id"]', String(pBar));
+  await page.fill('#ivT tbody tr:last-child [data-ik="qty"]', '50');
+  await page.click('[data-isub="consumption"]');
+  await page.waitForTimeout(600);
+  // 100 sacks × 100 lb ÷ 4.2 SG = 1.0800 m3 = 6.79 bbl; 2 drums × 55 gal = 2.62 bbl; total 9.41 bbl.
+  assert.match(await page.textContent('#ivT tbody tr:first-child [data-iv]'), /^6\.79$/, 'barite volume added');
+  assert.match(await page.textContent('#ivKpis'), /9\.4 bbl/, 'volume added in total');
+  const stockTxt = await page.textContent('#ivStock');
+  assert.match(stockTxt, /Barite \(synthetic\).*\+500.*−100.*−50.*350/s, 'closing = 500 − 100 − 50');
+  assert.match(await page.textContent('#ivKpis'), /2,530\.00/, 'cost: 100 × 12.50 + 2 × 640');
+  assert.match(await page.textContent('#cDaily'), /2,530\.00/, 'daily cost card follows the consumption');
+  await shot('10e-product-inventory');
+  step('product inventory: receipts, consumption by pit with volume added, transfer out, closing stock and cost');
+  noErrors('product inventory');
+
   // One Save button saves the header and every section.
   await page.click('#save');
   await page.waitForTimeout(900);
@@ -409,9 +451,13 @@ async function tally(file) {
   assert.equal(mud.saved, true); assert.equal(mud.checks.length, 2); assert.equal(mud.rheo_model, 'hb');
   assert.ok(Math.abs(mud.checks[0].mw - 12 * 119.826427) < 1e-6, 'mud weight stored in kg/m3');
   assert.equal(mud.check.calc[0].pv, 21);
-  await page.waitForSelector('#s2tabs .on[data-t="2.12"]', { state: 'attached' });
+  await page.waitForSelector('#s2tabs .on[data-t="2.13"]', { state: 'attached' });
+  assert.match(await page.textContent('#cDaily'), /2,530\.00/, 'saved daily cost');
   await shot('09-saved');
   if (shots) { await page.setViewportSize({ width: 1440, height: 4200 }); await page.waitForTimeout(300); await page.screenshot({ path: path.join(shots, '09b-report-full.png') }); await page.setViewportSize({ width: 1440, height: 900 }); }
+  const invSaved = db.getReportInventory(r2);
+  assert.equal(invSaved.saved, true); assert.equal(invSaved.tx.length, 5);
+  assert.equal(invSaved.check.stock.find((x) => x.product_id === pBar).closing, 350);
   const solSaved = db.getReportSolids(r2);
   assert.equal(solSaved.saved, true); assert.equal(solSaved.shakers[0].screens[0].mesh, '140'); assert.equal(solSaved.shakers[0].hours, 24);
   assert.ok(Math.abs(solSaved.equipment.find((e) => e.category === 'Centrifuge').uf_kgm3 - 16.5 * 119.826427) < 1e-6, 'density stored in kg/m3');

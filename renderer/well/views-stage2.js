@@ -232,8 +232,9 @@ const S2_TABS = [
   ['2.1', '1.0', 'Well information'], ['2.2', '2.0', 'Cased hole'], ['2.3', '3.0', 'Open hole'], ['2.4', '4.0', 'Bit information'], ['2.5', '5.0', 'Drill string'],
   ['2.6', '6.0', 'BHA import'], ['2.7', '7.0', 'BHA visualization'], ['2.8', '8.0', 'Drilling parameters'], ['2.9', '9.0', 'Time distribution'],
   ['2.10', '10.0', 'Mud properties'], ['2.11', '11.0', 'Mud pumps'], ['2.12', '12.0', 'Solids control equipment'],
+  ['2.13', '13.0', 'Product inventory'],
 ];
-const S2_GROUPS = [['Well and hole', ['2.1', '2.2', '2.3', '2.4']], ['Drill string and BHA', ['2.5', '2.6', '2.7']], ['Operations', ['2.8', '2.9']], ['Fluids and circulation', ['2.10', '2.11']], ['Solids control', ['2.12']]];
+const S2_GROUPS = [['Well and hole', ['2.1', '2.2', '2.3', '2.4']], ['Drill string and BHA', ['2.5', '2.6', '2.7']], ['Operations', ['2.8', '2.9']], ['Fluids and circulation', ['2.10', '2.11']], ['Solids control', ['2.12']], ['Products and cost', ['2.13']]];
 const secNo = (k) => (S2_TABS.find((t) => t[0] === k) || [k, k])[1];
 const secName = (k) => { const t = S2_TABS.find((x) => x[0] === k); return t ? `${t[1]} ${t[2]}` : k; };
 const secHead = (k, extra = '') => { const t = S2_TABS.find((x) => x[0] === k); return `<div class="sec-head"><span class="sec-no">${esc(t[1])}</span><h2>${esc(t[2])}</h2>${extra}</div>`; };
@@ -244,7 +245,7 @@ s1view('s2-report', async (o = {}) => { if (o.id) go('report', { id: o.id, tab: 
 // Sections 1.0 to 11.0 of a saved daily report, drawn inside the Daily report window (host).
 // o: { id, tab, onDirty }. Returns { save(strict), validate(), tab(), dirty() }.
 async function mountReportSections(host, o) {
-  const [data, mud0, pu0, so0] = await Promise.all([call('getReportS2', o.id), call('getReportMud', o.id), call('getReportPumps', o.id), call('getReportSolids', o.id)]);
+  const [data, mud0, pu0, so0, in0] = await Promise.all([call('getReportS2', o.id), call('getReportMud', o.id), call('getReportPumps', o.id), call('getReportSolids', o.id), call('getReportInventory', o.id)]);
   await loadUnits(data.report.well_id);
   const L = data.lookups;
   // Working copy of every section.
@@ -268,6 +269,10 @@ async function mountReportSections(host, o) {
   // Solids control: equipment from the well configuration; screens, hours, oil on cuttings and densities entered.
   const so = { ...so0, shakers: so0.shakers.map((u) => ({ ...u, screens: (u.screens || []).map((x) => ({ ...x })) })), equipment: so0.equipment.map((u) => ({ ...u, screens: (u.screens || []).map((x) => ({ ...x })) })), fromConfig: false };
   let solidsCheck = so0.check;
+  // Product inventory: the day's transactions; stock, cost and volume added come back from the checks.
+  const iv = { ...in0, tx: in0.tx.map((t) => ({ ...t })), sub: 'consumption' };
+  let invCheck = in0.check;
+  const costOut = () => { if (o.onCost) o.onCost(invCheck.totals.daily_cost, iv.cost_before); };
   let dirty = false;
   const payload = () => ({ ...st.s2, casing: st.casing, openhole: st.openhole, bit: st.bit, time: st.time.filter((t) => t.to_time || t.hours || t.category || t.description) });
   const mudPayload = () => ({ ...md, checks: md.checks, interval_id: st.s2.interval_id, md_m: st.s2.md_m });
@@ -284,7 +289,7 @@ async function mountReportSections(host, o) {
       <div class="secmain"><div id="s2body"></div><h3>Checks</h3><div id="s2check"></div></div>
     </div>`;
   const markDirty = () => { dirty = true; if (o.onDirty) o.onDirty(); };
-  const allChecks = () => ({ errors: [...check.errors, ...mudCheck.errors, ...pumpCheck.errors, ...solidsCheck.errors], warnings: [...check.warnings, ...mudCheck.warnings, ...pumpCheck.warnings, ...solidsCheck.warnings] });
+  const allChecks = () => ({ errors: [...check.errors, ...mudCheck.errors, ...pumpCheck.errors, ...solidsCheck.errors, ...invCheck.errors], warnings: [...check.warnings, ...mudCheck.warnings, ...pumpCheck.warnings, ...solidsCheck.warnings, ...invCheck.warnings] });
   const showCheck = () => {
     const a = allChecks();
     const items = [...a.errors.map((e) => ({ severity: 'error', message: `[${secName(e.section)}] ${e.message}` })), ...a.warnings.map((e) => ({ severity: 'warning', message: `[${secName(e.section)}] ${e.message}` }))];
@@ -564,11 +569,21 @@ async function mountReportSections(host, o) {
       },
     });
   };
+  let ivTmr;
+  const revalInv = () => new Promise((res) => { clearTimeout(ivTmr); ivTmr = setTimeout(async () => { try { invCheck = await call('validateReportInventory', o.id, iv.tx); } catch (e) { /* shown */ } showCheck(); costOut(); res(); }, 250); });
+  tabs['2.13'] = () => {
+    renderCalc = () => {};
+    inventoryTab(body, iv, {
+      getCheck: () => invCheck,
+      changed: async (full) => { markDirty(); if (full) tabs['2.13'](); await revalInv(); inventoryRefresh(body, iv, invCheck); },
+    });
+  };
   const openTab = async (t) => { tab = t; showCheck(); await tabs[t](); renderCalc(); };
   $$('#s2tabs [data-t]').forEach((b) => { b.onclick = () => openTab(b.dataset.t); });
   const validate = async () => {
     [check, mudCheck, pumpCheck] = await Promise.all([call('validateReportS2', o.id, payload()), call('validateReportMud', o.id, mudPayload()), call('validateReportPumps', o.id, pumpPayload(), { fromConfig: pu.refresh })]);
     solidsCheck = await call('validateReportSolids', o.id, solidsPayload(), { flowM3min: flowNow() });
+    invCheck = await call('validateReportInventory', o.id, iv.tx);
     showCheck(); renderCalc();
     return allChecks().errors.length;
   };
@@ -581,9 +596,12 @@ async function mountReportSections(host, o) {
     pu.refresh = false; pu.saved = true;
     const sv = await call('saveReportSolids', o.id, solidsPayload(), { strict, flowM3min: p.totals.flow_m3min });
     so.fromConfig = false; so.saved = true;
-    check = r; mudCheck = m; pumpCheck = p; solidsCheck = sv; dirty = false; showCheck();
+    const ivs = await call('saveReportInventory', o.id, iv.tx, { strict });
+    iv.saved = true;
+    check = r; mudCheck = m; pumpCheck = p; solidsCheck = sv; invCheck = ivs; dirty = false; showCheck();
   };
   await openTab(tab);
+  costOut();
   return { save, validate, tab: () => tab, dirty: () => dirty };
 }
 
@@ -729,6 +747,112 @@ function solidsRefresh(body, so, c) {
     <div class="kpi"><div class="k">Shakers running</div><div class="v">${t.shakers_running} <small>of ${t.shakers}</small></div><div class="s">${t.shaker_hours ? `${esc(String(+t.shaker_hours.toFixed(2)))} shaker hours` : 'Enter the hours run'}</div></div>
     <div class="kpi"><div class="k">Shaker load</div><div class="v ${t.load > 1 ? 'bad' : ''}">${esc(loadTxt)}</div><div class="s">${t.flow_m3min ? `${esc(dv(t.flow_m3min, 'flow_rate', 0))} ${esc(ul('flow_rate'))} over ${t.capacity_known ? `${esc(dv(t.shaker_capacity_m3min, 'flow_rate', 0))} ${esc(ul('flow_rate'))}` : 'capacity not set'}` : 'No circulating rate in 11.0 Mud pumps'}</div></div>
     <div class="kpi"><div class="k">Other equipment running</div><div class="v">${t.equipment_running} <small>of ${t.equipment}</small></div><div class="s">hours run above 0</div></div>`;
+}
+
+// 13.0 Product inventory. Opening stock (from the earlier reports) → receipts, consumption, transfers out and
+// adjustments of the day → closing stock. Consumption is for a fresh mix or a treatment, into a pit; the volume the
+// products add to the mud and the day's cost are worked out on the server (src/stage2/reportinventory.js).
+const INV_SUBS = [['receipt', 'Receipts', '+ Add receipt'], ['consumption', 'Consumption', '+ Add consumption'], ['transfer_out', 'Transfers out', '+ Add transfer out'], ['adjustment', 'Adjustments', '+ Add adjustment']];
+function inventoryTab(body, iv, cb) {
+  const c = cb.getCheck();
+  const ro = !can('edit');
+  const T = iv.options.types;
+  const cat = iv.catalog;
+  const prod = (id) => cat.find((p) => p.product_id === Number(id));
+  const groups = [...new Set(cat.map((p) => p.category || 'Other'))];
+  const stockOf = (id) => { const x = c.stock.find((q) => q.product_id === Number(id)); return x ? x.closing : (prod(id) || {}).opening || 0; };
+  const fq = (v) => (v === null || v === undefined ? '' : (+Number(v).toFixed(3)).toLocaleString('en-US', { maximumFractionDigits: 3 }));
+  const money = (v) => (v === null || v === undefined ? '' : Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  const prodSel = (i, cur) => `<select data-ik="product_id" data-ix="${i}" ${ro ? 'disabled' : ''}><option value="">Choose a product…</option>${groups.map((g) => `<optgroup label="${esc(g)}">${cat.filter((p) => (p.category || 'Other') === g).map((p) => `<option value="${p.product_id}" ${Number(cur) === p.product_id ? 'selected' : ''}>${esc(p.name)} (${esc(p.unit || 'unit')}) · ${esc(p.code)}</option>`).join('')}</optgroup>`).join('')}</select>`;
+  const subSel = (i, t) => `<select data-ik="sub_type" data-ix="${i}" ${ro ? 'disabled' : ''}><option value=""></option>${T[t.tx_type].subs.map((x) => `<option ${t.sub_type === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
+  const pitSel = (i, t) => `<select data-ik="pit_id" data-ix="${i}" ${ro ? 'disabled' : ''}><option value="">${iv.pits.length ? 'Choose a pit…' : 'No pits configured'}</option>${['Active', 'Suction', 'Reserve'].concat([...new Set(iv.pits.map((x) => x.pit_type).filter((x) => !['Active', 'Suction', 'Reserve'].includes(x)))]).map((ty) => {
+    const list = iv.pits.filter((x) => (x.pit_type || 'Other') === ty || (!x.pit_type && ty === 'Other'));
+    return list.length ? `<optgroup label="${esc(ty)}">${list.map((x) => `<option value="${x.id}" ${Number(t.pit_id) === x.id ? 'selected' : ''}>${esc(x.name)} · ${esc(x.pit_code)}</option>`).join('')}</optgroup>` : '';
+  }).join('')}</select>`;
+  const qty = (i, t) => `<span class="qty"><input data-ik="qty" data-ix="${i}" type="number" step="any" ${t.tx_type === 'adjustment' ? '' : 'min="0"'} value="${esc(t.qty ?? '')}" ${ro ? 'readonly' : ''} placeholder="${t.tx_type === 'adjustment' ? '+ / −' : '0'}"><span class="u">${esc((prod(t.product_id) || {}).unit || '')}</span></span>`;
+  const txt = (i, k, v, ph = '') => `<input data-ik="${k}" data-ix="${i}" value="${esc(v ?? '')}" placeholder="${esc(ph)}" ${ro ? 'readonly' : ''}>`;
+  const rm = (i) => (ro ? '' : `<button class="x" data-irm="${i}" title="Remove">×</button>`);
+  const lines = (type) => iv.tx.map((t, i) => [t, i]).filter(([t]) => t.tx_type === type);
+  const head = {
+    receipt: `<th>Product</th><th>Source</th><th class="num">Quantity</th><th>Reference (waybill, ticket)</th><th>Remarks</th><th></th>`,
+    consumption: `<th>Product</th><th>Used for</th><th>Pit</th><th class="num">Quantity</th><th class="num">${uh('Volume added', 'volume')}</th><th class="num">Cost</th><th>Remarks</th><th></th>`,
+    transfer_out: `<th>Product</th><th>To</th><th class="num">Quantity</th><th>Reference (destination, ticket)</th><th>Remarks</th><th></th>`,
+    adjustment: `<th>Product</th><th>Reason</th><th class="num">Quantity (+ / −)</th><th>Remarks</th><th></th>`,
+  };
+  const row = {
+    receipt: (t, i) => `<td>${prodSel(i, t.product_id)}</td><td>${subSel(i, t)}</td><td class="num">${qty(i, t)}</td><td>${txt(i, 'reference', t.reference)}</td><td>${txt(i, 'remarks', t.remarks)}</td><td>${rm(i)}</td>`,
+    consumption: (t, i) => `<td>${prodSel(i, t.product_id)}</td><td>${subSel(i, t)}</td><td>${pitSel(i, t)}</td><td class="num">${qty(i, t)}</td><td class="num calc" data-iv="${i}"></td><td class="num calc" data-ic="${i}"></td><td>${txt(i, 'remarks', t.remarks)}</td><td>${rm(i)}</td>`,
+    transfer_out: (t, i) => `<td>${prodSel(i, t.product_id)}</td><td>${subSel(i, t)}</td><td class="num">${qty(i, t)}</td><td>${txt(i, 'reference', t.reference)}</td><td>${txt(i, 'remarks', t.remarks)}</td><td>${rm(i)}</td>`,
+    adjustment: (t, i) => `<td>${prodSel(i, t.product_id)}</td><td>${subSel(i, t)}</td><td class="num">${qty(i, t)}</td><td>${txt(i, 'remarks', t.remarks)}</td><td>${rm(i)}</td>`,
+  };
+  const sub = iv.sub;
+  const L = lines(sub);
+  body.innerHTML = `${secHead('2.13', `<span class="muted sec-sub">${cat.length} products · opening stock ${iv.prev_report_no ? `from report #${esc(iv.prev_report_no)}` : 'is zero (first report)'}</span>`)}
+    ${iv.legacy ? '<div class="notice">The product lines of this report were entered on the old product usage screen: they are shown here as receipts, consumption and transfers out. Choose fresh mix or treatment and the pit for each consumption, then save.</div>' : ''}
+    ${!cat.length ? '<div class="notice">No products for this well yet. Assign products in Well management → Master inventory (or import the product list).</div>' : ''}
+    <div class="inv-flow" id="ivFlow"></div>
+    <div class="pump-kpis" id="ivKpis"></div>
+    <div class="seg" id="ivSub">${INV_SUBS.map(([k, l]) => `<button data-isub="${k}" class="${k === sub ? 'on' : ''}">${esc(l)} <span class="cnt">${lines(k).length}</span></button>`).join('')}</div>
+    <div class="checks"><table class="edit inv-table" id="ivT"><thead><tr>${head[sub]}</tr></thead><tbody>
+      ${L.map(([t, i]) => `<tr data-ix="${i}">${row[sub](t, i)}</tr>`).join('') || `<tr><td colspan="8" class="empty">No ${esc(INV_SUBS.find((x) => x[0] === sub)[1].toLowerCase())} on this report.</td></tr>`}</tbody></table></div>
+    ${ro ? '' : `<div class="toolbar" style="margin-top:8px"><button class="btn sm primary" id="ivAdd" ${cat.length ? '' : 'disabled'}>${esc(INV_SUBS.find((x) => x[0] === sub)[2])}</button></div>`}
+    <h3>Stock: opening to closing</h3>
+    <div class="checks" id="ivStock"></div>
+    <h3>Volume added to the mud by products</h3>
+    <div class="checks" id="ivPits"></div>
+    <ul class="hint" style="line-height:1.6">
+      <li>Closing stock = opening stock + receipts − consumption − transfers out ± adjustments. The opening stock is the closing stock of the previous report; changing an earlier report changes the stock of the reports after it.</li>
+      <li>Volume added: a product packed by volume (drum, tote: "55 gal drum") adds its volume; a product packed by weight ("100 lb sack", "25 kg") adds weight ÷ density, with the density from the product's density or SG × 1000. Pack size and SG come from Well management → Master inventory.</li>
+      <li>Cost = quantity consumed × unit price (the well's price, else the master price). The price is kept with each saved line. Daily and cumulative cost at the top of the report follow the consumption.</li>
+    </ul>`;
+  inventoryRefresh(body, iv, c);
+  $$('[data-isub]', body).forEach((b) => { b.onclick = () => { iv.sub = b.dataset.isub; inventoryTab(body, iv, cb); }; });
+  if ($('#ivAdd', body)) $('#ivAdd', body).onclick = () => {
+    const last = [...iv.tx].reverse().find((t) => t.tx_type === sub);
+    iv.tx.push({ tx_type: sub, sub_type: last ? last.sub_type : T[sub].subs[0], product_id: null, qty: null, pit_id: sub === 'consumption' && last ? last.pit_id : null, reference: null, remarks: null });
+    cb.changed(true).then(() => { const sels = $$('#ivT [data-ik="product_id"]', body); if (sels.length) sels[sels.length - 1].focus(); });
+  };
+  $$('[data-irm]', body).forEach((b) => { b.onclick = () => { if (!askDelete('this line')) return; iv.tx.splice(Number(b.dataset.irm), 1); cb.changed(true); }; });
+  $$('[data-ik]', body).forEach((el) => {
+    const ev = el.tagName === 'SELECT' ? 'change' : 'input';
+    el.addEventListener(ev, () => {
+      const t = iv.tx[Number(el.dataset.ix)];
+      const k = el.dataset.ik;
+      t[k] = ['qty', 'product_id', 'pit_id'].includes(k) ? (el.value === '' ? null : Number(el.value)) : (el.value === '' ? null : el.value);
+      if (k === 'product_id') { const u = el.closest('tr').querySelector('.qty .u'); if (u) u.textContent = (prod(t.product_id) || {}).unit || ''; }
+      cb.changed(false);
+    });
+  });
+  void stockOf; void fq; void money;
+}
+
+// Calculated cells, the figures, the stock table and the volume by pit, without redrawing the inputs.
+function inventoryRefresh(body, iv, c) {
+  if (!$('#ivKpis', body)) return;
+  const fq = (v) => (v === null || v === undefined ? '' : (+Number(v).toFixed(3)).toLocaleString('en-US', { maximumFractionDigits: 3 }));
+  const money = (v) => (v === null || v === undefined ? '–' : Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  const t = c.totals;
+  c.rows.forEach((r, i) => {
+    const v = $(`[data-iv="${i}"]`, body); if (v) { v.textContent = r.volume_m3 === null ? (r.reason ? '–' : '') : dv(r.volume_m3, 'volume', 2); v.title = r.reason || ''; v.classList.toggle('warn', !!r.reason); }
+    const k = $(`[data-ic="${i}"]`, body); if (k) k.textContent = r.cost === null ? '' : money(r.cost);
+  });
+  const n = (type) => { const k = iv.tx.filter((x) => x.tx_type === type).length; return k === 1 ? '1 line' : `${k} lines`; };
+  $('#ivFlow', body).innerHTML = [['Opening stock', `${c.stock.length} products`, 'open'], ['Receipts', n('receipt'), 'in'], ['Consumption', n('consumption'), 'use'], ['Transfers out', n('transfer_out'), 'out'], ['Adjustments', n('adjustment'), 'adj'], ['Closing stock', t.below_min ? `${t.below_min} below minimum` : 'calculated', 'close']]
+    .map(([a, b, k], i) => `${i ? '<span class="arr">→</span>' : ''}<div class="step ${k}"><b>${esc(a)}</b><span>${esc(b)}</span></div>`).join('');
+  $('#ivKpis', body).innerHTML = `
+    <div class="kpi"><div class="k">Product cost today</div><div class="v">${esc(money(t.daily_cost))}</div><div class="s">cumulative ${esc(money(iv.cost_before + t.daily_cost))}</div></div>
+    <div class="kpi"><div class="k">Volume added by products</div><div class="v">${esc(dv(t.volume_m3, 'volume', 1) || '0')} <small>${esc(ul('volume'))}</small></div><div class="s">fresh mix ${esc(dv(t.volume_fresh_m3, 'volume', 1) || '0')} · treatment ${esc(dv(t.volume_treatment_m3, 'volume', 1) || '0')}${t.volume_unknown ? ` · ${t.volume_unknown} line${t.volume_unknown > 1 ? 's' : ''} not counted` : ''}</div></div>
+    <div class="kpi"><div class="k">Weight added</div><div class="v">${esc(dv(t.mass_kg, 'mass', 0) || '0')} <small>${esc(ul('mass'))}</small></div><div class="s">products consumed</div></div>
+    <div class="kpi"><div class="k">Below minimum stock</div><div class="v ${t.below_min ? 'bad' : ''}">${t.below_min}</div><div class="s">stock value ${esc(money(t.stock_value))}</div></div>`;
+  $('#ivStock', body).innerHTML = c.stock.length ? `<table class="data compact inv-stock"><thead><tr><th>Product</th><th>Unit</th><th class="num">Opening</th><th class="num">Received</th><th class="num">Consumed</th><th class="num">Sent out</th><th class="num">Adjusted</th><th class="num">Closing</th><th class="num">Min.</th><th class="num">Price</th><th class="num">Cost today</th></tr></thead>
+    <tbody>${c.stock.map((x) => `<tr class="${x.closing < -1e-9 ? 'neg' : x.below_min ? 'low' : ''}"><td><b>${esc(x.name)}</b> <span class="muted small">${esc(x.code)}</span></td><td>${esc(x.unit || '')}</td>
+      <td class="num">${fq(x.opening)}</td><td class="num in">${x.receipt ? `+${fq(x.receipt)}` : ''}</td><td class="num out">${x.consumption ? `−${fq(x.consumption)}` : ''}</td><td class="num out">${x.transfer_out ? `−${fq(x.transfer_out)}` : ''}</td>
+      <td class="num">${x.adj_plus || x.adj_minus ? `${x.adj_plus - x.adj_minus >= 0 ? '+' : '−'}${fq(Math.abs(x.adj_plus - x.adj_minus))}` : ''}</td><td class="num close"><b>${fq(x.closing)}</b></td>
+      <td class="num">${x.min_stock === null || x.min_stock === undefined ? '' : fq(x.min_stock)}</td><td class="num">${esc(money(x.price))}</td><td class="num">${x.cost ? esc(money(x.cost)) : ''}</td></tr>`).join('')}</tbody>
+    <tfoot><tr><td colspan="10"><b>Total</b></td><td class="num"><b>${esc(money(t.daily_cost))}</b></td></tr></tfoot></table>` : '<div class="empty">No stock on location and no transactions yet.</div>';
+  $('#ivPits', body).innerHTML = c.pits.length ? `<table class="data compact"><thead><tr><th>Used for</th><th>Pit</th><th class="num">Lines</th><th class="num">${uh('Weight added', 'mass')}</th><th class="num">${uh('Volume added', 'volume')}</th><th class="num">Cost</th></tr></thead>
+    <tbody>${c.pits.map((g) => `<tr><td>${esc(g.use || '–')}</td><td>${esc(g.pit)}</td><td class="num">${g.products}</td><td class="num">${esc(dv(g.mass_kg, 'mass', 0))}</td><td class="num"><b>${esc(dv(g.volume_m3, 'volume', 2))}</b>${g.unknown ? ` <span class="tag" title="Lines whose volume could not be worked out (pack size or SG missing)">+${g.unknown} not counted</span>` : ''}</td><td class="num">${esc(money(g.cost))}</td></tr>`).join('')}</tbody></table>`
+    : '<div class="empty">No consumption on this report.</div>';
 }
 
 // 2.10 Mud properties: fluid type, salt of the water phase, up to six checks with their calculated values, and the
