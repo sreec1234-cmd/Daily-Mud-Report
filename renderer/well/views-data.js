@@ -402,11 +402,53 @@ const SV_CFG = {
     </div>`;
   },
   below: async (rev, el) => {
-    el.innerHTML = '<div id="svMeta"></div><div id="svNa"></div>';
+    el.innerHTML = '<div id="svActual"></div><div id="svMeta"></div><div id="svNa"></div>';
+    await actualSurveyPanel($('#svActual', el), S1.wellId);
     surveyDetails(rev, $('#svMeta', el));
     await naPanel('survey', $('#svNa', el), 'a vertical well with no directional plan');
   },
 };
+
+// Actual survey while drilling, compared station by station with the planned survey at the same MD.
+async function actualSurveyPanel(el, wellId) {
+  if (!el || !wellId) return;
+  const a = await call('actualSurvey', wellId);
+  const d = (v) => (blank(v) ? null : Units.fromCanonical(v, 'depth', uu('depth')));
+  const du = ul('depth');
+  const f = (v, dd = 1) => { if (blank(v)) return ''; const x = Units.fromCanonical(v, 'depth', uu('depth')); return Math.abs(x) < 0.5 * 10 ** -dd ? '0' : dv(v, 'depth', dd); };
+  const sgn = (v, pos, neg) => (blank(v) ? '' : `${dv(Math.abs(v), 'depth', 1)} ${v >= 0 ? pos : neg}`);
+  const ang = (v) => (blank(v) ? '' : `${v > 0 ? '+' : ''}${Number(v).toFixed(2)}`);
+  const sm = a.summary;
+  const vsAz = (a.plan && a.plan.vs_azimuth_deg !== null && a.plan.vs_azimuth_deg !== undefined ? a.plan.vs_azimuth_deg : (() => { const p = a.planned[a.planned.length - 1]; return p ? Math.atan2(p.easting_calc_m, p.northing_calc_m) * 180 / Math.PI : 0; })()) * Math.PI / 180;
+  const vs = (n, e) => n * Math.cos(vsAz) + e * Math.sin(vsAz);
+  const comp = a.rows.filter((r) => r.plan);
+  el.innerHTML = `<div class="panel"><div class="toolbar" style="margin-bottom:6px"><h2 style="margin:0">Actual survey and deviation from plan</h2><span class="spacer"></span>
+      <button class="btn" id="asTpl">Download template</button>${can('edit') ? '<button class="btn primary" id="asImp">Import actual survey</button>' : ''}${can('edit') && sm.stations ? '<button class="btn danger" id="asDel">Delete actual survey</button>' : ''}</div>
+    <p class="hint">Stations from the MWD / gyro survey file are added to the well's actual survey (a station at the same MD is replaced). Positions are worked out by minimum curvature and compared with the ${a.plan ? `planned survey (revision ${esc(a.plan.revision_no)}, ${esc(a.plan.status)})` : 'planned survey'} at the same MD.</p>
+    <div class="formrow" style="align-items:flex-end">${fld({ k: 'tol', label: 'Tolerance: distance from plan', type: 'number', q: 'depth', ro: !can('edit'), help: a.tolerance_default ? 'Default value: set your own.' : '' }, a.tolerance_m)}</div>
+    ${sm.stations ? `<div class="kpis" style="margin:8px 0">${kpi('Stations', sm.stations, `${sm.compared} compared with the plan`)}${kpi('Out of tolerance', `<span class="${sm.out ? 'neg' : ''}">${sm.out}</span>`)}
+      ${sm.worst ? kpi('Largest deviation', esc(fmtQ(sm.worst.d_3d_m, 'depth', 1)), `at MD ${esc(f(sm.worst.md_m, 0))}`) : ''}
+      ${sm.last ? kpi('Last station', esc(fmtQ(sm.last.d_3d_m, 'depth', 1)), `MD ${esc(f(sm.last.md_m, 0))} · ${esc(sgn(sm.last.d_tvd_m, 'deeper', 'shallower'))} · ${esc(sgn(sm.last.d_right_m, 'right', 'left'))}`) : ''}</div>` : '<div class="empty">No actual survey yet. Import the survey file sent from the rig (Excel or CSV).</div>'}
+    ${a.issues.length ? issuesList(a.issues) : ''}
+    ${sm.stations ? `<div class="plots">
+      ${xyPlot({ title: 'Plan view', xLabel: `Easting (${du})`, yLabel: `Northing (${du})`, equal: true, series: [{ name: 'Planned', color: '#0f6b5c', pts: a.planned.map((x) => [d(x.easting_calc_m), d(x.northing_calc_m)]) }, { name: 'Actual', color: '#c2410c', pts: a.rows.map((x) => [d(x.easting_calc_m), d(x.northing_calc_m)]) }] })}
+      ${xyPlot({ title: 'Vertical section', xLabel: `Vertical section (${du})`, yLabel: `TVD (${du})`, invertY: true, series: [{ name: 'Planned', color: '#0f6b5c', pts: a.planned.map((x) => [d(vs(x.northing_calc_m, x.easting_calc_m)), d(x.tvd_calc_m)]) }, { name: 'Actual', color: '#c2410c', pts: a.rows.map((x) => [d(vs(x.northing_calc_m, x.easting_calc_m)), d(x.tvd_calc_m)]) }] })}
+      ${xyPlot({ title: 'Distance from plan', xLabel: `Distance (${du})`, yLabel: `MD (${du})`, invertY: true, series: [{ name: 'Distance from plan', color: '#c2410c', pts: comp.map((x) => [d(x.d_3d_m), d(x.md_m)]) }, { name: 'Tolerance', color: '#9aa5b0', pts: comp.length ? [[d(a.tolerance_m), d(comp[0].md_m)], [d(a.tolerance_m), d(comp[comp.length - 1].md_m)]] : [] }] })}
+    </div>
+    <div class="scroll" style="max-height:520px"><table class="data compact" id="asTable"><thead><tr><th class="num">${uh('MD', 'depth')}</th><th class="num">Inc (deg)</th><th class="num">Azi (deg)</th><th class="num">${uh('TVD', 'depth')}</th><th class="num">${uh('N', 'depth')}</th><th class="num">${uh('E', 'depth')}</th>
+      <th class="num">Plan inc</th><th class="num">Plan azi</th><th class="num">${uh('Plan TVD', 'depth')}</th><th class="num">Δ inc</th><th class="num">Δ azi</th><th class="num">${uh('Δ TVD', 'depth')}</th><th class="num">${uh('Right (+) / left (−)', 'depth')}</th><th class="num">${uh('Horizontal', 'depth')}</th><th class="num">${uh('Distance from plan', 'depth')}</th><th>Status</th><th>Comment</th></tr></thead>
+      <tbody>${a.rows.map((r) => `<tr class="${r.out ? 'wrn' : ''}" data-md="${r.md_m}"><td class="num">${f(r.md_m)}</td><td class="num">${Number(r.inc_deg).toFixed(2)}</td><td class="num">${Number(r.azi_deg).toFixed(2)}</td><td class="num">${f(r.tvd_calc_m)}</td><td class="num">${f(r.northing_calc_m)}</td><td class="num">${f(r.easting_calc_m)}</td>
+        ${r.plan ? `<td class="num">${r.plan.inc_deg.toFixed(2)}</td><td class="num">${r.plan.azi_deg.toFixed(2)}</td><td class="num">${f(r.plan.tvd_m)}</td><td class="num">${ang(r.d_inc_deg)}</td><td class="num">${ang(r.d_azi_deg)}</td><td class="num">${f(r.d_tvd_m)}</td><td class="num">${f(r.d_right_m)}</td><td class="num">${f(r.d_horiz_m)}</td><td class="num"><b>${f(r.d_3d_m)}</b></td>
+          <td>${r.out ? '<span class="badge bad">Out of tolerance</span>' : '<span class="badge ok">Within tolerance</span>'}</td>`
+          : `<td colspan="9" class="muted">${r.beyond ? 'Below the planned TD' : a.planned.length ? 'Above the first planned station' : 'No planned survey'}</td><td></td>`}<td>${esc(r.comment || '')}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    <p class="hint">Deviation at the same MD: the planned point is placed on the minimum-curvature arc between planned stations. Δ = actual − plan (Δ TVD positive = deeper than plan). Right / left is the horizontal offset across the planned direction. Distance from plan = √(horizontal² + Δ TVD²).</p></div>`;
+  const redraw = () => actualSurveyPanel(el, wellId);
+  $('#asTpl', el).onclick = () => downloadTemplate('survey_actual', wellId);
+  if ($('#asImp', el)) $('#asImp', el).onclick = () => openImport('survey_actual', { wellId, title: 'Import actual directional survey', onDone: redraw });
+  if ($('#asDel', el)) $('#asDel', el).onclick = async () => { if (!askDelete(`all ${sm.stations} stations of the actual survey`)) return; await call('deleteActualSurvey', wellId); toast('Actual survey deleted'); redraw(); };
+  const tol = $('[data-k="tol"]', el);
+  if (tol && can('edit')) tol.onchange = async () => { await call('setActualSurveyTolerance', wellId, readFields(tol.parentElement).tol); redraw(); };
+}
 // Report details read with an imported wellpath report: header values (operator, datum, magnetic model...)
 // and its tables (location, hole and casing sections, targets, survey programme). Shown as imported.
 function surveyDetails(rev, el) {

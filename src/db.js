@@ -7,9 +7,9 @@
 const fs = require('fs');
 const path = require('path');
 const initSqlJs = require('sql.js');
-const { migrateV2, migrateV3, migrateV4, migrateV5, migrateV6 } = require('./stage1/core');
+const { migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, migrateV7 } = require('./stage1/core');
 
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (
@@ -287,6 +287,18 @@ class MudDatabase {
       } catch (err) {
         this.db.run('ROLLBACK');
         throw new Error(`Database upgrade to version 6 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 7) {
+      // Actual directional survey (compared with the planned survey).
+      this.db.run('BEGIN');
+      try {
+        migrateV7(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 7 failed, nothing was changed: ${err.message}`);
       }
       this._migrated = true;
     }

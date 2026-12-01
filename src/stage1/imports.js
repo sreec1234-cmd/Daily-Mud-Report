@@ -7,7 +7,7 @@ const path = require('path');
 const engine = require('../services/importer');
 const Units = require('../services/units');
 
-const SPEC_FILES = ['products', 'obm', 'programme', 'mudprog', 'survey', 'formations', 'engineers', '../stage2/casing', '../stage2/drillstring'];
+const SPEC_FILES = ['products', 'obm', 'programme', 'mudprog', 'survey', 'formations', 'engineers', '../stage2/casing', '../stage2/drillstring', '../stage2/wellpath'];
 let SPECS = null;
 function specs() {
   if (!SPECS) {
@@ -165,7 +165,8 @@ const methods = {
           this._run('INSERT INTO import_rows_rejected(batch_id, row_no, reasons, data) VALUES (?,?,?,?)', [batchId, r._row, JSON.stringify(r._errors.map((e) => e.message)), JSON.stringify(r._raw)]);
         }
         this._audit({ well_id: s.wellId, module: s.module, action: 'import', entity: 'import_batches', entity_id: batchId, details: { file: s.name, ...summary, imported: res.imported, updated: res.updated } });
-        if (s.wellId) this._touchModule(s.wellId, spec.statusModule || s.module);
+        // Daily data (an actual survey while drilling) does not reopen the well setup approval.
+        if (s.wellId && spec.statusModule !== false) this._touchModule(s.wellId, spec.statusModule || s.module);
         this._importSessions.delete(token);
         return { batch_id: batchId, summary: { ...summary, imported: res.imported || 0, updated: res.updated || 0 }, target_id: res.target_id || null };
       });
@@ -254,7 +255,7 @@ const methods = {
       spec.undo.call(this, JSON.parse(b.undo_data), b);
       this._run("UPDATE import_batches SET status = 'undone', undone_at = datetime('now','localtime') WHERE id = ?", [batchId]);
       this._audit({ well_id: b.well_id, module: b.module, action: 'undo-import', entity: 'import_batches', entity_id: batchId });
-      if (b.well_id) this._touchModule(b.well_id, spec.statusModule || b.module);
+      if (b.well_id && spec.statusModule !== false) this._touchModule(b.well_id, spec.statusModule || b.module);
       return true;
     });
   },

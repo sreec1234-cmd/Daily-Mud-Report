@@ -58,6 +58,22 @@ number of joints, the average length per joint (the total is unchanged) and all 
 from the total of the joints. Lines are numbered from the bit. Rows without a name but with sizes are kept so the
 checks flag them. A BHA read from a workbook of several BHAs is named after its sheet.
 
+**Report header: hole section.** The hole sections of the well are taken from the current drilling programme (the
+first time a report is opened, and again when the programme gains a section), with casing size and mud system. A
+report without a section gets the one holding its MD (a sidetrack added later wins over its parent section); the
+hint under the box says so and the report is marked unsaved. "+ Add" next to the box adds a section, for example a
+sidetrack ("12-1/4\" ST1"), with its kick-off MD, planned end, casing and mud system, and puts it on the report.
+
+**Actual survey (Directional survey page).** "Import actual survey" reads the MWD / gyro survey file (Excel or CSV;
+wellpath reports in their own layout as for the planned survey). Stations are added to the well's actual survey; a
+station at the same MD (within 1 cm) is replaced; the import can be undone from the history. It does not reopen an
+approved well setup. Positions are worked out by minimum curvature and each station is compared with the planned
+survey at the same MD (the planned point placed on the minimum-curvature arc between planned stations): Δ inc, Δ azi,
+Δ TVD (positive = deeper), right / left of the planned direction, horizontal offset and distance from plan =
+√(horizontal² + Δ TVD²). Stations farther than the tolerance (default 10 m, set per well) are flagged; plots show the
+plan view, vertical section and distance from plan against MD. Stations below the planned TD are listed but not
+compared. Table `actual_survey_stations` and `actual_survey_settings` (database version 7).
+
 **Daily report → sections 2.1 to 2.10**
 
 | Tab | Content | Calculated |
@@ -159,7 +175,7 @@ Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well 
 
 ## Tests
 
-- `npm test`: 64 tests pass: mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
+- `npm test`: 70 tests pass: hole sections and actual survey in `test/wellpath.test.js`, mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
   design export, work string PDF, picture grid) in `test/bhaformats.test.js`; synthetic look-alike data only.
 - `node test/ui/stage2.js [screenshotDir]`: browser run of Casing Master with API sizes, Drill String Master entry
   in oilfield units, BHA tally import, BHA editor and approval, a BHA picture read by OCR, report sections 2.1 to 2.10 (mud checks in oilfield units, six-check limit, fluid and salt types), adding casing, all six

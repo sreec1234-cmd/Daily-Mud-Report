@@ -298,6 +298,23 @@ async function viewReport({ id, wellId, tab }) {
   }
   const vol = report.volumes || {};
   const s = { ...state.settings, currency: await wellCurrency(report.well_id) };
+  // Hole sections: from the drilling programme (added the first time), plus sections added here (sidetracks).
+  await loadUnits(report.well_id);
+  let holeSecs = (await call('reportHoleSections', report.well_id)).sections;
+  // No section on the report yet: the section holding the report MD (a sidetrack, added later, wins over its parent);
+  // without an MD, the first section.
+  const pickSection = (md) => {
+    if (!holeSecs.length) return null;
+    if (md === null || md === undefined || md === '') return holeSecs[0];
+    const m = Number(md);
+    const inside = holeSecs.filter((x) => x.start_depth !== null && x.end_depth !== null && m >= x.start_depth - 1e-6 && m <= x.end_depth + 1e-6);
+    if (inside.length) return inside[inside.length - 1];
+    const above = holeSecs.filter((x) => x.start_depth !== null && x.start_depth <= m);
+    return above.length ? above[above.length - 1] : holeSecs[0];
+  };
+  let autoSection = null;
+  if (!report.section_id) { autoSection = pickSection(report.md); if (autoSection) report.section_id = autoSection.id; }
+  const secOptions = () => `<option value="">(none)</option>${holeSecs.map((sec) => `<option value="${sec.id}" ${sec.id === report.section_id ? 'selected' : ''}>${esc(sec.hole_size)}${sec.mud_system ? ` · ${esc(sec.mud_system)}` : ''}</option>`).join('')}`;
   const productById = Object.fromEntries(products.map((p) => [p.id, p]));
 
   main.innerHTML = `<div id="rep">
@@ -324,8 +341,9 @@ async function viewReport({ id, wellId, tab }) {
       <div class="grid">
         ${field('Report no.', 'report_no', report.report_no, { type: 'number', step: '1' })}
         ${field('Date', 'report_date', report.report_date, { type: 'date' })}
-        <div><label>Hole section</label><select data-f="section_id"><option value="">(none)</option>
-          ${well.sections.map((sec) => `<option value="${sec.id}" ${sec.id === report.section_id ? 'selected' : ''}>${esc(sec.hole_size)}${sec.mud_system ? ` · ${esc(sec.mud_system)}` : ''}</option>`).join('')}</select></div>
+        <div><label>Hole section</label><div style="display:flex;gap:6px"><select data-f="section_id" id="secSel">${secOptions()}</select>
+          <button class="btn sm" id="addHole" type="button" title="Add a section, for example a sidetrack">+ Add</button></div>
+          <div class="hint" id="secHint">${autoSection ? `Filled in from the hole sections by the report MD${report.md !== null && report.md !== undefined ? ` (${esc(fmt(report.md, 0))} ${esc(s.depth_unit)})` : ''}. Save to keep it.` : holeSecs.length ? '' : 'No hole sections yet: import the drilling programme or add one.'}</div></div>
         ${field('Mud type', 'mud_type', report.mud_type, { list: 'mudTypes' })}
         <!-- Saved reports: MD, TVD, engineer and activity are entered in 2.1 Well information. -->
         <div ${report.id ? 'class="hidden"' : 'style="display:contents"'}>
@@ -469,11 +487,32 @@ async function viewReport({ id, wellId, tab }) {
     };
   }
 
+  // Add a hole section, for example a sidetrack, and use it on this report.
+  $('#addHole').onclick = async () => {
+    const cur = holeSecs.find((x) => String(x.id) === $('#secSel').value);
+    const n = holeSecs.filter((x) => /\bST\d*\b/i.test(x.hole_size)).length + 1;
+    const v = await ask('Add hole section', [
+      { k: 'name', label: 'Section name', req: true, help: 'For a sidetrack, for example 8-1/2" ST1.' },
+      { k: 'sidetrack', label: 'Sidetrack', type: 'check' },
+      { k: 'start_md_m', label: 'Start / kick-off MD', type: 'number', q: 'depth' }, { k: 'end_md_m', label: 'Planned end MD', type: 'number', q: 'depth' },
+      { k: 'casing_size', label: 'Casing / liner size' }, { k: 'mud_system', label: 'Mud system' },
+    ], { name: cur ? `${String(cur.hole_size).replace(/\s*ST\d*$/i, '')} ST${n}` : '', sidetrack: true, mud_system: cur ? cur.mud_system : '' }, 'Add section');
+    if (!v) return;
+    const id = await call('addHoleSection', report.well_id, v);
+    holeSecs = (await call('reportHoleSections', report.well_id)).sections;
+    report.section_id = id;
+    $('#secSel').innerHTML = secOptions();
+    $('#secHint').textContent = 'Section added. Save the report to keep it on this report.';
+    markDirty();
+    toast(`Section ${v.name} added`);
+  };
+
   renderUsage();
   state.dirty = false;
   if (report.id) {
     sec = await mountReportSections($('#secs'), { id: report.id, tab, onDirty: markDirty, onValidateSave: () => save(true).catch(() => {}) });
     state.dirty = false;
+    if (autoSection) markDirty();
   }
 }
 

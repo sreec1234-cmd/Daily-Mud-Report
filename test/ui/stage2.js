@@ -109,6 +109,30 @@ async function tally(file) {
   await shot('00c-report-kwd');
   step('report tabs: masters open in the report window once a daily report is started; mud properties hidden');
 
+  // Hole section filled in from the drilling programme by the report MD; a sidetrack added from the header.
+  const dpId = db.createProgrammeRevision(wellId);
+  db.saveProgrammeSections(typeof dpId === 'object' ? dpId.id : dpId, [
+    { source: 'manual', hole_section: '17-1/2"', hole_size_mm: 17.5 * IN, start_md_m: 0, td_md_m: 400, casing_size_mm: 13.375 * IN, mud_system: 'WBM' },
+    { source: 'manual', hole_section: '12-1/4"', hole_size_mm: 12.25 * IN, start_md_m: 400, td_md_m: 1800, casing_size_mm: 9.625 * IN, mud_system: 'OBM' },
+  ]);
+  await go('report', { id: r2 });
+  await page.waitForSelector('#s2tabs');
+  assert.match(await page.$eval('#secSel', (el) => el.options[el.selectedIndex].text), /12-1\/4"/, 'hole section from the report MD (503 m)');
+  assert.match(await page.textContent('#secHint'), /Filled in from the hole sections/);
+  await page.click('#addHole');
+  await page.waitForSelector('.modal [data-k="name"]');
+  assert.equal(await page.inputValue('.modal [data-k="name"]'), '12-1/4" ST1');
+  await page.fill('.modal [data-k="start_md_m"]', String(1500));
+  await shot('00d-add-sidetrack');
+  await page.click('.modal footer .btn.primary');
+  await page.waitForTimeout(500);
+  assert.equal(await page.$eval('#secSel', (el) => el.options[el.selectedIndex].text), '12-1/4" ST1 · OBM', 'sidetrack chosen on the report');
+  await page.click('#save');
+  await page.waitForTimeout(800);
+  assert.match(db.listSections(wellId).find((x) => x.id === db.getReport(r2).section_id).hole_size, /ST1/);
+  step('hole section: filled from the drilling programme by MD; sidetrack 12-1/4" ST1 added and saved');
+  noErrors('hole sections');
+
   // 1. Casing Master with the API 5CT sizes
   await go('s2-casing');
   await page.click('#api');
@@ -338,6 +362,28 @@ async function tally(file) {
   if (shots) { await page.setViewportSize({ width: 1440, height: 4200 }); await page.waitForTimeout(300); await page.screenshot({ path: path.join(shots, '09b-report-full.png') }); await page.setViewportSize({ width: 1440, height: 900 }); }
   step(`saved: ${saved.casing.length} casing string(s), BHA ${saved.s2.bha_id}, ${mud.checks.length} mud checks`);
   noErrors('save');
+
+  // Actual survey against the planned survey (Directional survey page).
+  const svId = db.createSurveyRevision(wellId);
+  db.saveSurveyStations(typeof svId === 'object' ? svId.id : svId, [{ md_m: 0, inc_deg: 0, azi_deg: 0 }, { md_m: 500, inc_deg: 0, azi_deg: 0 }, { md_m: 1500, inc_deg: 30, azi_deg: 45 }]);
+  const wbA = new ExcelJS.Workbook(); const wsA = wbA.addWorksheet('MWD');
+  [['MD (m)', 'Inc (deg)', 'Azi (deg)', 'Comments'], [0, 0, 0, 'tie-in'], [500, 0.2, 10, null], [900, 11, 52, 'MWD'], [1200, 21, 55, 'MWD']].forEach((r) => wsA.addRow(r));
+  const st0 = await db.importStart('survey_actual', wellId, { name: 'mwd.xlsx', bytes: new Uint8Array(await wbA.xlsx.writeBuffer()) });
+  const optA = { sheet: st0.sheet, headerRow: st0.headerRow, mapping: st0.mapping, units: st0.units, options: {} };
+  db.importPreview(st0.token, optA); await db.importCommit(st0.token, { ...optA, mode: 'valid' });
+  await page.evaluate((id) => { window.setWell && window.setWell(id); }, wellId);
+  await go('s1-survey');
+  await page.waitForSelector('#asTable');
+  assert.equal(await page.$$eval('#asTable tbody tr', (t) => t.length), 4, 'four actual stations');
+  assert.match(await page.textContent('#svActual'), /Largest deviation/);
+  await page.fill('#svActual [data-k="tol"]', '1');
+  await page.press('#svActual [data-k="tol"]', 'Tab');
+  await page.waitForTimeout(600);
+  assert.ok(await page.$('#asTable tr.wrn'), 'stations beyond a 1 ft tolerance are flagged');
+  await page.evaluate(() => { document.querySelector('#svActual').scrollIntoView(); });
+  await shot('11-actual-survey');
+  step('actual survey: 4 stations compared with the plan, deviation flagged against the tolerance');
+  noErrors('actual survey');
 
   console.log('Stage 2 UI run passed');
   await require('../../src/services/ocr').stopOcr();
