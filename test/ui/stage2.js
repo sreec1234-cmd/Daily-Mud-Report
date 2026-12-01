@@ -108,8 +108,8 @@ async function tally(file) {
   const pBar = db.saveProductMaster({ code: 'UI-BAR', name: 'Barite (synthetic)', category: 'Weighting agent', unit: 'sack', sg: 4.2, packaging: '100 lb sack', unit_price: 12.5 });
   const pEmu = db.saveProductMaster({ code: 'UI-EMU', name: 'Emulsifier (synthetic)', category: 'Emulsifier', unit: 'drum', sg: 0.94, packaging: '55 gal drum', unit_price: 640 });
   db.setWellProducts(wellId, [pBar, pEmu]);
-  const pitA = db.savePit(wellId, { pit_code: 'PA', name: 'Active 1', pit_type: 'Active', shape: 'Rectangular', length_m: 6, width_m: 2.5, height_m: 2.4 });
-  db.savePit(wellId, { pit_code: 'PR', name: 'Reserve 1', pit_type: 'Reserve', shape: 'Rectangular', length_m: 6, width_m: 2.5, height_m: 2.4 });
+  const pitA = db.savePit(wellId, { pit_code: 'PA', name: 'Active 1', pit_type: 'Active', shape: 'Rectangular', length_m: 6, width_m: 2.5, height_m: 2.4, initial_volume_m3: 20 });
+  const pitR = db.savePit(wellId, { pit_code: 'PR', name: 'Reserve 1', pit_type: 'Reserve', shape: 'Rectangular', length_m: 6, width_m: 2.5, height_m: 2.4, initial_volume_m3: 10 });
   // Solids control equipment of the well configuration (used by 12.0).
   db.saveShaker(wellId, { shaker_code: 'SHK-1', name: 'Shaker 1', manufacturer: 'Synthetic', model: 'S-4', number_of_screens: 4, rated_capacity_m3min: 600 * 0.003785411784, screens: [{ mesh: '120' }, { mesh: '120' }, { mesh: '80' }, { mesh: '80' }] });
   db.saveShaker(wellId, { shaker_code: 'SHK-2', name: 'Shaker 2', manufacturer: 'Synthetic', model: 'S-4', number_of_screens: 4, rated_capacity_m3min: 600 * 0.003785411784, screens: [{ mesh: '140' }, { mesh: '140' }, { mesh: '120' }, { mesh: '120' }] });
@@ -119,8 +119,8 @@ async function tally(file) {
   await go('report', { id: r2 });
   assert.match(await page.textContent('#cDaily'), /KWD$/, 'daily cost in the well currency');
   await page.waitForSelector('#s2tabs');
-  assert.equal(await page.$$eval('#s2tabs [data-t]', (b) => b.map((x) => x.dataset.t).join(' ')), '2.1 2.2 2.3 2.4 2.5 2.6 2.7 2.8 2.9 2.10 2.11 2.12 2.13', 'thirteen sections under the daily report');
-  assert.equal(await page.$$eval('#s2tabs [data-t] .no', (b) => b.map((x) => x.textContent).join(' ')), '1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0 10.0 11.0 12.0 13.0', 'numbered 1.0 to 13.0');
+  assert.equal(await page.$$eval('#s2tabs [data-t]', (b) => b.map((x) => x.dataset.t).join(' ')), '2.1 2.2 2.3 2.4 2.5 2.6 2.7 2.8 2.9 2.10 2.11 2.12 2.13 2.14 inv', 'fourteen sections and the active inventory under the daily report');
+  assert.equal(await page.$$eval('#s2tabs [data-t] .no', (b) => b.map((x) => x.textContent).join(' ')), '1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0 10.0 11.0 12.0 13.0 14.0 ∑', 'numbered 1.0 to 14.0');
   assert.equal(await page.$$eval('#s2tabs .secnav-group', (g) => g.length), 6, 'grouped');
   await shot('00c-report-kwd');
   step('report tabs: masters open in the report window once a daily report is started; mud properties hidden');
@@ -442,6 +442,55 @@ async function tally(file) {
   step('product inventory: receipts, consumption by pit with volume added, transfer out, closing stock and cost');
   noErrors('product inventory');
 
+  // 14.0 Fluid inventory (volumes in bbl): Active 1 opens at 20 m3 (125.80 bbl), Reserve 1 at 10 m3 (62.90 bbl), hole 0.
+  await page.click('#s2tabs [data-t="2.14"]');
+  await page.waitForSelector('#flSub');
+  const flRow = '#flT tbody tr:last-child';
+  await page.click('#flAdd');
+  await page.selectOption(`${flRow} [data-fk="to_loc"]`, String(pitR));
+  await page.fill(`${flRow} [data-fk="volume_m3"]`, '100');
+  await page.click('[data-fsub="transfer"]');
+  await page.click('#flAdd');
+  await page.selectOption(`${flRow} [data-fk="from_loc"]`, String(pitR));
+  await page.selectOption(`${flRow} [data-fk="to_loc"]`, String(pitA));
+  await page.fill(`${flRow} [data-fk="volume_m3"]`, '50');
+  await page.click('#flAdd');
+  await page.selectOption(`${flRow} [data-fk="from_loc"]`, String(pitA));
+  await page.selectOption(`${flRow} [data-fk="to_loc"]`, 'hole');
+  await page.fill(`${flRow} [data-fk="volume_m3"]`, '80');
+  await page.click('[data-fsub="loss"]');
+  await page.click('#flAdd');
+  assert.equal(await page.$eval(`${flRow} [data-fk="from_loc"]`, (e) => e.value), 'hole', 'a downhole loss comes out of the hole');
+  await page.fill(`${flRow} [data-fk="volume_m3"]`, '10');
+  await page.waitForTimeout(600);
+  // Active 1 = 125.80 + 50 − 80 + 9.41 (treatment products of 13.0) = 105.21; hole = 80 − 10 = 70; circulating 175.2.
+  const locTxt = (k) => page.textContent(`#flLoc tr[data-lk="${k}"] [data-c="closing"]`);
+  assert.match(await locTxt(String(pitA)), /^105\.21$/, 'active pit with the treatment volume');
+  assert.match(await locTxt(String(pitR)), /^112\.90?$/);
+  assert.match(await locTxt('hole'), /^70(\.0+)?$/);
+  assert.match(await page.textContent('#flKpis'), /Circulating volume\s*175\.2 bbl/);
+  assert.match(await page.textContent('#cVol'), /175\.2 bbl/, 'circulating volume card');
+  // Measured volume of the reserve pit: 110 bbl, 2.90 bbl less; booked as a correction.
+  await page.fill(`#flLoc [data-fm="${pitR}"]`, '110');
+  await page.waitForTimeout(600);
+  assert.match(await page.textContent(`#flLoc tr[data-lk="${pitR}"] [data-c="diff"]`), /^−2\.90?$/);
+  await page.click(`[data-fbook="${pitR}"]`);
+  await page.waitForTimeout(600);
+  assert.match(await locTxt(String(pitR)), /^110(\.0+)?$/, 'correction booked');
+  assert.equal(await page.$eval('#flSub .on', (b) => b.dataset.fsub), 'adjustment');
+  await shot('10f-fluid-inventory');
+  step('fluid inventory: receipt, transfers to the hole, downhole loss, treatment volume, measured volume booked');
+  noErrors('fluid inventory');
+  // Active inventory: products and fluids together.
+  await page.click('#s2tabs [data-t="inv"]');
+  await page.waitForSelector('#aiKpis');
+  assert.match(await page.textContent('#aiKpis'), /Fluid on location\s*285\.2 bbl/);
+  assert.match(await page.textContent('#aiProducts'), /Barite \(synthetic\).*350/s);
+  assert.match(await page.textContent('#aiFluids'), /Reserve 1.*110/s);
+  await shot('10g-active-inventory');
+  step('active inventory: fluid by pit and hole, by system and fluid type, product stock and value');
+  noErrors('active inventory');
+
   // One Save button saves the header and every section.
   await page.click('#save');
   await page.waitForTimeout(900);
@@ -451,13 +500,17 @@ async function tally(file) {
   assert.equal(mud.saved, true); assert.equal(mud.checks.length, 2); assert.equal(mud.rheo_model, 'hb');
   assert.ok(Math.abs(mud.checks[0].mw - 12 * 119.826427) < 1e-6, 'mud weight stored in kg/m3');
   assert.equal(mud.check.calc[0].pv, 21);
-  await page.waitForSelector('#s2tabs .on[data-t="2.13"]', { state: 'attached' });
+  await page.waitForSelector('#s2tabs .on[data-t="inv"]', { state: 'attached' });
   assert.match(await page.textContent('#cDaily'), /2,530\.00/, 'saved daily cost');
   await shot('09-saved');
   if (shots) { await page.setViewportSize({ width: 1440, height: 4200 }); await page.waitForTimeout(300); await page.screenshot({ path: path.join(shots, '09b-report-full.png') }); await page.setViewportSize({ width: 1440, height: 900 }); }
   const invSaved = db.getReportInventory(r2);
   assert.equal(invSaved.saved, true); assert.equal(invSaved.tx.length, 5);
   assert.equal(invSaved.check.stock.find((x) => x.product_id === pBar).closing, 350);
+  const flSaved = db.getReportFluids(r2);
+  assert.equal(flSaved.saved, true); assert.equal(flSaved.tx.length, 5); assert.equal(flSaved.measured[String(pitR)] !== undefined, true);
+  assert.ok(Math.abs(flSaved.check.locations.find((l) => l.key === 'hole').closing_m3 - 70 * 0.158987294928) < 1e-9, 'hole volume stored in m3');
+  assert.ok(Math.abs(db._get('SELECT hole FROM volumes WHERE report_id = ?', [r2]).hole - 70) < 1e-3, 'dashboard volumes in bbl');
   const solSaved = db.getReportSolids(r2);
   assert.equal(solSaved.saved, true); assert.equal(solSaved.shakers[0].screens[0].mesh, '140'); assert.equal(solSaved.shakers[0].hours, 24);
   assert.ok(Math.abs(solSaved.equipment.find((e) => e.category === 'Centrifuge').uf_kgm3 - 16.5 * 119.826427) < 1e-6, 'density stored in kg/m3');

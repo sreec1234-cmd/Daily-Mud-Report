@@ -5,7 +5,7 @@ sections 2.1 to 2.9 and the drill string schematic. Database schema version **5*
 
 ## Using it
 
-**Daily report tabs.** Once a daily report is started (New daily report) or opened, a tab bar above it opens, in the same window: Daily report, BHA Master & well BHAs, Drill String Master, Casing Master. The tabs go away when you leave daily reporting. The BHA and master screens have a "← Back to report" button. The daily report holds the header and sections 1.0 to 13.0 (below), which open once the new report has been saved. The daily report screen no longer has the product usage, remarks or volumes sections (older reports keep their data), and costs are shown in the well's reporting currency from Currency settings. "Save report" saves the header and every section; "Validate & save" saves only when no section has errors.
+**Daily report tabs.** Once a daily report is started (New daily report) or opened, a tab bar above it opens, in the same window: Daily report, BHA Master & well BHAs, Drill String Master, Casing Master. The tabs go away when you leave daily reporting. The BHA and master screens have a "← Back to report" button. The daily report holds the header and sections 1.0 to 14.0 (below), which open once the new report has been saved. The daily report screen no longer has the product usage, remarks or volumes sections (older reports keep their data), and costs are shown in the well's reporting currency from Currency settings. "Save report" saves the header and every section; "Validate & save" saves only when no section has errors.
 
 - **Casing Master**: one row per casing size, weight and grade (OD, weight, ID, wall, drift, grade, connection).
   "Add API 5CT standard sizes" adds 27 common sizes from 4-1/2" to 20": ID = OD − 2 × wall, drift = ID − 1/8" up to
@@ -74,12 +74,13 @@ survey at the same MD (the planned point placed on the minimum-curvature arc bet
 plan view, vertical section and distance from plan against MD. Stations below the planned TD are listed but not
 compared. Table `actual_survey_stations` and `actual_survey_settings` (database version 7).
 
-**Daily report → sections 1.0 to 13.0**
+**Daily report → sections 1.0 to 14.0**
 
 The sections are listed on the left of the report in six groups (Well and hole, Drill string and BHA, Operations,
-Fluids and circulation, Solids control, Products and cost), each with its number; a red count shows errors to correct, an amber dot warnings. Below
+Fluids and circulation, Solids control, Inventory), each with its number; a red count shows errors to correct, an amber dot warnings. Below
 1100 px wide the list becomes one scrolling row above the section. Internally the sections keep their earlier keys
-(2.1 to 2.13), so saved reports and checks are unchanged; the window and the messages show 1.0 to 13.0.
+(2.1 to 2.14), so saved reports and checks are unchanged; the window and the messages show 1.0 to 14.0. The Inventory
+group also holds Active inventory (∑), a view of 13.0 and 14.0 together.
 
 | Tab | Content | Calculated |
 |---|---|---|
@@ -94,8 +95,36 @@ Fluids and circulation, Solids control, Products and cost), each with its number
 | 9.0 Time distribution | from/to (24:00 allowed, midnight wrap), activity, NPT | hours; total must be 24 h; NPT and drilling hours |
 | 10.0 Mud properties | fluid type (OBM, SBM, WBM), salt of the brine (CaCl2, NaCl, sodium formate), oil / synthetic SG, LGS and HGS SG, rheological model; up to 6 checks | see below |
 | 11.0 Mud pumps | SPM of each pump only; everything else comes from the well configuration | displacement, flow rate per pump and in total |
+| 14.0 Fluid inventory | receipts, internal transfers, losses, transfers out, adjustments (per pit and the hole), measured volumes | closing volume per pit, circulating and reserve volume, by fluid type, treatment volume from 13.0 |
+| Active inventory | (view only) | fluids per pit and hole, by system and fluid type; product stock, status and value |
 | 13.0 Product inventory | receipts, consumption (fresh mix or treatment, by pit), transfers out, adjustments | closing stock, cost, volume and weight added |
 | 12.0 Solids control equipment | screens of each shaker and mud cleaner, hours run, oil on cuttings, underflow and overflow densities | shaker load, UF − OF |
+
+**14.0 Fluid inventory.** The same principle as 13.0, for the mud. Locations: each pit of the well (Mud pit
+configuration) and the hole. Opening volume → receipts (built (fresh mix), from mud plant, from other rig / well, base
+fluid, water; into a pit), internal transfers (pit to pit, pit to hole, hole to pit), losses (downhole, solids control,
+surface, dumped, left behind casing, other; out of a pit or the hole; a downhole loss is taken out of the hole),
+transfers out (backload to mud plant, to other rig / well, disposal) and adjustments (correction + or −, gain (influx))
+→ closing volume = opening + receipts + transfers in − transfers out − losses − sent out ± adjustments + treatment
+products. The opening volume is the pit's initial volume plus every movement of the earlier reports (the hole starts
+empty), so editing an earlier report carries forward. Products used for a treatment in 13.0 add their volume (weight ÷
+density, or the liquid volume) to the pit they went into, while the 13.0 lines are typed; a fresh mix is not counted
+again (its volume is the Built receipt). The treatment volume can be switched off for a report. A measured (strapped)
+volume per location shows the difference from the calculated volume; "Book" adds a correction line for it. Active
+system = Active and Suction pits; circulating volume = active system + hole (also shown on the Circulating volume card
+at the top of the report); every other pit type is reserve and storage. Errors: a closing volume below zero, a transfer
+with the same pit at both ends, a line without its pit or volume. Warnings: a pit over its capacity (manufacturer's,
+else calculated), a measured difference, a pit out of service. Volumes are stored in m³ and entered and shown in the
+well's units. The day's figures are kept in the `volumes` table (in the volume unit of the settings) so the report
+list and dashboard work as before: active, reserve, hole, built, received, dumped, losses downhole (downhole + left
+behind casing), surface (surface + other) and solids control. Example: Active 1 opens at 125.80 bbl, receives 50 bbl
+from Reserve 1, sends 80 bbl to the hole and gets 9.41 bbl of treatment products → 105.21 bbl.
+
+**Active inventory.** What is on location at the end of the report day: fluid on location, circulating volume,
+reserve and storage, each pit and the hole with fill against capacity and measured volume, volume by system and fluid
+type; products on location with closing stock, minimum, status (OK, below minimum, out of stock), used today, price
+and value. It follows what is typed in 13.0 and 14.0 before the report is saved. Open it from the navigator or from
+"View active inventory" in 13.0 and 14.0.
 
 **13.0 Product inventory.** Opening stock → receipts (purchase, transfer in), consumption (fresh mix or treatment,
 into a pit of the well: active, suction, reserve and the other pit types), transfers out (rig, warehouse, other) and
@@ -206,7 +235,7 @@ vertical scale, casing shoes and open hole drawn), dimension-wise (diameters to 
   table grids in a picture and reads each cell with tesseract.js (English model `4.0.0_best_int`, shipped with the
   program, no internet needed). Workbooks that report a million formatted rows are read up to the last row with data.
 
-## Database (version 10)
+## Database (version 11)
 
 `casing_master`, `drillstring_master`, `bha` (well_id NULL = BHA Master; status Draft/Approved; source, source file,
 copied_from, import batch), `bha_components` (seq 1 = bit), `report_s2` (one row per report), `report_casing`,
@@ -216,23 +245,25 @@ type, salt, densities, model, the checks as JSON in canonical units). Version 7 
 version 8 adds `report_pumps` (one row per report: each pump's configuration copy and SPM as JSON); version 9 adds
 `equipment_screens` (mud cleaner screens), `number_of_screens` and `screen_type` on `solids_control_equipment`, and
 `report_solids` (one row per report, JSON); version 10 adds `report_inventory_tx` (one row per transaction),
-`report_inventory` and `pack_size` / `pack_unit` on `products`.
+`report_inventory` and `pack_size` / `pack_unit` on `products`; version 11 adds `report_fluid_tx` (one row per fluid
+movement, locations as a pit id or `hole`, volume in m³) and `report_fluid` (one row per report: treatment volume on
+or off, measured volumes as JSON).
 
 ## API
 
 | Permission | Methods |
 |---|---|
-| read | `listCasingMaster`, `listDrillStringMaster`, `listBhas`, `getBha`, `getReportS2`, `validateReportS2`, `getReportMud`, `validateReportMud`, `getMudSpec`, `getReportPumps`, `validateReportPumps`, `getReportSolids`, `validateReportSolids`, `getReportInventory`, `validateReportInventory` |
-| edit | `saveCasingMaster`, `setCasingStatus`, `addApiCasingSizes`, `saveDrillStringMaster`, `setDrillStringStatus`, `saveBha`, `copyBha`, `deleteBha`, `saveReportS2`, `saveReportMud`, `saveReportPumps`, `saveReportSolids`, `saveReportInventory` |
+| read | `listCasingMaster`, `listDrillStringMaster`, `listBhas`, `getBha`, `getReportS2`, `validateReportS2`, `getReportMud`, `validateReportMud`, `getMudSpec`, `getReportPumps`, `validateReportPumps`, `getReportSolids`, `validateReportSolids`, `getReportInventory`, `validateReportInventory`, `getReportFluids`, `validateReportFluids` |
+| edit | `saveCasingMaster`, `setCasingStatus`, `addApiCasingSizes`, `saveDrillStringMaster`, `setDrillStringStatus`, `saveBha`, `copyBha`, `deleteBha`, `saveReportS2`, `saveReportMud`, `saveReportPumps`, `saveReportSolids`, `saveReportInventory`, `saveReportFluids` |
 | approve | `approveBha` |
 
 Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well scoped).
 
 ## Tests
 
-- `npm test`: 82 tests pass: product inventory in `test/reportinventory.test.js`, solids control and mud cleaner screens in `test/reportsolids.test.js`, mud pumps in `test/reportpumps.test.js`, hole sections and actual survey in `test/wellpath.test.js`, mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
+- `npm test`: 85 tests pass: fluid inventory in `test/reportfluids.test.js`, product inventory in `test/reportinventory.test.js`, solids control and mud cleaner screens in `test/reportsolids.test.js`, mud pumps in `test/reportpumps.test.js`, hole sections and actual survey in `test/wellpath.test.js`, mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
   design export, work string PDF, picture grid) in `test/bhaformats.test.js`; synthetic look-alike data only.
 - `node test/ui/stage2.js [screenshotDir]`: browser run of Casing Master with API sizes, Drill String Master entry
-  in oilfield units, BHA tally import, BHA editor and approval, a BHA picture read by OCR, report sections 1.0 to 13.0 (numbering and groups, product inventory: receipts, consumption by pit, transfer out, closing stock, volume added and cost, solids control: screens, hours, shaker load and densities, mud cleaner screens in the configuration, mud checks in oilfield units, six-check limit, fluid and salt types, mud pumps: SPM above the maximum flagged, two pumps at 100 SPM = 992.9 gpm), adding casing, all six
+  in oilfield units, BHA tally import, BHA editor and approval, a BHA picture read by OCR, report sections 1.0 to 14.0 (numbering and groups, fluid inventory: receipt, transfers to the hole, downhole loss, treatment volume, measured volume booked; active inventory; product inventory: receipts, consumption by pit, transfer out, closing stock, volume added and cost, solids control: screens, hours, shaker load and densities, mud cleaner screens in the configuration, mud checks in oilfield units, six-check limit, fluid and salt types, mud pumps: SPM above the maximum flagged, two pumps at 100 SPM = 992.9 gpm), adding casing, all six
   schematic views, PNG and PDF export (file signatures checked), save. Passes with no browser errors.
 - `npm run test:ui` (Stage 1 workflow) still passes.

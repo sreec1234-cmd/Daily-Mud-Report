@@ -7,9 +7,9 @@
 const fs = require('fs');
 const path = require('path');
 const initSqlJs = require('sql.js');
-const { migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, migrateV7, migrateV8, migrateV9, migrateV10 } = require('./stage1/core');
+const { migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, migrateV7, migrateV8, migrateV9, migrateV10, migrateV11 } = require('./stage1/core');
 
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (
@@ -338,6 +338,18 @@ class MudDatabase {
       }
       this._migrated = true;
     }
+    if (v < 11) {
+      // Daily report 14.0 fluid inventory transactions and measured volumes.
+      this.db.run('BEGIN');
+      try {
+        migrateV11(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 11 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
     this.db.run(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   }
 
@@ -640,8 +652,9 @@ class MudDatabase {
         this._run(`INSERT INTO mud_checks(report_id, seq, ${CHECK_FIELDS.join(', ')}) VALUES (?, ?, ${CHECK_FIELDS.map(() => '?').join(', ')})`, [id, i + 1, ...p]);
       });
 
-      this._run('DELETE FROM volumes WHERE report_id = ?', [id]);
-      const v = r.volumes || {};
+      // Volumes are replaced only when sent (the daily report window keeps them in 14.0 Fluid inventory).
+      if (r.volumes && typeof r.volumes === 'object') this._run('DELETE FROM volumes WHERE report_id = ?', [id]);
+      const v = r.volumes && typeof r.volumes === 'object' ? r.volumes : {};
       if (!VOLUME_FIELDS.every((f) => isBlank(v[f]))) {
         const p = VOLUME_FIELDS.map((f) => (f === 'remarks' ? (isBlank(v[f]) ? null : v[f]) : num(v[f])));
         this._run(`INSERT INTO volumes(report_id, ${VOLUME_FIELDS.join(', ')}) VALUES (?, ${VOLUME_FIELDS.map(() => '?').join(', ')})`, [id, ...p]);

@@ -333,7 +333,7 @@ async function viewReport({ id, wellId, tab }) {
     <div class="cards">
       <div class="card"><div class="k">Daily cost</div><div class="v" id="cDaily">0</div></div>
       <div class="card"><div class="k">Cumulative cost</div><div class="v" id="cCum">0</div></div>
-      <div class="card hidden"><div class="k">Total circulating vol.</div><div class="v" id="cVol">0</div></div>
+      <div class="card hidden"><div class="k">Circulating volume</div><div class="v" id="cVol">0</div></div>
     </div>
 
     <div class="panel" id="hdr">
@@ -356,7 +356,7 @@ async function viewReport({ id, wellId, tab }) {
       <datalist id="mudTypes">${['WBM', 'KCl polymer', 'Salt saturated polymer', 'Spud mud', 'OBM', 'Low solids non-dispersed'].map((m) => `<option value="${m}">`).join('')}</datalist>
     </div>
 
-    <div class="panel" id="secs">${report.id ? '<div class="muted">Loading report sections…</div>' : '<div class="notice">Save the report header first: sections 1.0 to 13.0 (well information, casing, open hole, bit, drill string, BHA, drilling parameters, time distribution, mud properties, mud pumps, solids control and product inventory) open as soon as the report is saved.</div>'}</div>
+    <div class="panel" id="secs">${report.id ? '<div class="muted">Loading report sections…</div>' : '<div class="notice">Save the report header first: sections 1.0 to 14.0 (well information, casing, open hole, bit, drill string, BHA, drilling parameters, time distribution, mud properties, mud pumps, solids control, product and fluid inventory) open as soon as the report is saved.</div>'}</div>
 
     <div class="panel hidden" id="vol"><!-- Volumes are not entered on this screen; data of older reports is kept as it is. -->
       <h2>Volumes (${esc(s.volume_unit)})</h2>
@@ -461,7 +461,6 @@ async function viewReport({ id, wellId, tab }) {
       id: report.id,
       well_id: report.well_id,
       remarks: $('#remarks').value,
-      volumes: readForm($('#vol')),
     };
     const newId = await call('saveReport', payload);
     if (sec) await sec.save(strict);
@@ -511,7 +510,9 @@ async function viewReport({ id, wellId, tab }) {
   if (report.id) {
     sec = await mountReportSections($('#secs'), { id: report.id, tab, onDirty: markDirty, onValidateSave: () => save(true).catch(() => {}),
       // 13.0 Product inventory: daily and cumulative cost follow the consumption as it is entered.
-      onCost: (daily, before) => { $('#cDaily').textContent = `${money(daily)} ${s.currency}`; $('#cCum').textContent = `${money(before + daily)} ${s.currency}`; } });
+      onCost: (daily, before) => { $('#cDaily').textContent = `${money(daily)} ${s.currency}`; $('#cCum').textContent = `${money(before + daily)} ${s.currency}`; },
+      // 14.0 Fluid inventory: circulating volume (active pits + hole) follows the movements as they are entered.
+      onVolume: (text) => { $('#cVol').textContent = text; $('#cVol').closest('.card').classList.remove('hidden'); } });
     state.dirty = false;
     if (autoSection) markDirty();
   }
