@@ -175,6 +175,8 @@ function evaluateFluids(locs, tx, o = {}) {
       if (out.cost === null && f) warnings.push({ section: SECTION, message: `${n}: no cost for ${f.label}: ${num(t.unit_price) === null ? 'no unit price' : `the unit size "${f.unit_size || ''}" is not a volume (for example "1 bbl")`} in the fluid master.` });
       if (out.cost !== null) totals.fluid_cost += out.cost;
     }
+    // Value of a backload at its rate (shown on the line and in the RECAP; the daily cost is not credited).
+    if (t.tx_type === 'transfer_out' && t.fluid_id) out.value = lineCost({ ...t, tx_type: 'receipt' });
     const ok = (k) => sums.has(k);
     if (t.tx_type === 'receipt' && ok(t.to_loc)) {
       const s = sums.get(t.to_loc);
@@ -261,7 +263,7 @@ function evaluateFluids(locs, tx, o = {}) {
   return { rows, locations, by_fluid: [...byFluid.values()], stock, hole: hole.calc || null, totals, errors, warnings };
 }
 
-const TX_COLS = ['tx_type', 'sub_type', 'from_loc', 'to_loc', 'volume_m3', 'reference', 'remarks', 'fluid_id', 'fluid_label', 'unit_price', 'price_unit_m3'];
+const TX_COLS = ['tx_type', 'sub_type', 'from_loc', 'to_loc', 'volume_m3', 'reference', 'remarks', 'fluid_id', 'fluid_label', 'unit_price', 'price_unit_m3', 'section_id'];
 const BBL = 0.158987294928;
 const earlierSql = (alias = 'r') => `${alias}.well_id = ? AND ${alias}.id <> ? AND (${alias}.report_date < ? OR (${alias}.report_date = ? AND ${alias}.report_no < ?))`;
 const earlierArgs = (report) => [report.well_id, report.id, report.report_date, report.report_date, report.report_no];
@@ -384,7 +386,7 @@ const methods = {
       WHERE ${earlierSql()} AND ft.tx_type = 'receipt' AND ft.fluid_id IS NOT NULL AND ft.price_unit_m3 > 0 AND ft.unit_price IS NOT NULL`, earlierArgs(report)) || 0;
     const check = this._fluidEval(report, data);
     return {
-      ...data, fill_loc: check.fill_loc, saved: !!saved, prev_report_no: prev ? prev.report_no : null, legacy: legacy || null, legacy_unit: this.getSettings().volume_unit, cost_before: costBefore,
+      ...data, fill_loc: check.fill_loc, saved: !!saved, sections: this._recapSections(report.well_id), report_section_id: report.section_id || null, prev_report_no: prev ? prev.report_no : null, legacy: legacy || null, legacy_unit: this.getSettings().volume_unit, cost_before: costBefore,
       fluids: this._fluidCatalog(report), options: { types: TYPES, whole_mud: WHOLE_MUD, from_hole: FROM_HOLE, active_types: ACTIVE_TYPES, loss_groups: LOSS_GROUPS },
       updated_at: saved ? saved.updated_at : null, updated_by: saved ? saved.updated_by : null, check,
     };
@@ -400,10 +402,14 @@ const methods = {
   _cleanFluidData(report, d) {
     const x = cleanData(d);
     const cat = new Map(this._fluidCatalog(report).map((f) => [f.id, f]));
+    // A line linked to a hole section of this well; no link = the report's hole section.
+    const secIds = new Set(this.listSections(report.well_id).map((s) => s.id));
     for (const t of x.tx) {
+      if (t.section_id && !secIds.has(t.section_id)) t.section_id = null;
       const f = t.fluid_id ? cat.get(t.fluid_id) : null;
       if (f) { t.fluid_label = f.label; if (t.unit_price === null) t.unit_price = f.unit_price; if (t.price_unit_m3 === null) t.price_unit_m3 = f.price_unit_m3; }
-      if (t.tx_type !== 'receipt') { t.unit_price = null; t.price_unit_m3 = null; }
+      // Receipts carry the price (cost); a transfer out keeps its rate for the value of the backload (no credit).
+      if (t.tx_type !== 'receipt' && !(t.tx_type === 'transfer_out' && f)) { t.unit_price = null; t.price_unit_m3 = null; }
     }
     return x;
   },
@@ -448,7 +454,7 @@ const methods = {
 
 function cleanTx(t) {
   const c = { tx_type: t.tx_type, sub_type: str(t.sub_type), from_loc: str(t.from_loc), to_loc: str(t.to_loc), volume_m3: num(t.volume_m3), reference: str(t.reference), remarks: str(t.remarks),
-    fluid_id: num(t.fluid_id), fluid_label: str(t.fluid_label), unit_price: num(t.unit_price), price_unit_m3: num(t.price_unit_m3) };
+    fluid_id: num(t.fluid_id), fluid_label: str(t.fluid_label), unit_price: num(t.unit_price), price_unit_m3: num(t.price_unit_m3), section_id: num(t.section_id) || null };
   const T = TYPES[c.tx_type];
   if (T && !T.from) c.from_loc = null;
   if (T && !T.to) c.to_loc = null;
@@ -464,4 +470,4 @@ function cleanData(d) {
 }
 
 const perms = { getReportFluids: 'read', validateReportFluids: 'read', saveReportFluids: 'edit' };
-module.exports = { methods, perms, V11_SQL, V12_SQL, FLUID_COST_SQL, evaluateFluids, moves, stockMoves, priceUnitM3, SECTION, TYPES, HOLE, ACTIVE_TYPES, LOSS_GROUPS, WHOLE_MUD };
+module.exports = { methods, perms, V11_SQL, V12_SQL, FLUID_COST_SQL, evaluateFluids, moves, stockMoves, priceUnitM3, lossGroup, SECTION, TYPES, HOLE, ACTIVE_TYPES, LOSS_GROUPS, WHOLE_MUD };

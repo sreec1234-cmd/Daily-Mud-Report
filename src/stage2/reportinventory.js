@@ -172,7 +172,7 @@ function evaluateInventory(catalog, tx, pits = []) {
   };
 }
 
-const TX_COLS = ['tx_type', 'sub_type', 'product_id', 'qty', 'pit_id', 'pit_label', 'reference', 'unit_price', 'remarks'];
+const TX_COLS = ['tx_type', 'sub_type', 'product_id', 'qty', 'pit_id', 'pit_label', 'reference', 'unit_price', 'remarks', 'section_id'];
 
 const methods = {
   // Products of the well (assigned ones, and any with stock or a transaction), with the opening stock before this report.
@@ -222,7 +222,7 @@ const methods = {
       WHERE r.well_id = ? AND (r.report_date < ? OR (r.report_date = ? AND r.report_no < ?))`, [report.well_id, report.report_date, report.report_date, report.report_no]) || 0;
     const prev = this._get('SELECT report_no FROM reports WHERE well_id = ? AND (report_date < ? OR (report_date = ? AND report_no < ?)) ORDER BY report_date DESC, report_no DESC LIMIT 1', [report.well_id, report.report_date, report.report_date, report.report_no]);
     return {
-      tx, catalog, pits, legacy, saved: !!saved, cost_before: cum, prev_report_no: prev ? prev.report_no : null,
+      tx, catalog, pits, legacy, saved: !!saved, sections: this._recapSections(report.well_id), report_section_id: report.section_id || null, cost_before: cum, prev_report_no: prev ? prev.report_no : null,
       options: { types: TYPES, pack_units: PACK_UNITS }, updated_at: saved ? saved.updated_at : null, updated_by: saved ? saved.updated_by : null,
       check: evaluateInventory(catalog, tx, pits),
     };
@@ -248,12 +248,15 @@ const methods = {
     return this._tx(() => {
       this._run('DELETE FROM report_inventory_tx WHERE report_id = ?', [reportId]);
       const priceOf = new Map(catalog.map((p) => [p.product_id, p.price]));
+      // A consumption linked to a hole section of this well; no link = the report's hole section.
+      const secIds = new Set(this.listSections(report.well_id).map((x) => x.id));
+      const secOk = (id) => (id && secIds.has(id) ? id : null);
       tx.forEach((t, i) => {
         // The price of a consumption is kept with it, so later price changes do not change saved costs.
         const price = t.tx_type === 'consumption' ? (t.unit_price ?? priceOf.get(t.product_id) ?? null) : t.unit_price;
         const pit = pits.find((x) => x.id === t.pit_id);
         this._run(`INSERT INTO report_inventory_tx(report_id, seq, ${TX_COLS.join(', ')}) VALUES (?, ?, ${TX_COLS.map(() => '?').join(', ')})`,
-          [reportId, i + 1, t.tx_type, t.sub_type, t.product_id, t.qty, pit ? pit.id : null, pit ? `${pit.name}${pit.pit_type ? ` (${pit.pit_type})` : ''}` : t.pit_label, t.reference, price, t.remarks]);
+          [reportId, i + 1, t.tx_type, t.sub_type, t.product_id, t.qty, pit ? pit.id : null, pit ? `${pit.name}${pit.pit_type ? ` (${pit.pit_type})` : ''}` : t.pit_label, t.reference, price, t.remarks, secOk(t.section_id)]);
       });
       // Day totals per product for the report list, dashboard and costs (one line per product).
       this._run('DELETE FROM product_usage WHERE report_id = ?', [reportId]);
@@ -287,6 +290,7 @@ function cleanTx(t) {
   return {
     tx_type: t.tx_type, sub_type: str(t.sub_type), product_id: num(t.product_id), qty: num(t.qty), pit_id: num(t.pit_id), pit_label: str(t.pit_label),
     reference: str(t.reference), unit_price: num(t.unit_price), remarks: str(t.remarks),
+    section_id: t.tx_type === 'consumption' ? num(t.section_id) || null : null,
   };
 }
 

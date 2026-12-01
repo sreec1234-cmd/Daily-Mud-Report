@@ -230,6 +230,29 @@ Click a component for its details. Views: full drill string, BHA only, component
 vertical scale, casing shoes and open hole drawn), dimension-wise (diameters to scale with dimension arrows),
 2D technical drawing (hatched section, centre line, title block). Export PNG or PDF (A4/A3).
 
+## RECAP
+
+A tab of the daily report after the Casing Master, for the well of the report. Export to Excel and Print on each.
+
+- **Interval / section link.** Every consumption line of 13.0 Product inventory, and every receipt, transfer, loss and
+  transfer out of 14.0 Fluid inventory, has an "Interval / section" choice: a hole section of the well, or "Report
+  section" (the default), which follows the hole section of the report header.
+- **Interval / section cumulative usage** (from the first report up to the chosen report, default all): the report
+  header (date, number, section, month, well, rig, field, location, operator, contractor, formation, MD, TVD,
+  inclination / azimuth, bit depth, reps, spud date, fluid system, activity); per product the unit size, the well's
+  price, the quantity per hole section, the total quantity and the cost (quantity × the price kept with each line);
+  cost per section. Fluids per section: whole mud, base fluid and water received, losses (downhole, solids control,
+  surface, dumped), backload and sent out, and the whole mud cost per section.
+- **Monthly product usage** (a month, or a from / to period of up to 62 days): well, rig, field, contract number,
+  service order form number (typed for the print and export), ticket period; per product the unit size, unit price,
+  the quantity of each day (by report date), total used and chemical cost; the cost of each day.
+- **Monthly fluid transactions** (oil based mud tracking sheet): whole mud delivered (receipts with a fluid of the
+  fluid master) and backload (transfers out) line by line: date, report, fluid type, source / destination, mud weight
+  (fluid master), unit rate (unit price ÷ price unit, per volume unit), volume, cost and the delivery / backload note
+  (the line's reference); totals, net delivered, and base fluid and water received. A transfer out with a fluid keeps
+  its unit rate (default the master price) for the value of the backload; the daily cost is not credited.
+- Reports saved before 13.0 existed (product lines only) count for the hole section of their report.
+
 ## Technical notes
 
 - Canonical units: mm for diameters, m for depths and lengths, kg/m, kN, m/hr, mm². New quantities in
@@ -246,8 +269,9 @@ vertical scale, casing shoes and open hole drawn), dimension-wise (diameters to 
 - `src/services/bhaextract.js` reads BHA layouts into the import's sheet format; `src/services/ocr.js` finds ruled
   table grids in a picture and reads each cell with tesseract.js (English model `4.0.0_best_int`, shipped with the
   program, no internet needed). Workbooks that report a million formatted rows are read up to the last row with data.
+- `src/stage2/recap.js`: the RECAP figures and the Excel workbook (ExcelJS); window: `renderer/well/views-recap.js`.
 
-## Database (version 12)
+## Database (version 13)
 
 `casing_master`, `drillstring_master`, `bha` (well_id NULL = BHA Master; status Draft/Approved; source, source file,
 copied_from, import batch), `bha_components` (seq 1 = bit), `report_s2` (one row per report), `report_casing`,
@@ -260,13 +284,15 @@ version 8 adds `report_pumps` (one row per report: each pump's configuration cop
 `report_inventory` and `pack_size` / `pack_unit` on `products`; version 11 adds `report_fluid_tx` (one row per fluid
 movement, locations as a pit id or `hole`, volume in m³) and `report_fluid` (one row per report: treatment volume on
 or off, measured volumes as JSON); version 12 adds `fluid_id`, `fluid_label`, `unit_price` and `price_unit_m3` on
-`report_fluid_tx`, and `fill_loc`, `hole_m3`, `hole_fill_m3` and `hole_json` (the calculated hole volume) on `report_fluid`.
+`report_fluid_tx`, and `fill_loc`, `hole_m3`, `hole_fill_m3` and `hole_json` (the calculated hole volume) on `report_fluid`; version 13
+adds `section_id` (the interval / section of the line; empty = the report's hole section) on `report_inventory_tx` and
+`report_fluid_tx`.
 
 ## API
 
 | Permission | Methods |
 |---|---|
-| read | `listCasingMaster`, `listDrillStringMaster`, `listBhas`, `getBha`, `getReportS2`, `validateReportS2`, `getReportMud`, `validateReportMud`, `getMudSpec`, `getReportPumps`, `validateReportPumps`, `getReportSolids`, `validateReportSolids`, `getReportInventory`, `validateReportInventory`, `getReportFluids`, `validateReportFluids` |
+| read | `listCasingMaster`, `listDrillStringMaster`, `listBhas`, `getBha`, `getReportS2`, `validateReportS2`, `getReportMud`, `validateReportMud`, `getMudSpec`, `getReportPumps`, `validateReportPumps`, `getReportSolids`, `validateReportSolids`, `getReportInventory`, `validateReportInventory`, `getReportFluids`, `validateReportFluids`, `recapReports`, `recapIntervalUsage`, `recapMonthlyProducts`, `recapMonthlyFluids`, `recapWorkbook` |
 | edit | `saveCasingMaster`, `setCasingStatus`, `addApiCasingSizes`, `saveDrillStringMaster`, `setDrillStringStatus`, `saveBha`, `copyBha`, `deleteBha`, `saveReportS2`, `saveReportMud`, `saveReportPumps`, `saveReportSolids`, `saveReportInventory`, `saveReportFluids` |
 | approve | `approveBha` |
 
@@ -274,7 +300,7 @@ Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well 
 
 ## Tests
 
-- `npm test`: 86 tests pass: hole volume and fluid inventory in `test/reportfluids.test.js`, product inventory in `test/reportinventory.test.js`, solids control and mud cleaner screens in `test/reportsolids.test.js`, mud pumps in `test/reportpumps.test.js`, hole sections and actual survey in `test/wellpath.test.js`, mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
+- `npm test`: 89 tests pass: RECAP and the interval / section link in `test/recap.test.js`, hole volume and fluid inventory in `test/reportfluids.test.js`, product inventory in `test/reportinventory.test.js`, solids control and mud cleaner screens in `test/reportsolids.test.js`, mud pumps in `test/reportpumps.test.js`, hole sections and actual survey in `test/wellpath.test.js`, mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
   design export, work string PDF, picture grid) in `test/bhaformats.test.js`; synthetic look-alike data only.
 - `node test/ui/stage2.js [screenshotDir]`: browser run of Casing Master with API sizes, Drill String Master entry
   in oilfield units, BHA tally import, BHA editor and approval, a BHA picture read by OCR, report sections 1.0 to 14.0 (numbering and groups, fluid inventory: whole mud from the fluid master with its cost, transfer, downhole loss made up from the active pit, hole volume calculated after the open hole size is entered, fluid stock, measured volume booked; active inventory; product inventory: receipts, consumption by pit, transfer out, closing stock, volume added and cost, solids control: screens, hours, shaker load and densities, mud cleaner screens in the configuration, mud checks in oilfield units, six-check limit, fluid and salt types, mud pumps: SPM above the maximum flagged, two pumps at 100 SPM = 992.9 gpm), adding casing, all six

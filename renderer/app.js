@@ -78,7 +78,7 @@ $$('.nav').forEach((b) => b.addEventListener('click', () => go(b.dataset.view)))
 
 const REPORT_TABS = [
   ['report', 'Daily report'], ['s2-bha', 'BHA Master & well BHAs'],
-  ['s2-drillstring', 'Drill String Master'], ['s2-casing', 'Casing Master'],
+  ['s2-drillstring', 'Drill String Master'], ['s2-casing', 'Casing Master'], ['s2-recap', 'RECAP'],
 ];
 function reportTabs(view) {
   const a = state.repArg || {};
@@ -92,6 +92,7 @@ function reportTabs(view) {
       const v = b.dataset.rt;
       if (v === view) return;
       if (v === 'report') go('report', a.id ? { id: a.id } : a);
+      else if (v === 's2-recap') go(v, { wellId: state.wellId || a.wellId });
       else go(v);
     };
   });

@@ -428,6 +428,7 @@ async function tally(file) {
   await page.click('#ivAdd');
   await page.selectOption('#ivT tbody tr:last-child [data-ik="product_id"]', String(pEmu));
   await page.fill('#ivT tbody tr:last-child [data-ik="qty"]', '2');
+  assert.match(await page.textContent('#ivT tbody tr:last-child [data-ik="section_id"] option:first-child'), /^Report section/, 'consumption can be linked to an interval / section');
   await page.click('[data-isub="transfer_out"]');
   await page.click('#ivAdd');
   await page.selectOption('#ivT tbody tr:last-child [data-ik="product_id"]', String(pBar));
@@ -541,6 +542,30 @@ async function tally(file) {
   assert.equal(pumpsSaved.saved, true); assert.equal(pumpsSaved.pumps.find((p) => p.pump_id === mp1).spm, 100);
   step(`saved: ${saved.casing.length} casing string(s), BHA ${saved.s2.bha_id}, ${mud.checks.length} mud checks`);
   noErrors('save');
+
+  // RECAP, after the Casing Master: interval cumulative usage, monthly product usage, monthly fluid transactions.
+  assert.deepEqual(await page.$$eval('#repTabs [data-rt]', (b) => b.map((x) => x.textContent)), ['Daily report', 'BHA Master & well BHAs', 'Drill String Master', 'Casing Master', 'RECAP']);
+  await page.click('#repTabs [data-rt="s2-recap"]');
+  await page.waitForSelector('#rcProd');
+  assert.equal(await page.$eval('#repTabs .on', (el) => el.dataset.rt), 's2-recap');
+  assert.match(await page.textContent('#rcProd'), /Barite \(synthetic\).*100.*Total cost/s, 'barite consumed, by section');
+  assert.match(await page.textContent('#rcProd tfoot'), /2,530\.00/, 'cost: 100 × 12.50 + 2 × 640');
+  assert.match(await page.textContent('#rcFl'), /Whole mud received \(bbl\).*100/s);
+  await shot('13a-recap-interval');
+  await page.click('[data-rk="products"]');
+  await page.waitForSelector('#rcMon');
+  assert.match(await page.textContent('#rcMon'), /Barite \(synthetic\).*100.*1,250\.00/s, 'monthly usage: 100 sacks, 1,250.00');
+  assert.match(await page.textContent('#rcMon tfoot'), /2,530\.00/);
+  await shot('13b-recap-monthly-products');
+  await page.click('[data-rk="fluids"]');
+  await page.waitForSelector('#rcDel');
+  assert.match(await page.textContent('#rcDel'), /UI-OBM-11.*13\.89.*100.*1,389\.00/s, 'whole mud delivered: 100 bbl × 13.89');
+  const xl = page.waitForEvent('download');
+  await page.click('#rcXl');
+  assert.match((await xl).suggestedFilename(), /^recap-fluids-.*\.xlsx$/);
+  await shot('13c-recap-monthly-fluids');
+  step('RECAP: interval cumulative usage, monthly product usage and monthly fluid transactions, Excel export');
+  noErrors('recap');
 
   // Actual survey against the planned survey (Directional survey page).
   const svId = db.createSurveyRevision(wellId);

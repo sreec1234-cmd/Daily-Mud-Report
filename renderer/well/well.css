@@ -316,3 +316,22 @@ tr.row-warn td { background: color-mix(in srgb, #d99a00 14%, transparent); }
 .check-line select { width: auto; min-width: 180px; max-width: 280px; }
 .fl-hole .kpi.hl { background: var(--accent-soft); border-color: var(--accent); }
 .fl-loc td, .fl-loc th { white-space: nowrap; }
+
+/* RECAP */
+.recap-kinds { margin: 6px 0 10px; }
+.recap-opts { gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+.recap-opts .field { min-width: 180px; }
+.recap-title { margin: 6px 0 8px; text-transform: uppercase; letter-spacing: .02em; }
+.recap-head { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 16px; padding: 10px 12px; border: 1px solid var(--line, #d8e0e3); border-radius: 8px; margin-bottom: 10px; }
+.recap-head div { display: flex; gap: 8px; font-size: 12.5px; min-width: 0; }
+.recap-head span { color: var(--muted, #607d8b); white-space: nowrap; }
+.recap-head b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recap-table tfoot th { border-top: 2px solid var(--line, #d8e0e3); }
+.recap-days th, .recap-days td { white-space: nowrap; }
+@media print {
+  .sidebar, nav.side, #repTabs, .page-head .btn, .recap-kinds, .recap-opts, .topbar, .wellbar, .hint { display: none !important; }
+  body { display: block !important; }
+  main, #main { overflow: visible !important; height: auto !important; padding: 0 !important; }
+  .recap-table { font-size: 9px; }
+  .recap .checks { overflow: visible !important; }
+}
