@@ -226,19 +226,25 @@ s1view('s2-bha', async (o = {}) => {
   bindImportHistory($('#bh'), 'bha', reopen);
 }, 's2-bha');
 
-// ---------- daily report sections 2.1 to 2.10 ----------
+// ---------- daily report sections ----------
+// Internal keys (2.1 ...) stay as they were saved and checked; the report shows them numbered 1.0 to 11.0, grouped.
 const S2_TABS = [
-  ['2.1', 'Well information'], ['2.2', 'Cased hole'], ['2.3', 'Open hole'], ['2.4', 'Bit information'], ['2.5', 'Drill string'],
-  ['2.6', 'BHA import'], ['2.7', 'BHA visualization'], ['2.8', 'Drilling parameters'], ['2.9', 'Time distribution'], ['2.10', 'Mud properties'],
+  ['2.1', '1.0', 'Well information'], ['2.2', '2.0', 'Cased hole'], ['2.3', '3.0', 'Open hole'], ['2.4', '4.0', 'Bit information'], ['2.5', '5.0', 'Drill string'],
+  ['2.6', '6.0', 'BHA import'], ['2.7', '7.0', 'BHA visualization'], ['2.8', '8.0', 'Drilling parameters'], ['2.9', '9.0', 'Time distribution'],
+  ['2.10', '10.0', 'Mud properties'], ['2.11', '11.0', 'Mud pumps'],
 ];
+const S2_GROUPS = [['Well and hole', ['2.1', '2.2', '2.3', '2.4']], ['Drill string and BHA', ['2.5', '2.6', '2.7']], ['Operations', ['2.8', '2.9']], ['Fluids and circulation', ['2.10', '2.11']]];
+const secNo = (k) => (S2_TABS.find((t) => t[0] === k) || [k, k])[1];
+const secName = (k) => { const t = S2_TABS.find((x) => x[0] === k); return t ? `${t[1]} ${t[2]}` : k; };
+const secHead = (k, extra = '') => { const t = S2_TABS.find((x) => x[0] === k); return `<div class="sec-head"><span class="sec-no">${esc(t[1])}</span><h2>${esc(t[2])}</h2>${extra}</div>`; };
 
 // The sections used to have a screen of their own; they are now part of the Daily report window.
 s1view('s2-report', async (o = {}) => { if (o.id) go('report', { id: o.id, tab: o.tab }); else go('reports'); }, 's2-report');
 
-// Sections 2.1 to 2.10 of a saved daily report, drawn inside the Daily report window (host).
+// Sections 1.0 to 11.0 of a saved daily report, drawn inside the Daily report window (host).
 // o: { id, tab, onDirty }. Returns { save(strict), validate(), tab(), dirty() }.
 async function mountReportSections(host, o) {
-  const [data, mud0] = await Promise.all([call('getReportS2', o.id), call('getReportMud', o.id)]);
+  const [data, mud0, pu0] = await Promise.all([call('getReportS2', o.id), call('getReportMud', o.id), call('getReportPumps', o.id)]);
   await loadUnits(data.report.well_id);
   const L = data.lookups;
   // Working copy of every section.
@@ -256,27 +262,36 @@ async function mountReportSections(host, o) {
   let spec = mud0.spec;
   const limits = () => (spec && spec.limits) || null;
   let mudCheck = MudCalc.evaluate(md, limits());
+  // Mud pumps: the pumps of the well configuration; only the SPM is entered.
+  const pu = { ...pu0, pumps: pu0.pumps.map((p) => ({ ...p })), refresh: false };
+  let pumpCheck = pu0.check;
   let dirty = false;
   const payload = () => ({ ...st.s2, casing: st.casing, openhole: st.openhole, bit: st.bit, time: st.time.filter((t) => t.to_time || t.hours || t.category || t.description) });
   const mudPayload = () => ({ ...md, checks: md.checks, interval_id: st.s2.interval_id, md_m: st.s2.md_m });
+  const pumpPayload = () => pu.pumps.map((p) => ({ pump_id: p.pump_id, spm: p.spm }));
   host.innerHTML = `<div class="toolbar" style="margin-bottom:6px"><h2 style="margin:0">Report sections</h2><span class="spacer"></span>
       <button class="btn" id="val">Validate</button>${can('edit') ? '<button class="btn primary" id="svv">Validate & save</button>' : ''}</div>
     ${data.carried ? `<div class="notice">Started from report #${esc(data.prev.report_no)}: casing, open hole, bit, BHA and people are carried forward. Check them and save.</div>` : ''}
-    ${mud0.legacy ? '<div class="notice">The mud checks of this report were entered on the old mud properties screen: they are shown in 2.10. Check the fluid type and save.</div>' : ''}
+    ${mud0.legacy ? '<div class="notice">The mud checks of this report were entered on the old mud properties screen: they are shown in 10.0 Mud properties. Check the fluid type and save.</div>' : ''}
     ${data.s2.validated_at ? `<div class="notice ok">Validated and saved by ${esc(data.s2.validated_by)} at ${esc(data.s2.validated_at)}.</div>` : ''}
-    <div class="tabs" id="s2tabs">${S2_TABS.map(([k, l]) => `<button data-t="${k}">${k} ${esc(l)}</button>`).join('')}</div>
-    <div id="s2body"></div>
-    <h3>Checks</h3><div id="s2check"></div>`;
+    <div class="secnav-wrap">
+      <nav class="secnav" id="s2tabs" aria-label="Report sections">${S2_GROUPS.map(([g, keys]) => `<div class="secnav-group">${esc(g)}</div>${keys.map((k) => `<button data-t="${k}"></button>`).join('')}`).join('')}</nav>
+      <div class="secmain"><div id="s2body"></div><h3>Checks</h3><div id="s2check"></div></div>
+    </div>`;
   const markDirty = () => { dirty = true; if (o.onDirty) o.onDirty(); };
-  const allChecks = () => ({ errors: [...check.errors, ...mudCheck.errors], warnings: [...check.warnings, ...mudCheck.warnings] });
+  const allChecks = () => ({ errors: [...check.errors, ...mudCheck.errors, ...pumpCheck.errors], warnings: [...check.warnings, ...mudCheck.warnings, ...pumpCheck.warnings] });
   const showCheck = () => {
     const a = allChecks();
-    const items = [...a.errors.map((e) => ({ severity: 'error', message: `[${e.section}] ${e.message}` })), ...a.warnings.map((e) => ({ severity: 'warning', message: `[${e.section}] ${e.message}` }))];
+    const items = [...a.errors.map((e) => ({ severity: 'error', message: `[${secName(e.section)}] ${e.message}` })), ...a.warnings.map((e) => ({ severity: 'warning', message: `[${secName(e.section)}] ${e.message}` }))];
     $('#s2check').innerHTML = issuesList(items, 'All sections check out.');
     $$('#s2tabs [data-t]').forEach((b) => {
-      const n = a.errors.filter((e) => e.section === b.dataset.t).length;
-      b.classList.toggle('on', b.dataset.t === tab);
-      b.innerHTML = `${b.dataset.t} ${esc(S2_TABS.find((x) => x[0] === b.dataset.t)[1])}${n ? ` <span class="badge bad">${n}</span>` : ''}`;
+      const k = b.dataset.t;
+      const n = a.errors.filter((e) => e.section === k).length;
+      const w = a.warnings.filter((e) => e.section === k).length;
+      const t = S2_TABS.find((x) => x[0] === k);
+      b.classList.toggle('on', k === tab);
+      b.title = n ? `${n} to correct` : w ? `${w} warning${w > 1 ? 's' : ''}` : '';
+      b.innerHTML = `<span class="no">${esc(t[1])}</span><span class="nm">${esc(t[2])}</span>${n ? `<span class="badge bad">${n}</span>` : w ? '<span class="dot warn"></span>' : ''}`;
     });
   };
   let tmr;
@@ -297,7 +312,7 @@ async function mountReportSections(host, o) {
 
   const tabs = {
     '2.1': () => {
-      body.innerHTML = `<h2>2.1 Well information</h2><div class="formrow" id="wi">${fields([
+      body.innerHTML = `${secHead('2.1')}<div class="formrow" id="wi">${fields([
         { k: 'dmr_no', label: 'DMR report number' }, { k: 'report_time', label: 'Report time', type: 'time' },
         { k: 'engineer1_id', label: 'Engineer 1', type: 'select', options: L.engineers.map((e) => [e.id, `${e.name}${e.employee_id ? ` (${e.employee_id})` : ''}`]) },
         { k: 'engineer2_id', label: 'Engineer 2', type: 'select', options: L.engineers.map((e) => [e.id, `${e.name}${e.employee_id ? ` (${e.employee_id})` : ''}`]) },
@@ -324,7 +339,7 @@ async function mountReportSections(host, o) {
     '2.2': () => {
       const master = [];
       const draw = async () => {
-        body.innerHTML = `<h2>2.2 Cased hole</h2><table class="edit compact"><thead><tr><th>#</th><th>Description</th><th class="num">${uh('OD', 'length')}</th><th class="num">${uh('Weight', 'linear_weight')}</th><th class="num">${uh('ID', 'length')}</th><th>Grade</th><th class="num">${uh('Top MD', 'depth')}</th><th class="num">${uh('Shoe MD', 'depth')}</th><th class="num">${uh('Length', 'depth')}</th><th>Liner</th><th></th></tr></thead>
+        body.innerHTML = `${secHead('2.2')}<table class="edit compact"><thead><tr><th>#</th><th>Description</th><th class="num">${uh('OD', 'length')}</th><th class="num">${uh('Weight', 'linear_weight')}</th><th class="num">${uh('ID', 'length')}</th><th>Grade</th><th class="num">${uh('Top MD', 'depth')}</th><th class="num">${uh('Shoe MD', 'depth')}</th><th class="num">${uh('Length', 'depth')}</th><th>Liner</th><th></th></tr></thead>
           <tbody>${st.casing.map((c, i) => `<tr data-i="${i}"><td>${i + 1}</td><td>${esc(c.description)}</td><td class="num">${esc(dv(c.od_mm, 'length', 3))}</td><td class="num">${esc(dv(c.weight_kgm, 'linear_weight', 1))}</td><td class="num">${esc(dv(c.id_mm, 'length', 3))}</td><td>${esc(c.grade || '')}</td>
             <td class="num"><input data-ck="top_md_m" data-q="depth" type="number" step="any" style="width:90px" value="${esc(dn(c.top_md_m, 'depth'))}"></td>
             <td class="num"><input data-ck="shoe_md_m" data-q="depth" type="number" step="any" style="width:90px" value="${esc(dn(c.shoe_md_m, 'depth'))}"></td>
@@ -360,7 +375,7 @@ async function mountReportSections(host, o) {
     },
     '2.3': () => {
       const holes = L.holeSizes;
-      body.innerHTML = `<h2>2.3 Open hole</h2><div class="formrow" id="oh">${fields([
+      body.innerHTML = `${secHead('2.3')}<div class="formrow" id="oh">${fields([
         { k: 'hole_size_mm', label: 'Hole size', type: 'number', q: 'hole_size' },
         { k: 'start_md_m', label: 'Section start MD', type: 'number', q: 'depth' }, { k: 'end_md_m', label: 'Current / end MD', type: 'number', q: 'depth' },
         { k: 'washout_pct', label: 'Washout', type: 'number', q: 'percent' },
@@ -376,7 +391,7 @@ async function mountReportSections(host, o) {
     },
     '2.4': () => {
       const drawNoz = () => `<table class="edit compact" style="max-width:360px"><thead><tr><th class="num">Count</th><th class="num">Size (1/32")</th><th></th></tr></thead><tbody>${st.bit.nozzles.map((z, i) => `<tr data-z="${i}"><td class="num"><input data-zk="count" type="number" step="1" style="width:70px" value="${esc(z.count ?? '')}"></td><td class="num"><input data-zk="size_32nd" type="number" step="1" style="width:70px" value="${esc(z.size_32nd ?? '')}"></td><td><button class="x" data-zrm="${i}">×</button></td></tr>`).join('')}</tbody></table><button class="btn sm" id="addZ" style="margin-top:6px">+ Nozzle size</button>`;
-      body.innerHTML = `<h2>2.4 Bit information</h2><div class="formrow" id="bt">${fields([
+      body.innerHTML = `${secHead('2.4')}<div class="formrow" id="bt">${fields([
         { k: 'bit_no', label: 'Bit no.' }, { k: 'manufacturer', label: 'Manufacturer' }, { k: 'bit_type', label: 'Type', type: 'select', options: ['PDC', 'Tricone (milled tooth)', 'Tricone (insert)', 'Hybrid', 'Impregnated', 'Core head', 'Other'] },
         { k: 'iadc_code', label: 'IADC code' }, { k: 'serial_no', label: 'Serial no.' }, { k: 'size_mm', label: 'Size', type: 'number', q: 'hole_size' },
         { k: 'depth_in_m', label: 'Depth in', type: 'number', q: 'depth' }, { k: 'depth_out_m', label: 'Depth out', type: 'number', q: 'depth' },
@@ -396,12 +411,12 @@ async function mountReportSections(host, o) {
       const bhas = await call('listBhas', { wellId: data.report.well_id });
       const bha = st.s2.bha_id ? await call('getBha', st.s2.bha_id, { bitDepthM: st.s2.bit_depth_m ?? st.s2.md_m }) : null;
       st.bha = bha;
-      body.innerHTML = `<h2>2.5 Drill string</h2><div class="formrow" id="ds">${fields([
+      body.innerHTML = `${secHead('2.5')}<div class="formrow" id="ds">${fields([
         { k: 'bha_id', label: 'BHA / drill string on this report', type: 'select', options: bhas.map((b) => [b.id, `${b.bha_no ? `#${b.bha_no} ` : ''}${b.name} (${b.status})`]), cls: 'wide' },
         { k: 'bit_depth_m', label: 'Bit depth (blank = MD)', type: 'number', q: 'depth' },
       ], st.s2)}</div>
       <div class="toolbar">${can('edit') ? '<button class="btn" id="newBha">+ New BHA from the Drill String Master</button><button class="btn" id="cpBha">Copy a saved BHA</button>' : ''}${bha ? '<button class="btn" id="edBha">Open BHA</button>' : ''}</div>
-      ${bha ? `<div style="margin:8px 0">${pill(bha.status)} ${bha.source ? `<span class="tag">${esc(bha.source)}</span>` : ''} ${bha.status === 'Draft' ? '<span class="muted">Draft: it can still be changed. Approve it once it is checked.</span>' : ''}</div><div id="dsGrid"></div>` : '<div class="empty">No BHA on this report. Pick one above, build a new one, copy a saved one, or import a tally (2.6).</div>'}`;
+      ${bha ? `<div style="margin:8px 0">${pill(bha.status)} ${bha.source ? `<span class="tag">${esc(bha.source)}</span>` : ''} ${bha.status === 'Draft' ? '<span class="muted">Draft: it can still be changed. Approve it once it is checked.</span>' : ''}</div><div id="dsGrid"></div>` : '<div class="empty">No BHA on this report. Pick one above, build a new one, copy a saved one, or import a tally (6.0 BHA import).</div>'}`;
       bind($('#ds'), st.s2);
       $('[data-k="bha_id"]', body).addEventListener('change', () => setTimeout(() => tabs['2.5'](), 50));
       $('[data-k="bit_depth_m"]', body).addEventListener('change', () => setTimeout(() => tabs['2.5'](), 50));
@@ -422,7 +437,7 @@ async function mountReportSections(host, o) {
       renderCalc = () => {};
     },
     '2.6': async () => {
-      body.innerHTML = `<h2>2.6 BHA import</h2>
+      body.innerHTML = `${secHead('2.6')}
         <div class="formrow">${fields([{ k: 'bha_name', label: 'Name for the imported BHA', cls: 'wide' }, { k: 'bha_hole', label: 'Hole size (to check ODs)', type: 'number', q: 'hole_size' }], { bha_name: `BHA report #${data.report.report_no}`, bha_hole: st.openhole.hole_size_mm })}</div>
         <div class="toolbar">${can('edit') ? '<button class="btn primary" id="impT">Import BHA tally (Excel, PDF or picture)</button>' : ''}<button class="btn" id="tplB">Download template</button></div>
         <ul class="hint" style="line-height:1.7">
@@ -441,13 +456,13 @@ async function mountReportSections(host, o) {
     },
     '2.7': async () => {
       const bha = st.s2.bha_id ? await call('getBha', st.s2.bha_id, { bitDepthM: st.s2.bit_depth_m ?? st.s2.md_m }) : null;
-      body.innerHTML = `<h2>2.7 BHA visualization</h2><div id="sch"></div>`;
-      if (!bha) { $('#sch').innerHTML = '<div class="empty">No BHA on this report yet (2.5).</div>'; return; }
+      body.innerHTML = `${secHead('2.7')}<div id="sch"></div>`;
+      if (!bha) { $('#sch').innerHTML = '<div class="empty">No BHA on this report yet (5.0 Drill string).</div>'; return; }
       schematicPanel($('#sch'), () => ({ components: bha.components, bitDepthM: st.s2.bit_depth_m ?? st.s2.md_m, title: `${data.well ? data.well.name : ''} · ${bha.name} · report #${data.report.report_no}`, holeSizeMm: st.openhole.hole_size_mm, casing: st.casing }));
       renderCalc = () => {};
     },
     '2.8': () => {
-      body.innerHTML = `<h2>2.8 Drilling parameters</h2><div class="formrow" id="dp">${fields([
+      body.innerHTML = `${secHead('2.8')}<div class="formrow" id="dp">${fields([
         { k: 'wob_min_kn', label: 'WOB min', type: 'number', q: 'force' }, { k: 'wob_max_kn', label: 'WOB max', type: 'number', q: 'force' },
         { k: 'rpm_min', label: 'RPM min', type: 'number', q: 'rotary_speed' }, { k: 'rpm_max', label: 'RPM max', type: 'number', q: 'rotary_speed' },
         { k: 'rop_min_mh', label: 'ROP min', type: 'number', q: 'rop' }, { k: 'rop_max_mh', label: 'ROP max', type: 'number', q: 'rop' },
@@ -460,7 +475,7 @@ async function mountReportSections(host, o) {
     },
     '2.9': () => {
       const draw = () => {
-        body.innerHTML = `<h2>2.9 Time distribution</h2><table class="edit compact"><thead><tr><th>From</th><th>To</th><th class="num">Hours</th><th>Activity</th><th>Description</th><th>NPT</th><th></th></tr></thead>
+        body.innerHTML = `${secHead('2.9')}<table class="edit compact"><thead><tr><th>From</th><th>To</th><th class="num">Hours</th><th>Activity</th><th>Description</th><th>NPT</th><th></th></tr></thead>
           <tbody>${st.time.map((t, i) => `<tr data-i="${i}"><td><input data-tk="from_time" type="time" value="${esc(t.from_time || '')}"></td><td><input data-tk="to_time" placeholder="hh:mm" title="hh:mm, 24:00 for midnight" style="width:110px" value="${esc(t.to_time || '')}"></td>
             <td class="num calc">${esc(t.hours !== null && t.hours !== undefined ? Number(t.hours).toFixed(2) : '')}</td>
             <td><select data-tk="category">${opt(L.timeCategories, t.category, { blankLabel: '' })}</select></td><td><input data-tk="description" style="min-width:260px" value="${esc(t.description || '')}"></td>
@@ -500,10 +515,35 @@ async function mountReportSections(host, o) {
     });
     draw();
   };
+  tabs['2.11'] = () => {
+    renderCalc = () => {};
+    pumpsTab(body, pu, {
+      getCheck: () => pumpCheck,
+      changed: async () => {
+        markDirty();
+        try { pumpCheck = await call('validateReportPumps', o.id, pumpPayload(), { fromConfig: pu.refresh }); } catch (e) { /* shown */ }
+        showCheck(); pumpsRefresh(body, pumpCheck);
+      },
+      refresh: async () => {
+        const fresh = await call('getReportPumps', o.id, { fromConfig: true });
+        const spm = new Map(pu.pumps.map((p) => [p.pump_id, p.spm]));
+        pu.pumps = fresh.pumps.map((p) => ({ ...p, spm: spm.has(p.pump_id) ? spm.get(p.pump_id) : null }));
+        pu.refresh = true; pu.config_changed = false;
+        pumpCheck = await call('validateReportPumps', o.id, pumpPayload(), { fromConfig: true });
+        markDirty(); showCheck(); tabs['2.11']();
+      },
+      usePrev: async () => {
+        pu.pumps.forEach((p) => { const v = pu.prev && pu.prev.spm[p.pump_id]; if (v !== undefined && v !== null) p.spm = v; });
+        markDirty();
+        pumpCheck = await call('validateReportPumps', o.id, pumpPayload(), { fromConfig: pu.refresh });
+        showCheck(); tabs['2.11']();
+      },
+    });
+  };
   const openTab = async (t) => { tab = t; showCheck(); await tabs[t](); renderCalc(); };
   $$('#s2tabs [data-t]').forEach((b) => { b.onclick = () => openTab(b.dataset.t); });
   const validate = async () => {
-    [check, mudCheck] = await Promise.all([call('validateReportS2', o.id, payload()), call('validateReportMud', o.id, mudPayload())]);
+    [check, mudCheck, pumpCheck] = await Promise.all([call('validateReportS2', o.id, payload()), call('validateReportMud', o.id, mudPayload()), call('validateReportPumps', o.id, pumpPayload(), { fromConfig: pu.refresh })]);
     showCheck(); renderCalc();
     return allChecks().errors.length;
   };
@@ -512,10 +552,80 @@ async function mountReportSections(host, o) {
   const save = async (strict) => {
     const r = await call('saveReportS2', o.id, payload(), { strict });
     const m = await call('saveReportMud', o.id, mudPayload(), { strict });
-    check = r; mudCheck = m; dirty = false; showCheck();
+    const p = await call('saveReportPumps', o.id, pumpPayload(), { strict, refresh: pu.refresh });
+    pu.refresh = false; pu.saved = true;
+    check = r; mudCheck = m; pumpCheck = p; dirty = false; showCheck();
   };
   await openTab(tab);
   return { save, validate, tab: () => tab, dirty: () => dirty };
+}
+
+// 11.0 Mud pumps: the pumps and their specifications come from the well configuration (read-only here); the user
+// enters the SPM of each pump. Flow rate = SPM × displacement per stroke × volumetric efficiency (services/calc.js).
+function pumpsTab(body, pu, cb) {
+  const c = cb.getCheck();
+  const typeNote = (p) => (p.acting === 'double' ? 'double-acting' : 'single-acting');
+  const pct = (v) => (v === null || v === undefined ? '–' : `${(Number(v) * 100).toFixed(0)} %`);
+  const rows = c.rows;
+  if (!rows.length) {
+    body.innerHTML = `${secHead('2.11')}<div class="empty">No mud pumps in the well configuration yet. Add them in Well management → Mud pumps (type, liner, stroke, efficiency and maximum SPM), then come back to enter the SPM.</div>`;
+    return;
+  }
+  const prevHas = pu.prev && pu.pumps.some((p) => pu.prev.spm[p.pump_id] !== undefined && pu.prev.spm[p.pump_id] !== null);
+  body.innerHTML = `${secHead('2.11', `<span class="muted sec-sub">${rows.length} pump${rows.length > 1 ? 's' : ''} from the well configuration · enter SPM only</span>`)}
+    ${pu.config_changed ? `<div class="notice">The pump configuration of this well has changed since this report was saved. The report keeps the data it was calculated with. <button class="btn sm" id="puRefresh">Use the current configuration</button></div>` : ''}
+    <div class="pump-kpis" id="puKpis"></div>
+    <div class="checks"><table class="edit pump-table" id="puT"><thead><tr>
+      <th>Pump</th><th>Type</th><th class="num">${uh('Liner × stroke', 'length')}</th>
+      <th class="num">Vol. eff.</th><th class="num">${uh('Displ. 100 %', 'displacement')}</th><th class="num">${uh('Displ. at eff.', 'displacement')}</th>
+      <th class="num spm-h">SPM</th><th class="num">Max SPM</th><th class="num">${uh('Flow rate', 'flow_rate')}</th><th class="num">${uh('Rating', 'pressure')}</th></tr></thead>
+      <tbody>${rows.map((r, i) => `<tr data-i="${i}" class="${r.running ? 'running' : ''}">
+        <td class="pump-name"><b>${esc(r.name || r.pump_code)}</b><div class="muted small">${esc([r.pump_code, r.manufacturer, r.model].filter(Boolean).join(' · '))}</div></td>
+        <td class="nowrap">${esc(r.pump_type || '')}<div class="muted small">${esc(typeNote(r))}</div>${r.status && r.status !== 'Available' ? `<div>${pill(r.status)}</div>` : ''}</td>
+        <td class="num ro nowrap">${esc(dv(r.liner_id_mm, 'length', 3))} × ${esc(dv(r.stroke_length_mm, 'length', 3))}${r.acting === 'double' ? `<div class="small">rod ${esc(dv(r.rod_diameter_mm, 'length', 3))}</div>` : ''}</td>
+        <td class="num ro">${esc(pct(r.vol_efficiency))}</td>
+        <td class="num calc" data-pc="d100">${esc(dv(r.displacement_100_m3stk, 'displacement', 4))}${r.displacement_source === 'manufacturer' ? ' <span class="tag approved" title="Manufacturer displacement from the well configuration">mfr</span>' : ''}</td>
+        <td class="num calc" data-pc="deff">${esc(dv(r.displacement_eff_m3stk, 'displacement', 4))}</td>
+        <td class="num spm-c"><input data-spm="${i}" type="number" min="0" step="any" inputmode="decimal" placeholder="0" value="${esc(pu.pumps[i].spm ?? '')}" ${can('edit') ? '' : 'readonly'}></td>
+        <td class="num ro">${esc(r.max_spm ?? '–')}<div class="util" data-pc="util"></div></td>
+        <td class="num calc flow" data-pc="flow">${esc(dv(r.flow_m3min, 'flow_rate', 1))}</td>
+        <td class="num ro">${esc(dv(r.max_pressure_kpa, 'pressure', 0))}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td colspan="6"><b>Total, running pumps</b></td><td class="num" data-pt="spm"></td><td></td><td class="num flow" data-pt="flow"></td><td class="num" data-pt="p"></td></tr></tfoot></table></div>
+    <div class="toolbar" style="margin-top:8px">${prevHas && can('edit') ? `<button class="btn sm" id="puPrev">Use the SPM of report #${esc(pu.prev.report_no)}</button>` : ''}<span class="spacer"></span><span class="muted">Grey cells come from the well configuration (Well management → Mud pumps); green cells are calculated.</span></div>
+    <ul class="hint" style="line-height:1.6">
+      <li>Displacement per stroke at 100 %: single-acting triplex or quintuplex = n × π/4 × D² × S; double-acting duplex = 2 × π/4 × S × (2D² − d²), with D the liner ID, d the rod diameter and S the stroke length. A manufacturer displacement in the configuration is used instead when given.</li>
+      <li>Flow rate = SPM × displacement per stroke × volumetric efficiency. Total flow rate = sum of the running pumps.</li>
+      <li>Rating: pressure rating of the pump; with several pumps running, the lowest rating of the running pumps is shown in the total.</li>
+    </ul>`;
+  pumpsRefresh(body, c);
+  $$('[data-spm]', body).forEach((el) => {
+    el.addEventListener('input', () => { pu.pumps[Number(el.dataset.spm)].spm = el.value === '' ? null : Number(el.value); cb.changed(); });
+  });
+  if ($('#puRefresh')) $('#puRefresh').onclick = () => cb.refresh();
+  if ($('#puPrev')) $('#puPrev').onclick = () => cb.usePrev();
+}
+
+// Calculated cells and totals of the mud pump table, without redrawing the inputs.
+function pumpsRefresh(body, c) {
+  if (!$('#puT', body)) return;
+  const t = c.totals;
+  c.rows.forEach((r, i) => {
+    const tr = $(`#puT tr[data-i="${i}"]`, body);
+    if (!tr) return;
+    tr.classList.toggle('running', r.running);
+    const bad = c.errors.some((e) => e.message.startsWith(`${r.name || r.pump_code}:`));
+    tr.classList.toggle('err', bad);
+    $('[data-pc="flow"]', tr).textContent = dv(r.flow_m3min, 'flow_rate', 1);
+    const u = $('[data-pc="util"]', tr);
+    if (u) u.innerHTML = r.spm_utilization === null || !r.running ? '' : `<span class="bar"><span style="width:${Math.min(100, r.spm_utilization * 100).toFixed(0)}%" class="${r.spm_utilization > 1 ? 'over' : ''}"></span></span>${(r.spm_utilization * 100).toFixed(0)} %`;
+  });
+  $('[data-pt="spm"]', body).textContent = t.running ? String(+t.total_spm.toFixed(2)) : '–';
+  $('[data-pt="flow"]', body).textContent = t.flow_m3min === null ? '–' : dv(t.flow_m3min, 'flow_rate', 1);
+  $('[data-pt="p"]', body).textContent = t.max_pressure_kpa === null ? '–' : dv(t.max_pressure_kpa, 'pressure', 0);
+  $('#puKpis', body).innerHTML = `
+    <div class="kpi"><div class="k">Total flow rate</div><div class="v">${esc(t.flow_m3min === null ? '–' : dv(t.flow_m3min, 'flow_rate', 1))} <small>${esc(ul('flow_rate'))}</small></div><div class="s">SPM × displacement × efficiency</div></div>
+    <div class="kpi"><div class="k">Pumps running</div><div class="v">${t.running} <small>of ${t.pumps}</small></div><div class="s">${t.running ? `${esc(String(+t.total_spm.toFixed(2)))} SPM in total` : 'Enter the SPM of each pump'}</div></div>
+    <div class="kpi"><div class="k">Pressure rating</div><div class="v">${esc(t.max_pressure_kpa === null ? '–' : dv(t.max_pressure_kpa, 'pressure', 0))} <small>${esc(ul('pressure'))}</small></div><div class="s">Lowest of the running pumps</div></div>`;
 }
 
 // 2.10 Mud properties: fluid type, salt of the water phase, up to six checks with their calculated values, and the
@@ -605,7 +715,7 @@ function mudTab(body, md, cb) {
     return out.length ? `<span class="badge bad">${out.length} out of spec</span>` : '<span class="badge ok">In spec</span>';
   };
   const sel = (k, list, cur) => `<select data-ms="${k}">${list.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
-  body.innerHTML = `<h2>2.10 Mud properties</h2>
+  body.innerHTML = `${secHead('2.10')}
     <div class="formrow" id="mudSet">
       <div class="field"><label>Fluid type</label>${sel('fluid_type', Object.entries(MudCalc.FLUIDS).map(([k, f]) => [k, f.label]), md.fluid_type)}</div>
       <div class="field"><label>Salt of the brine (water phase)</label>${sel('salt_type', Object.entries(MudCalc.SALTS).map(([k, s]) => [k, s.label]), md.salt_type)}</div>

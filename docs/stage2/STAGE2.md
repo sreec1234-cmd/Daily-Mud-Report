@@ -5,7 +5,7 @@ sections 2.1 to 2.9 and the drill string schematic. Database schema version **5*
 
 ## Using it
 
-**Daily report tabs.** Once a daily report is started (New daily report) or opened, a tab bar above it opens, in the same window: Daily report, BHA Master & well BHAs, Drill String Master, Casing Master. The tabs go away when you leave daily reporting. The BHA and master screens have a "← Back to report" button. The daily report holds the header and sections 2.1 to 2.10 (below), which open once the new report has been saved. The daily report screen no longer has the product usage, remarks or volumes sections (older reports keep their data), and costs are shown in the well's reporting currency from Currency settings. "Save report" saves the header and every section; "Validate & save" saves only when no section has errors.
+**Daily report tabs.** Once a daily report is started (New daily report) or opened, a tab bar above it opens, in the same window: Daily report, BHA Master & well BHAs, Drill String Master, Casing Master. The tabs go away when you leave daily reporting. The BHA and master screens have a "← Back to report" button. The daily report holds the header and sections 1.0 to 11.0 (below), which open once the new report has been saved. The daily report screen no longer has the product usage, remarks or volumes sections (older reports keep their data), and costs are shown in the well's reporting currency from Currency settings. "Save report" saves the header and every section; "Validate & save" saves only when no section has errors.
 
 - **Casing Master**: one row per casing size, weight and grade (OD, weight, ID, wall, drift, grade, connection).
   "Add API 5CT standard sizes" adds 27 common sizes from 4-1/2" to 20": ID = OD − 2 × wall, drift = ID − 1/8" up to
@@ -74,20 +74,39 @@ survey at the same MD (the planned point placed on the minimum-curvature arc bet
 plan view, vertical section and distance from plan against MD. Stations below the planned TD are listed but not
 compared. Table `actual_survey_stations` and `actual_survey_settings` (database version 7).
 
-**Daily report → sections 2.1 to 2.10**
+**Daily report → sections 1.0 to 11.0**
+
+The sections are listed on the left of the report in four groups (Well and hole, Drill string and BHA, Operations,
+Fluids and circulation), each with its number; a red count shows errors to correct, an amber dot warnings. Below
+1100 px wide the list becomes one scrolling row above the section. Internally the sections keep their earlier keys
+(2.1 to 2.11), so saved reports and checks are unchanged; the window and the messages show 1.0 to 11.0.
 
 | Tab | Content | Calculated |
 |---|---|---|
-| 2.1 Well information | DMR number (default `DMR-<well code>-NNN`), time, engineers 1 and 2, operator and contractor reps, activity, MD, TVD, inclination, azimuth, mud programme interval, formation, NPT | drilled since last report = MD − previous MD |
-| 2.2 Cased hole | "Add new casing" searches the Casing Master; top and shoe MD, liner | length = shoe − top; last shoe |
-| 2.3 Open hole | hole size (buttons from the drilling programme), section start (button: last shoe), end (button: report MD), washout % | length; volume = π/4 · D² · L × (1 + washout/100) |
-| 2.4 Bit | bit no., size, type, make, serial, IADC, nozzles | TFA = Σ n · π/4 · (size/32 in)² |
-| 2.5 Drill string | BHA used (new, copy, open), bit depth | total string, BHA length, weight in air |
-| 2.6 BHA import | import a tally straight into this report | |
-| 2.7 BHA visualization | schematic (below) | |
-| 2.8 Drilling parameters | WOB, RPM, ROP min/max, drilling hours, rotating, slack-off and pick-up weights | average ROP = drilled / drilling hours |
-| 2.9 Time distribution | from/to (24:00 allowed, midnight wrap), activity, NPT | hours; total must be 24 h; NPT and drilling hours |
-| 2.10 Mud properties | fluid type (OBM, SBM, WBM), salt of the brine (CaCl2, NaCl, sodium formate), oil / synthetic SG, LGS and HGS SG, rheological model; up to 6 checks | see below |
+| 1.0 Well information | DMR number (default `DMR-<well code>-NNN`), time, engineers 1 and 2, operator and contractor reps, activity, MD, TVD, inclination, azimuth, mud programme interval, formation, NPT | drilled since last report = MD − previous MD |
+| 2.0 Cased hole | "Add new casing" searches the Casing Master; top and shoe MD, liner | length = shoe − top; last shoe |
+| 3.0 Open hole | hole size (buttons from the drilling programme), section start (button: last shoe), end (button: report MD), washout % | length; volume = π/4 · D² · L × (1 + washout/100) |
+| 4.0 Bit | bit no., size, type, make, serial, IADC, nozzles | TFA = Σ n · π/4 · (size/32 in)² |
+| 5.0 Drill string | BHA used (new, copy, open), bit depth | total string, BHA length, weight in air |
+| 6.0 BHA import | import a tally straight into this report | |
+| 7.0 BHA visualization | schematic (below) | |
+| 8.0 Drilling parameters | WOB, RPM, ROP min/max, drilling hours, rotating, slack-off and pick-up weights | average ROP = drilled / drilling hours |
+| 9.0 Time distribution | from/to (24:00 allowed, midnight wrap), activity, NPT | hours; total must be 24 h; NPT and drilling hours |
+| 10.0 Mud properties | fluid type (OBM, SBM, WBM), salt of the brine (CaCl2, NaCl, sodium formate), oil / synthetic SG, LGS and HGS SG, rheological model; up to 6 checks | see below |
+| 11.0 Mud pumps | SPM of each pump only; everything else comes from the well configuration | displacement, flow rate per pump and in total |
+
+**11.0 Mud pumps.** The pumps are those of Well management → Mud pump configuration, with their type, liner ID,
+rod diameter (duplex), stroke length, volumetric efficiency, maximum SPM and pressure rating; they are shown but
+not edited here. The user enters the SPM of each pump (blank or 0 = not running). Displacement per stroke at 100 %:
+single-acting triplex or quintuplex n · π/4 · D² · S, double-acting duplex 2 · π/4 · S · (2D² − d²); a manufacturer
+displacement in the configuration is used instead when given. Displacement at efficiency = displacement × volumetric
+efficiency; flow rate = SPM × displacement × volumetric efficiency; the total is the sum of the running pumps, and the
+pressure rating shown is the lowest of the running pumps. Example: triplex 6-1/2" × 12" at 96 %: 0.1231 bbl/stk,
+0.1182 bbl/stk at efficiency, 496.5 gpm at 100 SPM. Checks: SPM above the pump's maximum or negative (error), SPM on a
+pump that is not "Available" (warning), no displacement in the configuration (error). Each saved report keeps a copy
+of the pump data it was calculated with; when the configuration changes later, the section says so and "Use the
+current configuration" takes the new data (the SPM entered are kept). A new report starts with no SPM; "Use the SPM of
+report #N" copies the previous report's.
 
 **2.10 Mud properties.** The rows follow the fluid type. All: sample time, source, depth, flowline temperature, mud
 weight and its temperature, funnel viscosity, rheology temperature, 600/300/200/100/6/3 rpm readings, gels, HTHP
@@ -155,29 +174,30 @@ vertical scale, casing shoes and open hole drawn), dimension-wise (diameters to 
   table grids in a picture and reads each cell with tesseract.js (English model `4.0.0_best_int`, shipped with the
   program, no internet needed). Workbooks that report a million formatted rows are read up to the last row with data.
 
-## Database (version 6)
+## Database (version 8)
 
 `casing_master`, `drillstring_master`, `bha` (well_id NULL = BHA Master; status Draft/Approved; source, source file,
 copied_from, import batch), `bha_components` (seq 1 = bit), `report_s2` (one row per report), `report_casing`,
 `report_openhole`, `report_bit` (nozzles JSON, TFA), `report_time`. The upgrade from version 4 runs in one
 transaction; the SI unit profile gets the new quantities. Version 6 adds `report_mud` (one row per report: fluid
-type, salt, densities, model, the checks as JSON in canonical units).
+type, salt, densities, model, the checks as JSON in canonical units). Version 7 adds the actual survey tables;
+version 8 adds `report_pumps` (one row per report: each pump's configuration copy and SPM as JSON).
 
 ## API
 
 | Permission | Methods |
 |---|---|
-| read | `listCasingMaster`, `listDrillStringMaster`, `listBhas`, `getBha`, `getReportS2`, `validateReportS2`, `getReportMud`, `validateReportMud`, `getMudSpec` |
-| edit | `saveCasingMaster`, `setCasingStatus`, `addApiCasingSizes`, `saveDrillStringMaster`, `setDrillStringStatus`, `saveBha`, `copyBha`, `deleteBha`, `saveReportS2`, `saveReportMud` |
+| read | `listCasingMaster`, `listDrillStringMaster`, `listBhas`, `getBha`, `getReportS2`, `validateReportS2`, `getReportMud`, `validateReportMud`, `getMudSpec`, `getReportPumps`, `validateReportPumps` |
+| edit | `saveCasingMaster`, `setCasingStatus`, `addApiCasingSizes`, `saveDrillStringMaster`, `setDrillStringStatus`, `saveBha`, `copyBha`, `deleteBha`, `saveReportS2`, `saveReportMud`, `saveReportPumps` |
 | approve | `approveBha` |
 
 Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well scoped).
 
 ## Tests
 
-- `npm test`: 70 tests pass: hole sections and actual survey in `test/wellpath.test.js`, mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
+- `npm test`: 74 tests pass: mud pumps in `test/reportpumps.test.js`, hole sections and actual survey in `test/wellpath.test.js`, mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
   design export, work string PDF, picture grid) in `test/bhaformats.test.js`; synthetic look-alike data only.
 - `node test/ui/stage2.js [screenshotDir]`: browser run of Casing Master with API sizes, Drill String Master entry
-  in oilfield units, BHA tally import, BHA editor and approval, a BHA picture read by OCR, report sections 2.1 to 2.10 (mud checks in oilfield units, six-check limit, fluid and salt types), adding casing, all six
+  in oilfield units, BHA tally import, BHA editor and approval, a BHA picture read by OCR, report sections 1.0 to 11.0 (numbering and groups, mud checks in oilfield units, six-check limit, fluid and salt types, mud pumps: SPM above the maximum flagged, two pumps at 100 SPM = 992.9 gpm), adding casing, all six
   schematic views, PNG and PDF export (file signatures checked), save. Passes with no browser errors.
 - `npm run test:ui` (Stage 1 workflow) still passes.

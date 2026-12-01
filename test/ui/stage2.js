@@ -1,6 +1,6 @@
 'use strict';
 // End-to-end UI run of Stage 2 in a real browser (Chromium via Playwright), synthetic data only:
-// Casing Master (API sizes) → Drill String Master → BHA tally import → BHA editor → report sections 2.1-2.9
+// Casing Master (API sizes) → Drill String Master → BHA tally import → BHA editor → report sections 1.0 to 11.0
 // → schematic views → PNG and PDF export → validate and save.
 // Usage: node test/ui/stage2.js [screenshotDir]
 const path = require('path');
@@ -102,10 +102,15 @@ async function tally(file) {
   assert.equal(await tabsShown(), false, 'tabs gone after leaving daily reporting');
   // Money is shown in the well's reporting currency.
   db.saveWellCurrency(wellId, { default_currency: 'KWD', reporting_currency: 'KWD', currencies: [] });
+  // Mud pumps of the well configuration (used by 11.0 Mud pumps).
+  const mp1 = db.savePump(wellId, { pump_code: 'MP-01', name: 'Pump 1', manufacturer: 'Synthetic', model: 'T-1600', pump_type: 'Triplex', liner_id_mm: 6.5 * IN, stroke_length_mm: 12 * IN, vol_efficiency: 96, mech_efficiency: 90, max_spm: 120, max_pressure_kpa: 5000 * 6.894757293 });
+  db.savePump(wellId, { pump_code: 'MP-02', name: 'Pump 2', manufacturer: 'Synthetic', model: 'T-1600', pump_type: 'Triplex', liner_id_mm: 6.5 * IN, stroke_length_mm: 12 * IN, vol_efficiency: 96, mech_efficiency: 90, max_spm: 120, max_pressure_kpa: 5000 * 6.894757293 });
   await go('report', { id: r2 });
   assert.match(await page.textContent('#cDaily'), /KWD$/, 'daily cost in the well currency');
   await page.waitForSelector('#s2tabs');
-  assert.equal(await page.$$eval('#s2tabs [data-t]', (b) => b.map((x) => x.dataset.t).join(' ')), '2.1 2.2 2.3 2.4 2.5 2.6 2.7 2.8 2.9 2.10', 'sections 2.1 to 2.10 under the daily report');
+  assert.equal(await page.$$eval('#s2tabs [data-t]', (b) => b.map((x) => x.dataset.t).join(' ')), '2.1 2.2 2.3 2.4 2.5 2.6 2.7 2.8 2.9 2.10 2.11', 'eleven sections under the daily report');
+  assert.equal(await page.$$eval('#s2tabs [data-t] .no', (b) => b.map((x) => x.textContent).join(' ')), '1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0 10.0 11.0', 'numbered 1.0 to 11.0');
+  assert.equal(await page.$$eval('#s2tabs .secnav-group', (g) => g.length), 4, 'grouped');
   await shot('00c-report-kwd');
   step('report tabs: masters open in the report window once a daily report is started; mud properties hidden');
 
@@ -348,6 +353,24 @@ async function tally(file) {
   assert.match(await page.textContent('#mudModels tr.sel-model'), /Herschel-Bulkley/);
   noErrors('mud properties');
 
+  // 11.0 Mud pumps: pumps from the well configuration, SPM entered, flow rate calculated.
+  await page.click('#s2tabs [data-t="2.11"]');
+  await page.waitForSelector('#puT');
+  assert.equal(await page.$$eval('#puT tbody tr', (t) => t.length), 2, 'both configured pumps');
+  assert.match(await page.textContent('#puT tbody tr'), /0\.1182/, 'displacement at 96 % in bbl/stk');
+  await page.fill('#puT [data-spm="0"]', '130');
+  await page.waitForTimeout(500);
+  assert.ok(await page.$('#s2tabs [data-t="2.11"] .badge.bad'), 'SPM above the maximum is flagged');
+  await page.fill('#puT [data-spm="0"]', '100');
+  await page.fill('#puT [data-spm="1"]', '100');
+  await page.waitForTimeout(500);
+  assert.equal(await page.$('#s2tabs [data-t="2.11"] .badge.bad'), null);
+  assert.match(await page.textContent('#puT [data-pt="flow"]'), /^992\.9$/, 'total flow of two pumps at 100 SPM');
+  assert.match(await page.textContent('#puKpis'), /2\s*of 2/);
+  await shot('10c-mud-pumps');
+  step('mud pumps: two pumps from the well configuration, SPM entered, flow rate calculated');
+  noErrors('mud pumps');
+
   // One Save button saves the header and every section.
   await page.click('#save');
   await page.waitForTimeout(900);
@@ -357,9 +380,11 @@ async function tally(file) {
   assert.equal(mud.saved, true); assert.equal(mud.checks.length, 2); assert.equal(mud.rheo_model, 'hb');
   assert.ok(Math.abs(mud.checks[0].mw - 12 * 119.826427) < 1e-6, 'mud weight stored in kg/m3');
   assert.equal(mud.check.calc[0].pv, 21);
-  await page.waitForSelector('#s2tabs .on[data-t="2.10"]');
+  await page.waitForSelector('#s2tabs .on[data-t="2.11"]', { state: 'attached' });
   await shot('09-saved');
   if (shots) { await page.setViewportSize({ width: 1440, height: 4200 }); await page.waitForTimeout(300); await page.screenshot({ path: path.join(shots, '09b-report-full.png') }); await page.setViewportSize({ width: 1440, height: 900 }); }
+  const pumpsSaved = db.getReportPumps(r2);
+  assert.equal(pumpsSaved.saved, true); assert.equal(pumpsSaved.pumps.find((p) => p.pump_id === mp1).spm, 100);
   step(`saved: ${saved.casing.length} casing string(s), BHA ${saved.s2.bha_id}, ${mud.checks.length} mud checks`);
   noErrors('save');
 

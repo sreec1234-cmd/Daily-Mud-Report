@@ -200,3 +200,49 @@ tr.row-warn td { background: color-mix(in srgb, #d99a00 14%, transparent); }
 .tabs.reptabs { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 4px 6px; margin-bottom: 14px; position: sticky; top: 0; z-index: 5; }
 .tabs.reptabs button { border-radius: 7px; border-bottom: 0; padding: 7px 12px; }
 .tabs.reptabs button.on { background: var(--accent); color: #fff; }
+
+/* Daily report sections 1.0 to 11.0: grouped navigator on the left, section on the right. */
+.secnav-wrap { display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 18px; align-items: start; }
+.secnav { position: sticky; top: 56px; display: flex; flex-direction: column; gap: 2px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); box-shadow: var(--shadow); }
+.secnav-group { font-size: 10.5px; font-weight: 650; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 10px 8px 4px; }
+.secnav-group:first-child { padding-top: 2px; }
+.secnav button { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: none; border: 0; border-radius: 7px; padding: 7px 8px; font: inherit; color: var(--ink); cursor: pointer; }
+.secnav button:hover { background: var(--hover); }
+.secnav button .no { flex: none; min-width: 34px; text-align: center; font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums; padding: 2px 0; border-radius: 5px; background: var(--group, var(--hover)); color: var(--muted); }
+.secnav button .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.secnav button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
+.secnav button.on .no { background: var(--accent); color: #fff; }
+.secnav .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.secnav .dot.warn { background: var(--warn); }
+.secmain { min-width: 0; }
+.sec-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; padding-bottom: 10px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
+.sec-head .sec-no { font-size: 13px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+.sec-head h2 { margin: 0; font-size: 16px; text-transform: none; letter-spacing: 0; color: var(--ink); font-weight: 650; }
+.sec-head .sec-sub { font-size: 12px; }
+@media (max-width: 1100px) {
+  .secnav-wrap { grid-template-columns: 1fr; }
+  .secnav { position: static; flex-direction: row; flex-wrap: nowrap; overflow-x: auto; }
+  .secnav-group { display: none; }
+  .secnav button { width: auto; flex: none; }
+}
+
+/* 11.0 Mud pumps */
+.pump-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.pump-kpis .kpi .v small { font-size: 12px; font-weight: 500; color: var(--muted); }
+.pump-table th { white-space: normal; vertical-align: bottom; line-height: 1.3; }
+.pump-table .nowrap { white-space: nowrap; }
+.pump-table td.pump-name { min-width: 150px; }
+.pump-table td { vertical-align: middle; }
+.pump-table td.ro { color: var(--muted); background: var(--group, var(--hover)); }
+.pump-table td.calc { background: var(--calc); font-variant-numeric: tabular-nums; }
+.pump-table td.flow { font-weight: 650; color: var(--ink); }
+.pump-table .spm-h, .pump-table td.spm-c { background: var(--accent-soft); }
+.pump-table td.spm-c input { width: 84px; text-align: right; font-weight: 600; }
+.pump-table tr.running td:first-child { box-shadow: inset 3px 0 0 var(--ok); }
+.pump-table tr.err td.spm-c input { border-color: var(--danger); outline: 1px solid var(--danger); }
+.pump-table tfoot td { border-top: 2px solid var(--line); font-weight: 600; background: var(--panel); }
+.pump-table .small { font-size: 11px; }
+.pump-table .util { white-space: nowrap; display: flex; align-items: center; gap: 6px; justify-content: flex-end; font-size: 11px; color: var(--muted); margin-top: 3px; }
+.pump-table .util .bar { display: inline-block; width: 44px; height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.pump-table .util .bar span { display: block; height: 100%; background: var(--ok); }
+.pump-table .util .bar span.over { background: var(--danger); }

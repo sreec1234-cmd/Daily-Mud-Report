@@ -1,4 +1,5 @@
 'use strict';
+const { sectionName } = require('./sections');
 // Daily report section 2.10: mud properties. Up to six checks per report, the fluid type (OBM, SBM, WBM), the salt
 // of the water phase and the solids densities. Values are canonical; calculations come from services/mudcalc.js.
 const { isBlank, num, str } = require('../stage1/core');
@@ -105,7 +106,7 @@ const methods = {
     const v = clean(m);
     const spec = this._mudSpec(report, m.interval_id, m.md_m);
     const res = MudCalc.evaluate(v, spec && spec.limits);
-    if (strict && res.errors.length) throw new Error(`Correct these before saving: ${res.errors.map((e) => `[${e.section}] ${e.message}`).join(' ')}`);
+    if (strict && res.errors.length) throw new Error(`Correct these before saving: ${res.errors.map((e) => `[${sectionName(e.section)}] ${e.message}`).join(' ')}`);
     return this._tx(() => {
       this._run(`INSERT INTO report_mud(report_id, fluid_type, salt_type, base_sg, lgs_sg, hgs_sg, rheo_model, checks_json, updated_at, updated_by)
         VALUES (?,?,?,?,?,?,?,?, datetime('now','localtime'), ?)

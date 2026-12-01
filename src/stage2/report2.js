@@ -1,4 +1,5 @@
 'use strict';
+const { sectionName } = require('./sections');
 // Stage 2 sections of a daily mud report:
 // 2.1 well information, 2.2 cased hole, 2.3 open hole, 2.4 bit, 2.5-2.7 drill string / BHA, 2.8 drilling parameters,
 // 2.9 time distribution. All values canonical (m, mm, kg/m, kN, m/hr, mm²).
@@ -192,7 +193,7 @@ const methods = {
   saveReportS2(reportId, p, { strict = false } = {}) {
     const ctx = this._s2ctx(reportId, p);
     const res = evaluate(p, ctx);
-    if (strict && res.errors.length) throw new Error(`Correct these before saving: ${res.errors.map((e) => `[${e.section}] ${e.message}`).join(' ')}`);
+    if (strict && res.errors.length) throw new Error(`Correct these before saving: ${res.errors.map((e) => `[${sectionName(e.section)}] ${e.message}`).join(' ')}`);
     return this._tx(() => {
       const vals = Object.fromEntries(S2_COLS.map((k) => [k, TEXT.has(k) ? str(p[k]) : ['engineer1_id', 'engineer2_id', 'interval_id', 'bha_id'].includes(k) ? (p[k] ? Number(p[k]) : null) : num(p[k])]));
       vals.drilling_hours = (p.time || []).length ? res.calc.drilling_hours : num(p.drilling_hours);

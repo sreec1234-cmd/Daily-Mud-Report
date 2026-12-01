@@ -345,7 +345,7 @@ async function viewReport({ id, wellId, tab }) {
           <button class="btn sm" id="addHole" type="button" title="Add a section, for example a sidetrack">+ Add</button></div>
           <div class="hint" id="secHint">${autoSection ? `Filled in from the hole sections by the report MD${report.md !== null && report.md !== undefined ? ` (${esc(fmt(report.md, 0))} ${esc(s.depth_unit)})` : ''}. Save to keep it.` : holeSecs.length ? '' : 'No hole sections yet: import the drilling programme or add one.'}</div></div>
         ${field('Mud type', 'mud_type', report.mud_type, { list: 'mudTypes' })}
-        <!-- Saved reports: MD, TVD, engineer and activity are entered in 2.1 Well information. -->
+        <!-- Saved reports: MD, TVD, engineer and activity are entered in 1.0 Well information. -->
         <div ${report.id ? 'class="hidden"' : 'style="display:contents"'}>
         ${field(`MD (${s.depth_unit})`, 'md', report.md, { type: 'number' })}
         ${field(`TVD (${s.depth_unit})`, 'tvd', report.tvd, { type: 'number' })}
@@ -356,7 +356,7 @@ async function viewReport({ id, wellId, tab }) {
       <datalist id="mudTypes">${['WBM', 'KCl polymer', 'Salt saturated polymer', 'Spud mud', 'OBM', 'Low solids non-dispersed'].map((m) => `<option value="${m}">`).join('')}</datalist>
     </div>
 
-    <div class="panel" id="secs">${report.id ? '<div class="muted">Loading sections 2.1 to 2.10…</div>' : '<div class="notice">Save the report header first: sections 2.1 to 2.10 (well information, casing, open hole, bit, drill string, BHA, drilling parameters, time distribution and mud properties) open as soon as the report is saved.</div>'}</div>
+    <div class="panel" id="secs">${report.id ? '<div class="muted">Loading report sections…</div>' : '<div class="notice">Save the report header first: sections 1.0 to 11.0 (well information, casing, open hole, bit, drill string, BHA, drilling parameters, time distribution, mud properties and mud pumps) open as soon as the report is saved.</div>'}</div>
 
     <div class="panel hidden" id="vol"><!-- Volumes are not entered on this screen; data of older reports is kept as it is. -->
       <h2>Volumes (${esc(s.volume_unit)})</h2>

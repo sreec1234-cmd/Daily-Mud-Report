@@ -52,6 +52,10 @@ function migrateV7(mdb) {
   mdb.db.exec(require('../stage2/wellpath').V7_SQL);
 }
 
+function migrateV8(mdb) {
+  mdb.db.exec(require('../stage2/reportpumps').V8_SQL);
+}
+
 function migrateV4(mdb) {
   mdb.db.exec(V4_SQL);
 }
@@ -388,4 +392,4 @@ const CORE_PERMS = {
   listUsers: 'admin', listRoles: 'read', saveUser: 'admin', changeOwnPassword: 'read', auditLog: 'read',
 };
 
-module.exports = { revisioned, migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, migrateV7, coreMethods, CORE_PERMS, hashPassword, isBlank, num, str, nowIso, MODULES, ROLE_RANK, PERM_RANK };
+module.exports = { revisioned, migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, migrateV7, migrateV8, coreMethods, CORE_PERMS, hashPassword, isBlank, num, str, nowIso, MODULES, ROLE_RANK, PERM_RANK };
