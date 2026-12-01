@@ -3,7 +3,7 @@
 const { coreMethods, CORE_PERMS } = require('./core');
 
 const MODULE_FILES = ['wells', 'validation', 'settings', 'products', 'imports', 'obm', 'programme', 'mudprog', 'survey', 'pits', 'pumps', 'solids', 'formations', 'engineers', 'integration',
-  '../stage2/casing', '../stage2/drillstring', '../stage2/report2', '../stage2/mud', '../stage2/wellpath', '../stage2/reportpumps'];
+  '../stage2/casing', '../stage2/drillstring', '../stage2/report2', '../stage2/mud', '../stage2/wellpath', '../stage2/reportpumps', '../stage2/reportsolids'];
 
 // Permissions for the daily-report methods that existed before Stage 1.
 const LEGACY_PERMS = {

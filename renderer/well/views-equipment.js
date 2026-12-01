@@ -252,7 +252,7 @@ function shakerDialog(s, data, reload) {
 }
 function equipDialog(e, data, reload) {
   const o = data.options;
-  openModal({
+  const m = openModal({
     title: e.id ? `${e.equip_code} · ${e.name}` : `New ${e.category ? e.category.toLowerCase() : 'equipment'}`, size: 'medium',
     body: `<div class="formrow" id="ef">${fields([
       { k: 'category', label: 'Category', type: 'select', options: o.categories, req: true }, { k: 'equip_code', label: 'Equipment ID', help: 'Left blank, it is assigned automatically.' },
@@ -260,9 +260,30 @@ function equipDialog(e, data, reload) {
       { k: 'units', label: 'Number of units', type: 'number' }, { k: 'rated_capacity_m3min', label: 'Rated capacity per unit', type: 'number', q: 'flow_rate' },
       { k: 'operating_params', label: 'Operating parameters', cls: 'wide', help: 'For example cone size, bowl speed, G-force.' },
       { k: 'status', label: 'Status', type: 'select', options: o.statuses, req: true }, { k: 'remarks', label: 'Remarks', type: 'textarea', cls: 'full' },
-    ], { status: 'Active', units: 1, ...e })}</div>`,
-    buttons: [{ label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (mm) => { await call('saveSolidsEquipment', S1.wellId, { ...readFields($('#ef', mm.body)), id: e.id || null, row_version: e.row_version }); toast('Equipment saved'); reload(); } }],
+    ], { status: 'Active', units: 1, ...e })}</div>
+    <div id="mcScr"><h2 style="margin-top:12px">Screens</h2><p class="hint" style="margin-top:0">The mud cleaner's screen deck: screens are kept like a shaker's and shown on the daily report (12.0 Solids control equipment).</p>
+      <div class="formrow" id="mcf">${fields([
+    { k: 'number_of_screens', label: 'Number of screens', type: 'number' }, { k: 'screen_type', label: 'Screen type', type: 'select', options: o.screenTypes },
+  ], { number_of_screens: e.id ? e.number_of_screens : 2, screen_type: e.screen_type })}</div>
+      <table class="edit compact" id="scr"><thead><tr><th>Deck</th><th>Mesh</th><th>API number</th><th class="num">${uh('Opening', 'screen_opening')}</th><th>Screen type</th></tr></thead><tbody></tbody></table></div>`,
+    buttons: [{ label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (mm) => {
+      const v = readFields($('#ef', mm.body));
+      if ((o.screened || []).includes(v.category)) { Object.assign(v, readFields($('#mcf', mm.body))); v.screens = $$('#scr tbody tr', mm.body).map((tr) => readFields(tr)); }
+      await call('saveSolidsEquipment', S1.wellId, { ...v, id: e.id || null, row_version: e.row_version }); toast('Equipment saved'); reload();
+    } }],
   });
+  // Screens only for a mud cleaner; the deck rows follow the number of screens, as for a shaker.
+  const body = $('#scr tbody', m.body);
+  const draw = () => {
+    const want = Math.max(0, Math.min(12, Math.floor(Number($('#mcf [data-k="number_of_screens"]', m.body).value) || 0)));
+    const rows = $$('tr', body);
+    for (let i = rows.length; i < want; i++) body.insertAdjacentHTML('beforeend', screenRow({ ...((e.screens || [])[i] || {}), position: i + 1 }, o.screenTypes));
+    rows.slice(want).forEach((tr) => tr.parentNode.removeChild(tr));
+  };
+  const show = () => { $('#mcScr', m.body).style.display = (o.screened || []).includes($('#ef [data-k="category"]', m.body).value) ? '' : 'none'; };
+  draw(); show();
+  $('#mcf [data-k="number_of_screens"]', m.body).addEventListener('input', draw);
+  $('#ef [data-k="category"]', m.body).addEventListener('change', show);
 }
 
 s1view('s1-solids', async () => {
@@ -288,7 +309,9 @@ s1view('s1-solids', async () => {
       ${dataTable([
     { k: 'category', label: 'Category' }, { k: 'equip_code', label: 'ID', fmt: (r) => `<b>${esc(r.equip_code)}</b>` }, { k: 'name', label: 'Name' }, { k: 'equipment_type', label: 'Type' },
     { k: 'mm', label: 'Manufacturer / model', fmt: (r) => esc([r.manufacturer, r.model].filter(Boolean).join(' ')) }, { k: 'units', label: 'Units', num: true },
-    { k: 'rated_capacity_m3min', label: 'Capacity per unit', q: 'flow_rate' }, { k: 'operating_params', label: 'Operating parameters' }, { k: 'status', label: 'Status', fmt: (r) => pill(r.status) },
+    { k: 'rated_capacity_m3min', label: 'Capacity per unit', q: 'flow_rate' },
+    { k: 'screens', label: 'Screens (mesh / API)', fmt: (r) => esc((r.screens || []).length ? r.screens.map((x) => x.api_number ? `API ${x.api_number}` : x.mesh || '–').join(', ') : '') },
+    { k: 'operating_params', label: 'Operating parameters' }, { k: 'status', label: 'Status', fmt: (r) => pill(r.status) },
   ], data.equipment, { empty: 'No mud cleaners, desanders, desilters, degassers, centrifuges or mud coolers yet.', tools: can('edit') ? (r) => `<button class="btn sm" data-eeq="${r.id}">Edit</button><button class="btn sm" data-deq="${r.id}">Duplicate</button><button class="btn sm danger" data-xeq="${r.id}">Delete</button>` : null })}</div>`;
   const sh = (id) => data.shakers.find((s) => s.id === Number(id));
   const eqp = (id) => data.equipment.find((s) => s.id === Number(id));

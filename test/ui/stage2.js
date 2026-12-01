@@ -1,6 +1,6 @@
 'use strict';
 // End-to-end UI run of Stage 2 in a real browser (Chromium via Playwright), synthetic data only:
-// Casing Master (API sizes) → Drill String Master → BHA tally import → BHA editor → report sections 1.0 to 11.0
+// Casing Master (API sizes) → Drill String Master → BHA tally import → BHA editor → report sections 1.0 to 12.0
 // → schematic views → PNG and PDF export → validate and save.
 // Usage: node test/ui/stage2.js [screenshotDir]
 const path = require('path');
@@ -104,13 +104,18 @@ async function tally(file) {
   db.saveWellCurrency(wellId, { default_currency: 'KWD', reporting_currency: 'KWD', currencies: [] });
   // Mud pumps of the well configuration (used by 11.0 Mud pumps).
   const mp1 = db.savePump(wellId, { pump_code: 'MP-01', name: 'Pump 1', manufacturer: 'Synthetic', model: 'T-1600', pump_type: 'Triplex', liner_id_mm: 6.5 * IN, stroke_length_mm: 12 * IN, vol_efficiency: 96, mech_efficiency: 90, max_spm: 120, max_pressure_kpa: 5000 * 6.894757293 });
+  // Solids control equipment of the well configuration (used by 12.0).
+  db.saveShaker(wellId, { shaker_code: 'SHK-1', name: 'Shaker 1', manufacturer: 'Synthetic', model: 'S-4', number_of_screens: 4, rated_capacity_m3min: 600 * 0.003785411784, screens: [{ mesh: '120' }, { mesh: '120' }, { mesh: '80' }, { mesh: '80' }] });
+  db.saveShaker(wellId, { shaker_code: 'SHK-2', name: 'Shaker 2', manufacturer: 'Synthetic', model: 'S-4', number_of_screens: 4, rated_capacity_m3min: 600 * 0.003785411784, screens: [{ mesh: '140' }, { mesh: '140' }, { mesh: '120' }, { mesh: '120' }] });
+  const mcId = db.saveSolidsEquipment(wellId, { category: 'Mud Cleaner', name: 'Mud cleaner 1', number_of_screens: 2, screen_type: 'Flat', screens: [{ mesh: '200' }, { mesh: '200' }] });
+  db.saveSolidsEquipment(wellId, { category: 'Centrifuge', name: 'HS centrifuge', equipment_type: 'Decanting' });
   db.savePump(wellId, { pump_code: 'MP-02', name: 'Pump 2', manufacturer: 'Synthetic', model: 'T-1600', pump_type: 'Triplex', liner_id_mm: 6.5 * IN, stroke_length_mm: 12 * IN, vol_efficiency: 96, mech_efficiency: 90, max_spm: 120, max_pressure_kpa: 5000 * 6.894757293 });
   await go('report', { id: r2 });
   assert.match(await page.textContent('#cDaily'), /KWD$/, 'daily cost in the well currency');
   await page.waitForSelector('#s2tabs');
-  assert.equal(await page.$$eval('#s2tabs [data-t]', (b) => b.map((x) => x.dataset.t).join(' ')), '2.1 2.2 2.3 2.4 2.5 2.6 2.7 2.8 2.9 2.10 2.11', 'eleven sections under the daily report');
-  assert.equal(await page.$$eval('#s2tabs [data-t] .no', (b) => b.map((x) => x.textContent).join(' ')), '1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0 10.0 11.0', 'numbered 1.0 to 11.0');
-  assert.equal(await page.$$eval('#s2tabs .secnav-group', (g) => g.length), 4, 'grouped');
+  assert.equal(await page.$$eval('#s2tabs [data-t]', (b) => b.map((x) => x.dataset.t).join(' ')), '2.1 2.2 2.3 2.4 2.5 2.6 2.7 2.8 2.9 2.10 2.11 2.12', 'twelve sections under the daily report');
+  assert.equal(await page.$$eval('#s2tabs [data-t] .no', (b) => b.map((x) => x.textContent).join(' ')), '1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0 10.0 11.0 12.0', 'numbered 1.0 to 12.0');
+  assert.equal(await page.$$eval('#s2tabs .secnav-group', (g) => g.length), 5, 'grouped');
   await shot('00c-report-kwd');
   step('report tabs: masters open in the report window once a daily report is started; mud properties hidden');
 
@@ -371,6 +376,30 @@ async function tally(file) {
   step('mud pumps: two pumps from the well configuration, SPM entered, flow rate calculated');
   noErrors('mud pumps');
 
+  // 12.0 Solids control equipment: equipment from the well configuration, screens, hours, densities.
+  await page.click('#s2tabs [data-t="2.12"]');
+  await page.waitForSelector('#soSh');
+  assert.equal(await page.$$eval('#soSh tbody tr', (t) => t.length), 2, 'both shakers');
+  assert.equal(await page.inputValue('#soSh [data-sg="shakers"][data-si="0"][data-sd="0"]'), '120', 'screens from the configuration');
+  assert.match(await page.textContent('#soEq'), /Mud cleaner 1/);
+  assert.equal(await page.inputValue('#soEq [data-sg="equipment"][data-sd="1"]'), '200', 'mud cleaner screens');
+  await page.fill('#soSh [data-ui="0"][data-uk="hours"]', '24');
+  await page.fill('#soSh [data-sg="shakers"][data-si="0"][data-sd="0"]', '140');
+  await page.waitForTimeout(500);
+  assert.match(await page.textContent('#soKpis'), /165 %/, '992.9 gpm over one 600 gpm shaker');
+  assert.ok(await page.$('#s2tabs [data-t="2.12"] .dot.warn'), 'overloaded shaker warned');
+  await page.fill('#soSh [data-ui="1"][data-uk="hours"]', '24');
+  const cfRow = await page.$('#soEq tr:has-text("HS centrifuge")');
+  await (await cfRow.$('[data-uk="hours"]')).fill('10');
+  await (await cfRow.$('[data-uk="uf_kgm3"]')).fill('16.5');
+  await (await cfRow.$('[data-uk="of_kgm3"]')).fill('9.5');
+  await page.waitForTimeout(500);
+  assert.match(await page.textContent('#soKpis'), /83 %/, 'two shakers');
+  assert.match(await (await cfRow.$("[data-dd]")).textContent(), /^7(\.0+)?$/, "UF − OF in ppg");
+  await shot('10d-solids-control');
+  step('solids control: shakers and mud cleaner screens from the configuration, hours, load and densities');
+  noErrors('solids control');
+
   // One Save button saves the header and every section.
   await page.click('#save');
   await page.waitForTimeout(900);
@@ -380,9 +409,12 @@ async function tally(file) {
   assert.equal(mud.saved, true); assert.equal(mud.checks.length, 2); assert.equal(mud.rheo_model, 'hb');
   assert.ok(Math.abs(mud.checks[0].mw - 12 * 119.826427) < 1e-6, 'mud weight stored in kg/m3');
   assert.equal(mud.check.calc[0].pv, 21);
-  await page.waitForSelector('#s2tabs .on[data-t="2.11"]', { state: 'attached' });
+  await page.waitForSelector('#s2tabs .on[data-t="2.12"]', { state: 'attached' });
   await shot('09-saved');
   if (shots) { await page.setViewportSize({ width: 1440, height: 4200 }); await page.waitForTimeout(300); await page.screenshot({ path: path.join(shots, '09b-report-full.png') }); await page.setViewportSize({ width: 1440, height: 900 }); }
+  const solSaved = db.getReportSolids(r2);
+  assert.equal(solSaved.saved, true); assert.equal(solSaved.shakers[0].screens[0].mesh, '140'); assert.equal(solSaved.shakers[0].hours, 24);
+  assert.ok(Math.abs(solSaved.equipment.find((e) => e.category === 'Centrifuge').uf_kgm3 - 16.5 * 119.826427) < 1e-6, 'density stored in kg/m3');
   const pumpsSaved = db.getReportPumps(r2);
   assert.equal(pumpsSaved.saved, true); assert.equal(pumpsSaved.pumps.find((p) => p.pump_id === mp1).spm, 100);
   step(`saved: ${saved.casing.length} casing string(s), BHA ${saved.s2.bha_id}, ${mud.checks.length} mud checks`);
@@ -409,6 +441,25 @@ async function tally(file) {
   await shot('11-actual-survey');
   step('actual survey: 4 stations compared with the plan, deviation flagged against the tolerance');
   noErrors('actual survey');
+
+  // Mud cleaner screens in Well management → Solids control equipment.
+  await go('s1-solids');
+  await page.waitForSelector('[data-eeq]');
+  await page.click(`[data-eeq="${mcId}"]`);
+  await page.waitForSelector('.modal #mcScr');
+  assert.equal(await page.$$eval('.modal #scr tbody tr', (t) => t.length), 2, 'mud cleaner screen decks');
+  await page.fill('.modal #mcf [data-k="number_of_screens"]', '3');
+  assert.equal(await page.$$eval('.modal #scr tbody tr', (t) => t.length), 3);
+  await page.fill('.modal #scr tbody tr:nth-child(3) [data-k="mesh"]', '250');
+  await shot('12-mud-cleaner-screens');
+  await page.click('.modal button.primary');
+  await page.waitForTimeout(600);
+  assert.deepEqual(db.listSolids(wellId).equipment.find((e) => e.id === mcId).screens.map((x) => x.mesh), ['200', '200', '250']);
+  await page.click('[data-eeq]:not([data-eeq="' + mcId + '"])');
+  await page.waitForSelector('.modal #mcScr', { state: 'attached' });
+  assert.equal(await page.$eval('.modal #mcScr', (el) => el.style.display), 'none', 'no screens for a centrifuge');
+  step('mud cleaner: screens edited like a shaker; none for other equipment');
+  noErrors('mud cleaner screens');
 
   console.log('Stage 2 UI run passed');
   await require('../../src/services/ocr').stopOcr();

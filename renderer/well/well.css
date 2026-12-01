@@ -246,3 +246,19 @@ tr.row-warn td { background: color-mix(in srgb, #d99a00 14%, transparent); }
 .pump-table .util .bar { display: inline-block; width: 44px; height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .pump-table .util .bar span { display: block; height: 100%; background: var(--ok); }
 .pump-table .util .bar span.over { background: var(--danger); }
+
+/* 12.0 Solids control equipment */
+.solids-table td { vertical-align: middle; }
+.solids-table td.unit { min-width: 160px; }
+.solids-table th.scr { text-align: center; }
+.solids-table th .u, .solids-table th.scr .u { font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--muted); }
+.solids-table td.scr input { width: 62px; text-align: center; }
+.solids-table td.scrs input { width: 58px; text-align: center; margin-right: 4px; }
+.solids-table td.na { background: repeating-linear-gradient(135deg, transparent 0 6px, var(--group) 6px 7px); }
+.solids-table td.ro { color: var(--muted); background: var(--group); }
+.solids-table td.in input { width: 84px; text-align: right; }
+.solids-table td.calc { background: var(--calc); font-variant-numeric: tabular-nums; font-weight: 600; }
+.solids-table .small { font-size: 11px; }
+.kpi .v.bad { color: var(--danger); }
+.solids-table td.scrs { white-space: nowrap; }
+.secnav button .nm { white-space: normal; line-height: 1.25; }

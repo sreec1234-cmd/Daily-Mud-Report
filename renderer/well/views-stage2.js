@@ -231,9 +231,9 @@ s1view('s2-bha', async (o = {}) => {
 const S2_TABS = [
   ['2.1', '1.0', 'Well information'], ['2.2', '2.0', 'Cased hole'], ['2.3', '3.0', 'Open hole'], ['2.4', '4.0', 'Bit information'], ['2.5', '5.0', 'Drill string'],
   ['2.6', '6.0', 'BHA import'], ['2.7', '7.0', 'BHA visualization'], ['2.8', '8.0', 'Drilling parameters'], ['2.9', '9.0', 'Time distribution'],
-  ['2.10', '10.0', 'Mud properties'], ['2.11', '11.0', 'Mud pumps'],
+  ['2.10', '10.0', 'Mud properties'], ['2.11', '11.0', 'Mud pumps'], ['2.12', '12.0', 'Solids control equipment'],
 ];
-const S2_GROUPS = [['Well and hole', ['2.1', '2.2', '2.3', '2.4']], ['Drill string and BHA', ['2.5', '2.6', '2.7']], ['Operations', ['2.8', '2.9']], ['Fluids and circulation', ['2.10', '2.11']]];
+const S2_GROUPS = [['Well and hole', ['2.1', '2.2', '2.3', '2.4']], ['Drill string and BHA', ['2.5', '2.6', '2.7']], ['Operations', ['2.8', '2.9']], ['Fluids and circulation', ['2.10', '2.11']], ['Solids control', ['2.12']]];
 const secNo = (k) => (S2_TABS.find((t) => t[0] === k) || [k, k])[1];
 const secName = (k) => { const t = S2_TABS.find((x) => x[0] === k); return t ? `${t[1]} ${t[2]}` : k; };
 const secHead = (k, extra = '') => { const t = S2_TABS.find((x) => x[0] === k); return `<div class="sec-head"><span class="sec-no">${esc(t[1])}</span><h2>${esc(t[2])}</h2>${extra}</div>`; };
@@ -244,7 +244,7 @@ s1view('s2-report', async (o = {}) => { if (o.id) go('report', { id: o.id, tab: 
 // Sections 1.0 to 11.0 of a saved daily report, drawn inside the Daily report window (host).
 // o: { id, tab, onDirty }. Returns { save(strict), validate(), tab(), dirty() }.
 async function mountReportSections(host, o) {
-  const [data, mud0, pu0] = await Promise.all([call('getReportS2', o.id), call('getReportMud', o.id), call('getReportPumps', o.id)]);
+  const [data, mud0, pu0, so0] = await Promise.all([call('getReportS2', o.id), call('getReportMud', o.id), call('getReportPumps', o.id), call('getReportSolids', o.id)]);
   await loadUnits(data.report.well_id);
   const L = data.lookups;
   // Working copy of every section.
@@ -265,10 +265,15 @@ async function mountReportSections(host, o) {
   // Mud pumps: the pumps of the well configuration; only the SPM is entered.
   const pu = { ...pu0, pumps: pu0.pumps.map((p) => ({ ...p })), refresh: false };
   let pumpCheck = pu0.check;
+  // Solids control: equipment from the well configuration; screens, hours, oil on cuttings and densities entered.
+  const so = { ...so0, shakers: so0.shakers.map((u) => ({ ...u, screens: (u.screens || []).map((x) => ({ ...x })) })), equipment: so0.equipment.map((u) => ({ ...u, screens: (u.screens || []).map((x) => ({ ...x })) })), fromConfig: false };
+  let solidsCheck = so0.check;
   let dirty = false;
   const payload = () => ({ ...st.s2, casing: st.casing, openhole: st.openhole, bit: st.bit, time: st.time.filter((t) => t.to_time || t.hours || t.category || t.description) });
   const mudPayload = () => ({ ...md, checks: md.checks, interval_id: st.s2.interval_id, md_m: st.s2.md_m });
   const pumpPayload = () => pu.pumps.map((p) => ({ pump_id: p.pump_id, spm: p.spm }));
+  const solidsPayload = () => ({ fromConfig: so.fromConfig, shakers: so.shakers, equipment: so.equipment });
+  const flowNow = () => (pumpCheck && pumpCheck.totals ? pumpCheck.totals.flow_m3min : null);
   host.innerHTML = `<div class="toolbar" style="margin-bottom:6px"><h2 style="margin:0">Report sections</h2><span class="spacer"></span>
       <button class="btn" id="val">Validate</button>${can('edit') ? '<button class="btn primary" id="svv">Validate & save</button>' : ''}</div>
     ${data.carried ? `<div class="notice">Started from report #${esc(data.prev.report_no)}: casing, open hole, bit, BHA and people are carried forward. Check them and save.</div>` : ''}
@@ -279,7 +284,7 @@ async function mountReportSections(host, o) {
       <div class="secmain"><div id="s2body"></div><h3>Checks</h3><div id="s2check"></div></div>
     </div>`;
   const markDirty = () => { dirty = true; if (o.onDirty) o.onDirty(); };
-  const allChecks = () => ({ errors: [...check.errors, ...mudCheck.errors, ...pumpCheck.errors], warnings: [...check.warnings, ...mudCheck.warnings, ...pumpCheck.warnings] });
+  const allChecks = () => ({ errors: [...check.errors, ...mudCheck.errors, ...pumpCheck.errors, ...solidsCheck.errors], warnings: [...check.warnings, ...mudCheck.warnings, ...pumpCheck.warnings, ...solidsCheck.warnings] });
   const showCheck = () => {
     const a = allChecks();
     const items = [...a.errors.map((e) => ({ severity: 'error', message: `[${secName(e.section)}] ${e.message}` })), ...a.warnings.map((e) => ({ severity: 'warning', message: `[${secName(e.section)}] ${e.message}` }))];
@@ -540,10 +545,30 @@ async function mountReportSections(host, o) {
       },
     });
   };
+  const revalSolids = async () => { try { solidsCheck = await call('validateReportSolids', o.id, solidsPayload(), { flowM3min: flowNow() }); } catch (e) { /* shown */ } showCheck(); };
+  tabs['2.12'] = async () => {
+    renderCalc = () => {};
+    await revalSolids();
+    solidsTab(body, so, {
+      getCheck: () => solidsCheck,
+      changed: async () => { markDirty(); await revalSolids(); solidsRefresh(body, so, solidsCheck); },
+      refresh: async () => {
+        const fresh = await call('getReportSolids', o.id, { fromConfig: true });
+        const keep = (list, id) => new Map(list.map((u) => [u[id], u]));
+        const ks = keep(so.shakers, 'shaker_id'); const ke = keep(so.equipment, 'equip_id');
+        const carry = (u, old) => (old ? { ...u, hours: old.hours, ooc_pct: old.ooc_pct, uf_kgm3: old.uf_kgm3, of_kgm3: old.of_kgm3, screens: old.screens && old.screens.length ? old.screens : u.screens } : u);
+        so.shakers = fresh.shakers.map((u) => carry(u, ks.get(u.shaker_id)));
+        so.equipment = fresh.equipment.map((u) => carry(u, ke.get(u.equip_id)));
+        so.fromConfig = true; so.config_changed = false;
+        markDirty(); await tabs['2.12']();
+      },
+    });
+  };
   const openTab = async (t) => { tab = t; showCheck(); await tabs[t](); renderCalc(); };
   $$('#s2tabs [data-t]').forEach((b) => { b.onclick = () => openTab(b.dataset.t); });
   const validate = async () => {
     [check, mudCheck, pumpCheck] = await Promise.all([call('validateReportS2', o.id, payload()), call('validateReportMud', o.id, mudPayload()), call('validateReportPumps', o.id, pumpPayload(), { fromConfig: pu.refresh })]);
+    solidsCheck = await call('validateReportSolids', o.id, solidsPayload(), { flowM3min: flowNow() });
     showCheck(); renderCalc();
     return allChecks().errors.length;
   };
@@ -554,7 +579,9 @@ async function mountReportSections(host, o) {
     const m = await call('saveReportMud', o.id, mudPayload(), { strict });
     const p = await call('saveReportPumps', o.id, pumpPayload(), { strict, refresh: pu.refresh });
     pu.refresh = false; pu.saved = true;
-    check = r; mudCheck = m; pumpCheck = p; dirty = false; showCheck();
+    const sv = await call('saveReportSolids', o.id, solidsPayload(), { strict, flowM3min: p.totals.flow_m3min });
+    so.fromConfig = false; so.saved = true;
+    check = r; mudCheck = m; pumpCheck = p; solidsCheck = sv; dirty = false; showCheck();
   };
   await openTab(tab);
   return { save, validate, tab: () => tab, dirty: () => dirty };
@@ -626,6 +653,82 @@ function pumpsRefresh(body, c) {
     <div class="kpi"><div class="k">Total flow rate</div><div class="v">${esc(t.flow_m3min === null ? '–' : dv(t.flow_m3min, 'flow_rate', 1))} <small>${esc(ul('flow_rate'))}</small></div><div class="s">SPM × displacement × efficiency</div></div>
     <div class="kpi"><div class="k">Pumps running</div><div class="v">${t.running} <small>of ${t.pumps}</small></div><div class="s">${t.running ? `${esc(String(+t.total_spm.toFixed(2)))} SPM in total` : 'Enter the SPM of each pump'}</div></div>
     <div class="kpi"><div class="k">Pressure rating</div><div class="v">${esc(t.max_pressure_kpa === null ? '–' : dv(t.max_pressure_kpa, 'pressure', 0))} <small>${esc(ul('pressure'))}</small></div><div class="s">Lowest of the running pumps</div></div>`;
+}
+
+// 12.0 Solids control equipment: shakers and the other equipment of the well configuration (read-only here). Entered
+// on the report: screens installed today (shakers and mud cleaners), hours run, oil on cuttings, and underflow /
+// overflow densities for mud cleaners, desanders, desilters and centrifuges.
+function solidsTab(body, so, cb) {
+  const c = cb.getCheck();
+  const ro = !can('edit');
+  const n = (v) => (v === null || v === undefined ? '' : v);
+  const info = (u) => `<b>${esc(u.name || u.code)}</b><div class="muted small">${esc([u.code, u.manufacturer, u.model].filter(Boolean).join(' · '))}</div>${u.status && u.status !== 'Active' ? `<div>${pill(u.status)}</div>` : ''}`;
+  const decks = (u) => Math.max(u.number_of_screens || 0, (u.screens || []).length);
+  const maxDecks = Math.max(1, ...so.shakers.map(decks), ...so.equipment.filter((u) => so.options.screened.includes(u.category)).map(decks));
+  const screenCells = (u, grp, i) => Array.from({ length: maxDecks }, (_, d) => (d < decks(u)
+    ? `<td class="scr"><input data-sg="${grp}" data-si="${i}" data-sd="${d}" value="${esc((u.screens[d] || {}).mesh || '')}" title="${esc((u.screens[d] || {}).api_number ? `API ${u.screens[d].api_number}` : `Deck ${d + 1}`)}" placeholder="–" ${ro ? 'readonly' : ''}></td>`
+    : '<td class="scr na"></td>')).join('');
+  const inp = (grp, i, k, val, q, extra = '') => `<input data-ug="${grp}" data-ui="${i}" data-uk="${k}" ${q ? `data-q="${q}"` : ''} type="number" min="0" step="any" value="${esc(q ? dn(val, q) : n(val))}" ${ro ? 'readonly' : ''} ${extra}>`;
+  const cats = [...new Set(so.equipment.map((u) => u.category))];
+  if (!so.shakers.length && !so.equipment.length) {
+    body.innerHTML = `${secHead('2.12')}<div class="empty">No solids control equipment in the well configuration yet. Add shakers, mud cleaners, desanders, desilters, degassers, centrifuges and mud coolers in Well management → Solids control equipment; they appear here.</div>`;
+    return;
+  }
+  body.innerHTML = `${secHead('2.12', `<span class="muted sec-sub">${so.shakers.length + so.equipment.length} units from the well configuration</span>`)}
+    ${so.config_changed ? '<div class="notice">The solids control equipment of this well has changed since this report was saved. The report keeps the equipment it was entered with. <button class="btn sm" id="soRefresh">Use the current configuration</button></div>' : ''}
+    <div class="pump-kpis" id="soKpis"></div>
+    <h3>Shale shakers</h3>
+    ${so.shakers.length ? `<div class="checks"><table class="edit solids-table" id="soSh"><thead><tr><th>Shaker</th>${Array.from({ length: maxDecks }, (_, d) => `<th class="scr">Deck ${d + 1}<div class="u">mesh</div></th>`).join('')}
+      <th class="num">${uh('Capacity', 'flow_rate')}</th><th class="num">Hours run</th><th class="num">${uh('Oil on cuttings', 'percent')}</th></tr></thead>
+      <tbody>${so.shakers.map((u, i) => `<tr data-i="${i}"><td class="unit">${info(u)}</td>${screenCells(u, 'shakers', i)}
+        <td class="num ro">${esc(dv(u.rated_capacity_m3min, 'flow_rate', 0) || '–')}</td>
+        <td class="num in">${inp('shakers', i, 'hours', u.hours, null, 'max="24"')}</td><td class="num in">${inp('shakers', i, 'ooc_pct', u.ooc_pct, 'percent', 'max="100"')}</td></tr>`).join('')}</tbody></table></div>`
+    : '<div class="empty">No shale shakers in the well configuration.</div>'}
+    <h3>Other solids control equipment</h3>
+    ${so.equipment.length ? `<div class="checks"><table class="edit solids-table" id="soEq"><thead><tr><th>Equipment</th><th>Category</th><th>Screens (mesh)</th><th class="num">Units</th>
+      <th class="num">Hours run</th><th class="num">${uh('Underflow', 'mud_weight')}</th><th class="num">${uh('Overflow', 'mud_weight')}</th><th class="num">${uh('UF − OF', 'mud_weight')}</th><th class="num">${uh('Oil on cuttings', 'percent')}</th></tr></thead>
+      <tbody>${cats.map((cat) => so.equipment.map((u, i) => [u, i]).filter(([u]) => u.category === cat).map(([u, i]) => {
+        const dens = so.options.density.includes(u.category);
+        const scr = so.options.screened.includes(u.category);
+        return `<tr data-i="${i}"><td class="unit">${info(u)}</td><td>${esc(u.category)}${u.equipment_type ? `<div class="muted small">${esc(u.equipment_type)}</div>` : ''}</td>
+          <td class="scrs">${scr ? (decks(u) ? Array.from({ length: decks(u) }, (_, d) => `<input data-sg="equipment" data-si="${i}" data-sd="${d}" value="${esc((u.screens[d] || {}).mesh || '')}" placeholder="–" title="Deck ${d + 1}" ${ro ? 'readonly' : ''}>`).join('') : '<span class="muted">no decks set</span>') : '<span class="muted">–</span>'}</td>
+          <td class="num ro">${esc(n(u.units))}</td>
+          <td class="num in">${inp('equipment', i, 'hours', u.hours, null, 'max="24"')}</td>
+          ${dens ? `<td class="num in">${inp('equipment', i, 'uf_kgm3', u.uf_kgm3, 'mud_weight')}</td><td class="num in">${inp('equipment', i, 'of_kgm3', u.of_kgm3, 'mud_weight')}</td><td class="num calc" data-dd="${i}"></td>` : '<td class="na"></td><td class="na"></td><td class="na"></td>'}
+          <td class="num in">${u.category === 'Mud Cleaner' || u.category === 'Centrifuge' ? inp('equipment', i, 'ooc_pct', u.ooc_pct, 'percent', 'max="100"') : ''}</td></tr>`;
+      }).join('')).join('')}</tbody></table></div>`
+    : '<div class="empty">No mud cleaners, desanders, desilters, degassers, centrifuges or mud coolers in the well configuration.</div>'}
+    <p class="muted" style="margin-top:8px">Grey cells come from Well management → Solids control equipment. Screens start from the previous report${so.prev_report_no ? ` (#${esc(so.prev_report_no)})` : ''}, or from the configuration, and can be changed when screens are replaced.</p>
+    <ul class="hint" style="line-height:1.6">
+      <li>Shaker load = circulating rate (11.0 Mud pumps) ÷ rated capacity of the shakers running (hours run above 0). Above 100 % a warning is shown.</li>
+      <li>UF − OF = underflow density − overflow density: the weight the unit takes out of the mud. An underflow lighter than the overflow is flagged.</li>
+    </ul>`;
+  solidsRefresh(body, so, c);
+  $$('[data-uk]', body).forEach((el) => el.addEventListener('input', () => {
+    const u = so[el.dataset.ug][Number(el.dataset.ui)];
+    u[el.dataset.uk] = el.dataset.q ? cv(el.value, el.dataset.q) : (el.value === '' ? null : Number(el.value));
+    cb.changed();
+  }));
+  $$('[data-sg]', body).forEach((el) => el.addEventListener('input', () => {
+    const u = so[el.dataset.sg][Number(el.dataset.si)];
+    const d = Number(el.dataset.sd);
+    while (u.screens.length <= d) u.screens.push({ position: u.screens.length + 1, mesh: null, api_number: null });
+    u.screens[d] = { ...u.screens[d], position: d + 1, mesh: el.value.trim() || null, api_number: null };
+    cb.changed();
+  }));
+  if ($('#soRefresh')) $('#soRefresh').onclick = () => cb.refresh();
+}
+
+// Calculated cells and the figures above the tables.
+function solidsRefresh(body, so, c) {
+  if (!$('#soKpis', body)) return;
+  const t = c.totals;
+  c.equipment.forEach((x, i) => { const td = $(`[data-dd="${i}"]`, body); if (td) td.textContent = x.delta_kgm3 === null ? '' : dv(x.delta_kgm3, 'mud_weight', 2); });
+  const loadTxt = t.load === null ? '–' : `${(t.load * 100).toFixed(0)} %`;
+  $('#soKpis', body).innerHTML = `
+    <div class="kpi"><div class="k">Shakers running</div><div class="v">${t.shakers_running} <small>of ${t.shakers}</small></div><div class="s">${t.shaker_hours ? `${esc(String(+t.shaker_hours.toFixed(2)))} shaker hours` : 'Enter the hours run'}</div></div>
+    <div class="kpi"><div class="k">Shaker load</div><div class="v ${t.load > 1 ? 'bad' : ''}">${esc(loadTxt)}</div><div class="s">${t.flow_m3min ? `${esc(dv(t.flow_m3min, 'flow_rate', 0))} ${esc(ul('flow_rate'))} over ${t.capacity_known ? `${esc(dv(t.shaker_capacity_m3min, 'flow_rate', 0))} ${esc(ul('flow_rate'))}` : 'capacity not set'}` : 'No circulating rate in 11.0 Mud pumps'}</div></div>
+    <div class="kpi"><div class="k">Other equipment running</div><div class="v">${t.equipment_running} <small>of ${t.equipment}</small></div><div class="s">hours run above 0</div></div>`;
 }
 
 // 2.10 Mud properties: fluid type, salt of the water phase, up to six checks with their calculated values, and the

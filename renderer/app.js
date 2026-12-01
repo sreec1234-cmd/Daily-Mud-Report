@@ -356,7 +356,7 @@ async function viewReport({ id, wellId, tab }) {
       <datalist id="mudTypes">${['WBM', 'KCl polymer', 'Salt saturated polymer', 'Spud mud', 'OBM', 'Low solids non-dispersed'].map((m) => `<option value="${m}">`).join('')}</datalist>
     </div>
 
-    <div class="panel" id="secs">${report.id ? '<div class="muted">Loading report sections…</div>' : '<div class="notice">Save the report header first: sections 1.0 to 11.0 (well information, casing, open hole, bit, drill string, BHA, drilling parameters, time distribution, mud properties and mud pumps) open as soon as the report is saved.</div>'}</div>
+    <div class="panel" id="secs">${report.id ? '<div class="muted">Loading report sections…</div>' : '<div class="notice">Save the report header first: sections 1.0 to 12.0 (well information, casing, open hole, bit, drill string, BHA, drilling parameters, time distribution, mud properties, mud pumps and solids control) open as soon as the report is saved.</div>'}</div>
 
     <div class="panel hidden" id="vol"><!-- Volumes are not entered on this screen; data of older reports is kept as it is. -->
       <h2>Volumes (${esc(s.volume_unit)})</h2>

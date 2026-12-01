@@ -3,7 +3,7 @@
 const SECTIONS = {
   '2.1': '1.0 Well information', '2.2': '2.0 Cased hole', '2.3': '3.0 Open hole', '2.4': '4.0 Bit information', '2.5': '5.0 Drill string',
   '2.6': '6.0 BHA import', '2.7': '7.0 BHA visualization', '2.8': '8.0 Drilling parameters', '2.9': '9.0 Time distribution',
-  '2.10': '10.0 Mud properties', '2.11': '11.0 Mud pumps',
+  '2.10': '10.0 Mud properties', '2.11': '11.0 Mud pumps', '2.12': '12.0 Solids control equipment',
 };
 const sectionName = (k) => SECTIONS[k] || k;
 module.exports = { SECTIONS, sectionName };
