@@ -122,8 +122,8 @@ async function tally(file) {
   await go('report', { id: r2 });
   assert.match(await page.textContent('#cDaily'), /KWD$/, 'daily cost in the well currency');
   await page.waitForSelector('#s2tabs');
-  assert.equal(await page.$$eval('#s2tabs [data-t]', (b) => b.map((x) => x.dataset.t).join(' ')), '2.1 2.2 2.3 2.4 2.5 2.6 2.7 2.8 2.9 2.10 2.11 2.12 2.13 2.14 inv', 'fourteen sections and the active inventory under the daily report');
-  assert.equal(await page.$$eval('#s2tabs [data-t] .no', (b) => b.map((x) => x.textContent).join(' ')), '1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0 10.0 11.0 12.0 13.0 14.0 ∑', 'numbered 1.0 to 14.0');
+  assert.equal(await page.$$eval('#s2tabs [data-t]', (b) => b.map((x) => x.dataset.t).join(' ')), '2.1 2.2 2.3 2.4 2.5 2.6 2.7 2.8 2.9 2.10 2.11 2.12 2.13 2.14 2.15 inv', 'fifteen sections and the active inventory under the daily report');
+  assert.equal(await page.$$eval('#s2tabs [data-t] .no', (b) => b.map((x) => x.textContent).join(' ')), '1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0 10.0 11.0 12.0 13.0 14.0 15.0 ∑', 'numbered 1.0 to 15.0');
   assert.equal(await page.$$eval('#s2tabs .secnav-group', (g) => g.length), 6, 'grouped');
   await shot('00c-report-kwd');
   step('report tabs: masters open in the report window once a daily report is started; mud properties hidden');
@@ -527,6 +527,19 @@ async function tally(file) {
   step('active inventory: fluid by pit and hole, by system and fluid type, product stock and value');
   noErrors('active inventory');
 
+  // 15.0 Product concentration: the lines of 13.0 and 14.0 as on screen.
+  await page.click('#s2tabs [data-t="2.14"]');
+  await page.waitForSelector('#flKpis');
+  assert.match(await page.textContent('#flKpis'), /Active pit volume/, 'active pit volume card');
+  await page.click('#s2tabs [data-t="2.15"]');
+  await page.waitForSelector('#ccT');
+  assert.match(await page.textContent('#ccT'), /Barite \(synthetic\)/);
+  assert.equal(await page.$$eval('#ccBal .tag.bad', (t) => t.length), 0, 'mass balance closes');
+  assert.ok(await page.$$eval('#ccSrc tbody tr', (t) => t.length) >= 2, 'sources listed');
+  await shot('10i-product-concentration');
+  step('product concentration: added and retained per product, mass balance, sources');
+  noErrors('product concentration');
+
   // One Save button saves the header and every section.
   await page.click('#save');
   await page.waitForTimeout(900);
@@ -536,7 +549,7 @@ async function tally(file) {
   assert.equal(mud.saved, true); assert.equal(mud.checks.length, 2); assert.equal(mud.rheo_model, 'hb');
   assert.ok(Math.abs(mud.checks[0].mw - 12 * 119.826427) < 1e-6, 'mud weight stored in kg/m3');
   assert.equal(mud.check.calc[0].pv, 21);
-  await page.waitForSelector('#s2tabs .on[data-t="inv"]', { state: 'attached' });
+  await page.waitForSelector('#s2tabs .on[data-t="2.15"]', { state: 'attached' });
   assert.match(await page.textContent('#cDaily'), /3,919\.00/, 'saved daily cost');
   await shot('09-saved');
   if (shots) { await page.setViewportSize({ width: 1440, height: 4200 }); await page.waitForTimeout(300); await page.screenshot({ path: path.join(shots, '09b-report-full.png') }); await page.setViewportSize({ width: 1440, height: 900 }); }
@@ -586,6 +599,14 @@ async function tally(file) {
   await page.click('#rcXl');
   assert.match((await xl).suggestedFilename(), /^recap-fluids-.*\.xlsx$/);
   await shot('13c-recap-monthly-fluids');
+  await page.click('[data-rk="conc"]');
+  await page.waitForSelector('#ccTrend');
+  assert.match(await page.textContent('#ccTrend'), /#2/);
+  await page.selectOption('#ccView', 'sections');
+  await page.waitForSelector('#ccSec');
+  await page.selectOption('#ccView', 'rig');
+  await page.waitForSelector('#ccRig');
+  await shot('13d-recap-concentration');
   step('RECAP: interval cumulative usage, monthly product usage and monthly fluid transactions, Excel export');
   noErrors('recap');
 

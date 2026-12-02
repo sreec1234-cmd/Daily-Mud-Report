@@ -1,12 +1,12 @@
 'use strict';
-/* global $, $$, esc, call, toast, main, go, s1view, loadUnits, dv, ul, uu, Units, downloadBytes, S1 */
+/* global $, $$, esc, call, toast, main, go, concRecap, s1view, loadUnits, dv, ul, uu, Units, downloadBytes, S1 */
 // RECAP (a tab of the daily report, after the Casing Master): summaries of the well's daily reports.
 //   Interval / section cumulative usage: products consumed per hole section, and the fluid received, lost and sent out.
 //   Monthly product usage: products consumed per day of the month.
 //   Monthly fluid transactions: whole mud delivered and backloaded, line by line.
 // The figures come from src/stage2/recap.js; this screen converts them to the user's units and exports them to Excel.
 
-const RECAP_KINDS = [['interval', 'Interval / section cumulative usage'], ['products', 'Monthly product usage'], ['fluids', 'Monthly fluid transactions']];
+const RECAP_KINDS = [['interval', 'Interval / section cumulative usage'], ['products', 'Monthly product usage'], ['fluids', 'Monthly fluid transactions'], ['conc', 'Product concentration']];
 const RC = { kind: 'interval', toReportId: '', month: null, from: null, to: null, sof: '' };
 
 s1view('s2-recap', async (o = {}) => {
@@ -30,7 +30,7 @@ s1view('s2-recap', async (o = {}) => {
   if (RC.kind === 'interval') {
     opts.innerHTML = `<div class="field"><label>Cumulative up to</label><select id="rcTo"><option value="">All reports (to date)</option>${reports.map((r) => `<option value="${r.id}" ${String(r.id) === String(RC.toReportId) ? 'selected' : ''}>Report #${esc(r.report_no)} · ${esc(r.report_date)}</option>`).join('')}</select></div>`;
     $('#rcTo').onchange = (e) => { RC.toReportId = e.target.value; draw(); };
-  } else {
+  } else if (RC.kind !== 'conc') {
     opts.innerHTML = `<div class="field"><label>Month</label><input type="month" id="rcMonth" value="${esc(RC.month)}"></div>
       <div class="field"><label>Period from</label><input type="date" id="rcFrom" value="${esc(RC.from || '')}"></div>
       <div class="field"><label>Period to</label><input type="date" id="rcToD" value="${esc(RC.to || '')}"></div>
@@ -47,9 +47,10 @@ s1view('s2-recap', async (o = {}) => {
     try {
       const per = { month: RC.month, from: RC.from, to: RC.to };
       if (RC.kind === 'interval') spec = intervalRecap(body, await call('recapIntervalUsage', wellId, { toReportId: RC.toReportId ? Number(RC.toReportId) : null }));
+      else if (RC.kind === 'conc') { opts.onSpec = (x) => { spec = x; }; spec = await concRecap(body, wellId, opts); }
       else if (RC.kind === 'products') spec = productRecap(body, await call('recapMonthlyProducts', wellId, per));
       else spec = fluidRecap(body, await call('recapMonthlyFluids', wellId, per));
-      if (RC.kind !== 'interval') { const d = body.dataset; if ($('#rcFrom') && !RC.from) $('#rcFrom').value = d.from || ''; if ($('#rcToD') && !RC.to) $('#rcToD').value = d.to || ''; }
+      if (RC.kind === 'products' || RC.kind === 'fluids') { const d = body.dataset; if ($('#rcFrom') && !RC.from) $('#rcFrom').value = d.from || ''; if ($('#rcToD') && !RC.to) $('#rcToD').value = d.to || ''; }
     } catch (err) {
       spec = null;
       body.innerHTML = `<div class="notice">${esc(err.message)}</div>`;

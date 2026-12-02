@@ -233,9 +233,9 @@ const S2_TABS = [
   ['2.1', '1.0', 'Well information'], ['2.2', '2.0', 'Cased hole'], ['2.3', '3.0', 'Open hole'], ['2.4', '4.0', 'Bit information'], ['2.5', '5.0', 'Drill string'],
   ['2.6', '6.0', 'BHA import'], ['2.7', '7.0', 'BHA visualization'], ['2.8', '8.0', 'Drilling parameters'], ['2.9', '9.0', 'Time distribution'],
   ['2.10', '10.0', 'Mud properties'], ['2.11', '11.0', 'Mud pumps'], ['2.12', '12.0', 'Solids control equipment'],
-  ['2.13', '13.0', 'Product inventory'], ['2.14', '14.0', 'Fluid inventory'], ['inv', '∑', 'Active inventory'],
+  ['2.13', '13.0', 'Product inventory'], ['2.14', '14.0', 'Fluid inventory'], ['2.15', '15.0', 'Product concentration'], ['inv', '∑', 'Active inventory'],
 ];
-const S2_GROUPS = [['Well and hole', ['2.1', '2.2', '2.3', '2.4']], ['Drill string and BHA', ['2.5', '2.6', '2.7']], ['Operations', ['2.8', '2.9']], ['Fluids and circulation', ['2.10', '2.11']], ['Solids control', ['2.12']], ['Inventory', ['2.13', '2.14', 'inv']]];
+const S2_GROUPS = [['Well and hole', ['2.1', '2.2', '2.3', '2.4']], ['Drill string and BHA', ['2.5', '2.6', '2.7']], ['Operations', ['2.8', '2.9']], ['Fluids and circulation', ['2.10', '2.11']], ['Solids control', ['2.12']], ['Inventory', ['2.13', '2.14', '2.15', 'inv']]];
 const secNo = (k) => (S2_TABS.find((t) => t[0] === k) || [k, k])[1];
 const secName = (k) => { const t = S2_TABS.find((x) => x[0] === k); return t ? `${t[1]} ${t[2]}` : k; };
 const secHead = (k, extra = '') => { const t = S2_TABS.find((x) => x[0] === k); return `<div class="sec-head"><span class="sec-no">${esc(t[1])}</span><h2>${esc(t[2])}</h2>${extra}</div>`; };
@@ -603,6 +603,15 @@ async function mountReportSections(host, o) {
       openInv: () => openTab('inv'),
       changed: async (full) => { markDirty(); if (full) tabs['2.14'](); await revalFl(); fluidsRefresh(body, fl, flCheck); },
     });
+  };
+  // 15.0 Product concentration: the mass balance with the 13.0 and 14.0 lines as on screen.
+  tabs['2.15'] = async () => {
+    renderCalc = () => {};
+    body.innerHTML = '<div class="empty">Working out the concentrations…</div>';
+    try {
+      const d = await call('concentrationReport', o.id, { inventoryTx: iv.tx, fluidData: flPayload(), geometry: geoPayload() });
+      if (tab === '2.15') concTab(body, d, { wellId: data.report.well_id, reload: () => tabs['2.15']() });
+    } catch (err) { body.innerHTML = `<div class="notice">${esc(err.message)}</div>`; }
   };
   tabs.inv = () => {
     renderCalc = () => {};
@@ -1090,6 +1099,7 @@ function fluidsRefresh(body, fl, c) {
     .map(([a, b, k], i) => `${i ? '<span class="arr">→</span>' : ''}<div class="step ${k}"><b>${esc(a)}</b><span>${esc(b)}</span></div>`).join('');
   const G = t.loss_groups;
   $('#flKpis', body).innerHTML = `
+    <div class="kpi"><div class="k">Active pit volume</div><div class="v">${esc(vol(t.active_m3, 1) || '0')} <small>${esc(ul('volume'))}</small></div><div class="s">Active and Suction pits, without the hole</div></div>
     <div class="kpi"><div class="k">Circulating volume</div><div class="v">${esc(vol(t.circulating_m3, 1) || '0')} <small>${esc(ul('volume'))}</small></div><div class="s">active pits ${esc(vol(t.active_m3, 1) || '0')} · hole ${esc(vol(t.hole_m3, 1) || '0')}</div></div>
     <div class="kpi"><div class="k">Reserve and storage</div><div class="v">${esc(vol(t.reserve_m3, 1) || '0')} <small>${esc(ul('volume'))}</small></div><div class="s">other pits</div></div>
     <div class="kpi"><div class="k">Total on location</div><div class="v">${esc(vol(t.closing_m3, 1) || '0')} <small>${esc(ul('volume'))}</small></div><div class="s">${esc(sg(t.closing_m3 - t.opening_m3, 1) || '±0')} today</div></div>
