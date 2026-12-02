@@ -165,3 +165,33 @@ test('checks: negative closing, same pit both ends, missing locations, over capa
   db.saveReportFluids(r1, { tx: [], include_treatment: true });
   near(db.getReportFluids(r2).check.locations[0].opening_m3, 20 + tr);
 });
+
+test('receipt into Active or Reserve inventory: only tanks of that inventory, in service; tank history with running balance', async () => {
+  const { db, wellId, active, reserve, r1 } = await setup();
+  const obm = fluidMaster(db, wellId);
+  const suction = db.savePit(wellId, { pit_code: 'P3', name: 'Suction 1', pit_type: 'Suction', shape: 'Rectangular', length_m: 3, width_m: 2, height_m: 2, initial_volume_m3: 5 });
+  const trip = db.savePit(wellId, { pit_code: 'P4', name: 'Trip 1', pit_type: 'Trip tank', shape: 'Rectangular', length_m: 2, width_m: 2, height_m: 2, initial_volume_m3: 0, status: 'Out of service' });
+  const sys = Object.fromEntries(db.getReportFluids(r1).check.locations.map((l) => [l.name, l.system]));
+  assert.deepEqual(sys, { 'Active 1': 'active', 'Suction 1': 'active', 'Reserve 1': 'reserve', 'Trip 1': 'reserve', Hole: 'hole' });
+  const rec = (inv_cat, to, v = 10) => ({ tx_type: 'receipt', sub_type: 'Whole mud from mud plant', fluid_id: obm, inv_cat, to_loc: String(to), volume_m3: v });
+  const msgs = (tx) => db.validateReportFluids(r1, { tx }).errors.map((e) => e.message).join(' | ');
+  assert.equal(msgs([rec('reserve', reserve), rec('active', active), rec('active', suction)]), '', 'tanks of the chosen inventory');
+  assert.match(msgs([rec('active', reserve)]), /Reserve 1 is a Reserve tank, not Active inventory/);
+  assert.match(msgs([rec('reserve', active)]), /Active 1 is an Active tank, not Reserve inventory/);
+  assert.match(msgs([rec('reserve', trip)]), /Trip 1 is out of service and cannot receive fluid/);
+  // Saved lines without a category (earlier versions) still load and count.
+  const res = db.saveReportFluids(r1, { tx: [rec('reserve', reserve, 15), rec('active', active, 4), { tx_type: 'transfer', from_loc: String(reserve), to_loc: String(active), volume_m3: 6, reference: 'T1' }] });
+  const L = Object.fromEntries(res.locations.map((l) => [l.name, l.closing_m3]));
+  near(L['Reserve 1'], 10 + 15 - 6); near(L['Active 1'], 20 + 4 + 6); near(L['Suction 1'], 5);
+  // Report 2: 2 m3 lost from the reserve.
+  const r2 = db.saveReport({ well_id: wellId, report_no: 2, report_date: '2027-01-06' });
+  db.saveReportFluids(r2, { tx: [{ tx_type: 'loss', sub_type: 'Evaporation', from_loc: String(reserve), volume_m3: 2 }, rec('active', active, 1)] });
+  const lg = db.fluidTankLedger(wellId, reserve);
+  assert.equal(lg.tank.system, 'reserve');
+  assert.deepEqual(lg.rows.map((r) => [r.kind, r.report_no, r.in_m3, r.out_m3, r.balance_m3]), [
+    ['Initial volume', null, null, null, 10], ['Receipt', 1, 15, null, 25], ['Internal transfer', 1, null, 6, 19], ['Loss', 2, null, 2, 17]]);
+  assert.match(lg.rows[2].description, /to Active 1/);
+  near(lg.closing_m3, db.getReportFluids(db.saveReport({ well_id: wellId, report_no: 3, report_date: '2027-01-07' })).check.locations.find((l) => l.name === 'Reserve 1').opening_m3);
+  near(db.fluidTankLedger(wellId, active).closing_m3, 20 + 4 + 6 + 1);
+  assert.throws(() => db.fluidTankLedger(wellId, 999999), /Tank not found/);
+});

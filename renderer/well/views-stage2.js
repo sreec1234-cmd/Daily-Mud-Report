@@ -908,6 +908,31 @@ function inventoryRefresh(body, iv, c) {
 // out on the server (src/stage2/reportfluids.js, src/services/holevolume.js); every volume in the well's units.
 const FL_SUBS = [['receipt', 'Receipts', '+ Add receipt'], ['transfer', 'Internal transfers', '+ Add transfer'], ['loss', 'Losses', '+ Add loss'], ['transfer_out', 'Transfers out', '+ Add transfer out'], ['adjustment', 'Adjustments', '+ Add adjustment']];
 const flSwatch = (l) => `<span class="fl-sw" style="background:${esc(l.kind === 'hole' ? 'var(--ink)' : (l.color || 'var(--line)'))}"></span>`;
+// Transaction history of one tank: Active or Reserve inventory, then a tank of it (pits of the Well configuration).
+function fluidLedger(body, fl, locs) {
+  const catEl = $('#flLgCat', body); const tankEl = $('#flLgTank', body); const out = $('#flLedger', body);
+  if (!catEl) return;
+  const pits = locs.filter((l) => l.kind === 'pit');
+  fl.ledger = fl.ledger || { cat: pits.some((l) => l.system !== 'reserve') ? 'active' : 'reserve', tank: null };
+  catEl.value = fl.ledger.cat;
+  const fill = () => {
+    const list = pits.filter((l) => (fl.ledger.cat === 'reserve' ? l.system === 'reserve' : l.system !== 'reserve'));
+    if (!list.some((l) => l.key === fl.ledger.tank)) fl.ledger.tank = list.length ? list[0].key : null;
+    tankEl.innerHTML = list.length ? list.map((l) => `<option value="${esc(l.key)}" ${l.key === fl.ledger.tank ? 'selected' : ''}>${esc(l.name)} · ${esc(l.code)} (${esc(l.pit_type || '')})</option>`).join('') : '<option value="">No tanks of this inventory</option>';
+  };
+  const load = async () => {
+    if (!fl.ledger.tank) { out.innerHTML = '<div class="empty">No tanks of this inventory in the Well configuration.</div>'; return; }
+    try {
+      const d = await call('fluidTankLedger', fl.well_id, Number(fl.ledger.tank));
+      const v = (x) => (x === null || x === undefined ? '' : dv(x, 'volume', 2));
+      out.innerHTML = `<table class="data compact inv-stock" id="flLedgerT"><thead><tr><th>Date</th><th>Report</th><th>Transaction</th><th>Details</th><th>Reference</th><th class="num">${uh('In', 'volume')}</th><th class="num">${uh('Out', 'volume')}</th><th class="num">${uh('Balance', 'volume')}</th></tr></thead>
+        <tbody>${d.rows.map((r) => `<tr><td>${esc(r.date || '')}</td><td>${r.report_no ? `#${esc(r.report_no)}` : ''}</td><td>${esc(r.kind)}</td><td>${esc(r.description || '')}</td><td>${esc(r.reference || '')}</td><td class="num in">${esc(v(r.in_m3))}</td><td class="num out">${esc(v(r.out_m3))}</td><td class="num"><b>${esc(v(r.balance_m3))}</b></td></tr>`).join('')}</tbody></table>`;
+    } catch (err) { out.innerHTML = `<div class="notice">${esc(err.message)}</div>`; }
+  };
+  fill(); load();
+  catEl.onchange = () => { fl.ledger.cat = catEl.value; fill(); load(); };
+  tankEl.onchange = () => { fl.ledger.tank = tankEl.value; load(); };
+}
 const flMoney = (v) => (v === null || v === undefined ? '' : Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 function fluidsTab(body, fl, cb) {
   const c = cb.getCheck();
@@ -916,11 +941,21 @@ function fluidsTab(body, fl, cb) {
   const locs = c.locations;
   const auto = c.totals.hole_auto;
   const fluids = fl.fluids;
+  // Inventory of a receipt: as chosen on the line, else the system of its tank (Active and Suction pits = Active).
+  const flCat = (t) => {
+    if (t.inv_cat === 'active' || t.inv_cat === 'reserve') return t.inv_cat;
+    const l = locs.find((x) => x.key === t.to_loc);
+    t.inv_cat = l ? (l.system === 'reserve' ? 'reserve' : 'active') : (locs.some((x) => x.system === 'reserve') ? 'reserve' : 'active');
+    return t.inv_cat;
+  };
   const vol = (v, d = 2) => (v === null || v === undefined ? '' : dv(v, 'volume', d));
   // In a calculated hole only losses are entered; receipts, transfers and adjustments go to the pits.
   const locSel = (i, k, cur, t) => {
     const holeOk = !auto || (t.tx_type === 'loss' && k === 'from_loc');
-    const list = locs.filter((l) => l.kind !== 'hole' || holeOk);
+    // A receipt lists only the tanks of the inventory chosen on the line (Active or Reserve, from the Well configuration).
+    const cat = t.tx_type === 'receipt' && k === 'to_loc' ? flCat(t) : null;
+    const list = locs.filter((l) => (l.kind !== 'hole' || holeOk) && (!cat || (cat === 'reserve' ? l.system === 'reserve' : l.system !== 'reserve')));
+    if (cat && !list.length) return `<select data-fk="${k}" data-fx="${i}" disabled><option value="">No ${cat === 'active' ? 'Active' : 'Reserve'} tanks in the Well configuration</option></select>`;
     const grp = (label, xs) => (xs.length ? `<optgroup label="${esc(label)}">${xs.map((l) => `<option value="${esc(l.key)}" ${cur === l.key ? 'selected' : ''}>${esc(l.name)}${l.code && l.kind !== 'hole' ? ` · ${esc(l.code)}` : ''}${l.pit_type ? ` (${esc(l.pit_type)})` : ''}</option>`).join('')}</optgroup>` : '');
     return `<select data-fk="${k}" data-fx="${i}" ${ro ? 'disabled' : ''}><option value="">${k === 'from_loc' ? 'From…' : 'To…'}</option>${grp('Active system', list.filter((l) => l.system !== 'reserve'))}${grp('Reserve and storage', list.filter((l) => l.system === 'reserve'))}</select>`;
   };
@@ -935,16 +970,17 @@ function fluidsTab(body, fl, cb) {
   const txt = (i, k, v) => `<input data-fk="${k}" data-fx="${i}" value="${esc(v ?? '')}" ${ro ? 'readonly' : ''}>`;
   const rm = (i) => (ro ? '' : `<button class="x" data-frm="${i}" title="Remove">×</button>`);
   const lines = (type) => fl.tx.map((t, i) => [t, i]).filter(([t]) => t.tx_type === type);
+  const catSel = (i, t) => `<select data-fk="inv_cat" data-fx="${i}" ${ro ? 'disabled' : ''} title="Active or Reserve inventory: only its tanks are offered">${[['active', 'Active'], ['reserve', 'Reserve']].map(([v, l]) => `<option value="${v}" ${flCat(t) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   const secIn = (i, t) => `<td>${secLinkSel('data-fk', 'data-fx', i, t.section_id, fl, ro)}</td>`;
   const head = {
-    receipt: `<th>Source</th><th>Fluid (fluid master)</th><th>Into</th><th class="num">Volume</th><th class="num">Unit price</th><th class="num">Cost</th><th>Interval / section</th><th>Reference (ticket)</th><th>Remarks</th><th></th>`,
+    receipt: `<th>Source</th><th>Fluid (fluid master)</th><th>Inventory</th><th>Receiving tank</th><th class="num">Volume</th><th class="num">Unit price</th><th class="num">Cost</th><th>Interval / section</th><th>Reference (ticket)</th><th>Remarks</th><th></th>`,
     transfer: '<th>From</th><th>To</th><th class="num">Volume</th><th>Fluid</th><th>Interval / section</th><th>Remarks</th><th></th>',
     loss: '<th>Kind of loss</th><th>From</th><th class="num">Volume</th><th>Fluid</th><th>Interval / section</th><th>Remarks</th><th></th>',
     transfer_out: '<th>To</th><th>From</th><th class="num">Volume</th><th>Fluid</th><th class="num">Unit rate</th><th class="num">Value</th><th>Interval / section</th><th>Reference (ticket, destination)</th><th>Remarks</th><th></th>',
     adjustment: '<th>Reason</th><th>Pit</th><th class="num">Volume</th><th>Remarks</th><th></th>',
   };
   const row = {
-    receipt: (t, i) => `<td>${subSel(i, t)}</td><td>${fluidSel(i, t, fl.options.whole_mud.includes(t.sub_type) ? 'Choose the fluid…' : '(none)')}</td><td>${locSel(i, 'to_loc', t.to_loc, t)}</td><td class="num">${volIn(i, t)}</td><td class="num">${priceIn(i, t)}</td><td class="num calc" data-fc="${i}"></td>${secIn(i, t)}<td>${txt(i, 'reference', t.reference)}</td><td>${txt(i, 'remarks', t.remarks)}</td><td>${rm(i)}</td>`,
+    receipt: (t, i) => `<td>${subSel(i, t)}</td><td>${fluidSel(i, t, fl.options.whole_mud.includes(t.sub_type) ? 'Choose the fluid…' : '(none)')}</td><td>${catSel(i, t)}</td><td>${locSel(i, 'to_loc', t.to_loc, t)}</td><td class="num">${volIn(i, t)}</td><td class="num">${priceIn(i, t)}</td><td class="num calc" data-fc="${i}"></td>${secIn(i, t)}<td>${txt(i, 'reference', t.reference)}</td><td>${txt(i, 'remarks', t.remarks)}</td><td>${rm(i)}</td>`,
     transfer: (t, i) => `<td>${locSel(i, 'from_loc', t.from_loc, t)}</td><td>${locSel(i, 'to_loc', t.to_loc, t)}</td><td class="num">${volIn(i, t)}</td><td>${fluidSel(i, t)}</td>${secIn(i, t)}<td>${txt(i, 'remarks', t.remarks)}</td><td>${rm(i)}</td>`,
     loss: (t, i) => `<td>${subSel(i, t)}</td><td>${locSel(i, 'from_loc', t.from_loc, t)}</td><td class="num">${volIn(i, t)}</td><td>${fluidSel(i, t)}</td>${secIn(i, t)}<td>${txt(i, 'remarks', t.remarks)}</td><td>${rm(i)}</td>`,
     transfer_out: (t, i) => `<td>${subSel(i, t)}</td><td>${locSel(i, 'from_loc', t.from_loc, t)}</td><td class="num">${volIn(i, t)}</td><td>${fluidSel(i, t)}</td><td class="num">${priceIn(i, t)}</td><td class="num calc" data-fc="${i}"></td>${secIn(i, t)}<td>${txt(i, 'reference', t.reference)}</td><td>${txt(i, 'remarks', t.remarks)}</td><td>${rm(i)}</td>`,
@@ -965,7 +1001,7 @@ function fluidsTab(body, fl, cb) {
     <div id="flHole"></div>
     <div class="seg" id="flSub">${FL_SUBS.map(([k, l]) => `<button data-fsub="${k}" class="${k === sub ? 'on' : ''}">${esc(l)} <span class="cnt">${lines(k).length}</span></button>`).join('')}</div>
     <div class="checks"><table class="edit inv-table fl-table" id="flT"><thead><tr>${head[sub]}</tr></thead><tbody>
-      ${L.map(([t, i]) => `<tr data-fx="${i}">${row[sub](t, i)}</tr>`).join('') || `<tr><td colspan="10" class="empty">No ${esc(FL_SUBS.find((x) => x[0] === sub)[1].toLowerCase())} on this report.</td></tr>`}</tbody></table></div>
+      ${L.map(([t, i]) => `<tr data-fx="${i}">${row[sub](t, i)}</tr>`).join('') || `<tr><td colspan="11" class="empty">No ${esc(FL_SUBS.find((x) => x[0] === sub)[1].toLowerCase())} on this report.</td></tr>`}</tbody></table></div>
     ${ro ? '' : `<div class="toolbar" style="margin-top:8px"><button class="btn sm primary" id="flAdd">${esc(FL_SUBS.find((x) => x[0] === sub)[2])}</button></div>`}
     <label class="check-line"><input type="checkbox" id="flTreat" ${fl.include_treatment ? 'checked' : ''} ${ro ? 'disabled' : ''}><span>Count the volume of the products added in 13.0 Product inventory, fresh mix and treatment (<span id="flTreatV"></span>)</span></label>
     <h3>Volume by pit: opening to closing</h3>
@@ -977,6 +1013,10 @@ function fluidsTab(body, fl, cb) {
       <tfoot id="flLocFoot"></tfoot></table></div>
     <h3>Fluid stock (fluid master)</h3>
     <div class="checks" id="flStock"></div>
+    <h3>Tank transaction history</h3>
+    <div class="toolbar" style="gap:10px;align-items:flex-end"><div class="field"><label>Inventory</label><select id="flLgCat"><option value="active">Active inventory</option><option value="reserve">Reserve inventory</option></select></div>
+      <div class="field"><label>Tank</label><select id="flLgTank"></select></div><span class="muted small">Saved reports of the well, oldest first. The balance after a report is the opening of the next one.</span></div>
+    <div class="checks" id="flLedger"></div>
     <h3>By system and fluid type</h3>
     <div class="checks" id="flFluid"></div>
     <ul class="hint" style="line-height:1.6">
@@ -985,16 +1025,23 @@ function fluidsTab(body, fl, cb) {
       <li>Hole volume = hole capacity − pipe displacement (= annular volume + drill string capacity + below the bit), from 1.0 Well information (MD), 2.0 Cased hole, 3.0 Open hole (with washout) and 5.0 Drill string. The change in hole volume and the hole losses are taken from the pit chosen to fill the hole.</li>
       <li>Whole mud received: fluid and unit price from the fluid master (Well management → OBM Master, assigned to the well); cost = volume ÷ price unit × unit price, part of the daily cost. Fluid stock = whole mud on location not yet in the active system: opening + received − used (into the active pits or the hole) − backload − lost.</li>
       <li>Active system = Active and Suction pits; circulating volume = active system + hole.</li>
+      <li>Receipt: choose Active or Reserve inventory first; only the tanks of that inventory are offered (Well configuration → Mud pit configuration: Active and Suction pits are Active inventory, every other pit type is Reserve). The volume received is added to that tank only; a tank out of service cannot receive fluid.</li>
       <li>Interval / section: the hole section a line is for, used by the RECAP; "Report section" follows the hole section of the report. A transfer out with a fluid keeps its unit rate: the backload value is shown on the line and in the RECAP (monthly fluid transactions), without crediting the daily cost.</li>
     </ul>`;
   fluidsRefresh(body, fl, c);
+  fluidLedger(body, fl, locs);
   const goInv = $('[data-goinv]', body); if (goInv) goInv.onclick = () => cb.openInv();
   $$('[data-fsub]', body).forEach((b) => { b.onclick = () => { fl.sub = b.dataset.fsub; fluidsTab(body, fl, cb); }; });
   if ($('#flAdd', body)) $('#flAdd', body).onclick = () => {
     const last = [...fl.tx].reverse().find((t) => t.tx_type === sub);
     const t = { tx_type: sub, sub_type: last ? last.sub_type : (T[sub].subs[0] || null), from_loc: last ? last.from_loc : null, to_loc: last ? last.to_loc : null, volume_m3: null, fluid_id: null, unit_price: null, section_id: last ? last.section_id || null : null, reference: null, remarks: null };
     if (sub === 'transfer') t.sub_type = null;
-    if (sub === 'receipt') t.fluid_id = last ? last.fluid_id : (fluids.length === 1 ? fluids[0].id : null);
+    if (sub === 'receipt') {
+      t.fluid_id = last ? last.fluid_id : (fluids.length === 1 ? fluids[0].id : null);
+      // Whole mud is usually received into reserve: Reserve inventory unless the last receipt was Active or no reserve tank exists.
+      t.inv_cat = last ? flCat(last) : (locs.some((l) => l.system === 'reserve') ? 'reserve' : 'active');
+      if (t.to_loc && !locs.some((l) => l.key === t.to_loc && (t.inv_cat === 'reserve' ? l.system === 'reserve' : l.system !== 'reserve'))) t.to_loc = null;
+    }
     if (sub === 'loss' && !last) { t.sub_type = 'Shakers / hydroclones'; t.from_loc = (locs.find((l) => l.system === 'active') || {}).key || null; }
     fl.tx.push(t);
     cb.changed(true).then(() => { const v = $$('#flT [data-fk="volume_m3"]', body); if (v.length) v[v.length - 1].focus(); });
@@ -1007,6 +1054,13 @@ function fluidsTab(body, fl, cb) {
       t[k] = k === 'volume_m3' ? cv(el.value, 'volume') : ['fluid_id', 'unit_price', 'section_id'].includes(k) ? (el.value === '' ? null : Number(el.value)) : (el.value === '' ? null : el.value);
       // A new fluid takes the master price; a downhole loss comes out of the hole.
       if (k === 'fluid_id') { t.unit_price = null; cb.changed(true); return; }
+      // Another inventory: the tank list changes; a tank of the other inventory is cleared.
+      if (k === 'inv_cat') {
+        const l = locs.find((x) => x.key === t.to_loc);
+        if (l && (t.inv_cat === 'reserve') !== (l.system === 'reserve')) t.to_loc = null;
+        if (!t.to_loc) { const only = locs.filter((x) => x.kind === 'pit' && (t.inv_cat === 'reserve' ? x.system === 'reserve' : x.system !== 'reserve') && x.status !== 'Out of service'); if (only.length === 1) t.to_loc = only[0].key; }
+        cb.changed(true); return;
+      }
       if (k === 'sub_type' && t.tx_type === 'loss' && fl.options.from_hole.includes(t.sub_type) && t.from_loc !== 'hole') { t.from_loc = 'hole'; cb.changed(true); return; }
       cb.changed(false);
     });

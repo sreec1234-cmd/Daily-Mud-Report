@@ -165,8 +165,16 @@ function evaluateFluids(locs, tx, o = {}) {
     for (const k of [T.from ? t.from_loc : null, T.to ? t.to_loc : null]) if (k && !byKey.has(k)) errors.push({ section: SECTION, message: `${n}, ${label}: the pit is not on this well.` });
     if (t.tx_type === 'transfer' && t.from_loc && t.from_loc === t.to_loc) errors.push({ section: SECTION, message: `${n}, ${label}: from and to are the same.` });
     if (auto && (t.tx_type === 'transfer' || t.tx_type === 'adjustment' || t.tx_type === 'receipt') && (t.from_loc === HOLE || t.to_loc === HOLE)) errors.push({ section: SECTION, message: `${n}, ${label}: the hole volume is calculated from the well geometry; the mud for the hole is taken from the pit that fills the hole. Remove the hole from this line.` });
+    // Receipt into Active or Reserve inventory: the tank must be one of that inventory (Well configuration → mud pits:
+    // Active and Suction pits are Active inventory, every other pit type Reserve) and in service.
+    if (t.tx_type === 'receipt' && t.to_loc && byKey.has(t.to_loc)) {
+      const l = byKey.get(t.to_loc);
+      const cat = l.system === 'reserve' ? 'reserve' : 'active';
+      if (t.inv_cat && t.inv_cat !== cat) errors.push({ section: SECTION, message: `${n}, ${label}: ${l.name} is ${cat === 'active' ? 'an Active' : 'a Reserve'} tank, not ${t.inv_cat === 'active' ? 'Active' : 'Reserve'} inventory.` });
+      if (l.status === 'Out of service') errors.push({ section: SECTION, message: `${n}, ${label}: ${l.name} is out of service and cannot receive fluid.` });
+    }
     if (t.tx_type === 'receipt' && t.to_loc === HOLE && !auto) warnings.push({ section: SECTION, message: `${n}, ${label}: received straight into the hole.` });
-    for (const k of [t.from_loc, t.to_loc]) { const l = byKey.get(k); if (l && l.status === 'Out of service') warnings.push({ section: SECTION, message: `${n}: ${l.name} is out of service.` }); }
+    for (const k of [t.from_loc, t.tx_type === 'receipt' ? null : t.to_loc]) { const l = byKey.get(k); if (l && l.status === 'Out of service') warnings.push({ section: SECTION, message: `${n}: ${l.name} is out of service.` }); }
     if (t.fluid_id && !fluidById.has(Number(t.fluid_id))) errors.push({ section: SECTION, message: `${n}, ${label}: the fluid is not in the fluid master of this well.` });
     if (t.tx_type === 'receipt' && isWholeMud(t.sub_type) && !t.fluid_id) warnings.push({ section: SECTION, message: `${n}, ${label}: choose the fluid from the fluid master, for its price and stock.` });
     if (t.tx_type === 'receipt' && t.fluid_id) {
@@ -371,6 +379,44 @@ const methods = {
     return res;
   },
 
+  // Transaction history of one tank (pit id) over every saved report of the well: the initial volume, then each line
+  // that moves fluid in or out of it (receipts, transfers, losses, transfers out, adjustments), the product volume put
+  // into it (13.0) and the hole fill taken from it, with the running balance. The balance after a report is the
+  // opening of the next report.
+  fluidTankLedger(wellId, pitId) {
+    const pit = this._get('SELECT * FROM mud_pits WHERE id = ? AND well_id = ? AND deleted_at IS NULL', [pitId, wellId]);
+    if (!pit) throw new Error('Tank not found on this well.');
+    const key = String(pit.id);
+    const system = ACTIVE_TYPES.includes(pit.pit_type) ? 'active' : 'reserve';
+    const pits = new Map(this._all('SELECT id, name FROM mud_pits WHERE well_id = ?', [wellId]).map((x) => [String(x.id), x.name]));
+    const where = (k) => (k === HOLE ? 'Hole' : pits.get(k) || k || '');
+    let bal = num(pit.initial_volume_m3) || 0;
+    const rows = [{ date: null, report_no: null, kind: 'Initial volume', description: 'Well configuration', in_m3: null, out_m3: null, balance_m3: bal }];
+    const push = (r, kind, description, v, reference = null) => {
+      if (Math.abs(v) < 1e-12) return;
+      bal += v;
+      rows.push({ date: r.report_date, report_no: r.report_no, report_id: r.id, kind, description, reference, in_m3: v > 0 ? v : null, out_m3: v < 0 ? -v : null, balance_m3: bal });
+    };
+    const reports = this._all(`SELECT r.*, f.include_treatment, f.fill_loc, f.hole_fill_m3 FROM reports r LEFT JOIN report_fluid f ON f.report_id = r.id
+      WHERE r.well_id = ? ORDER BY r.report_date, r.report_no`, [wellId]);
+    for (const r of reports) {
+      for (const t of this._all('SELECT * FROM report_fluid_tx WHERE report_id = ? ORDER BY seq', [r.id])) {
+        for (const [k, v] of moves(t)) {
+          if (k !== key) continue;
+          const T = TYPES[t.tx_type];
+          const other = t.tx_type === 'transfer' ? (v > 0 ? `from ${where(t.from_loc)}` : `to ${where(t.to_loc)}`) : '';
+          push(r, T.label, [t.sub_type, t.fluid_label, other].filter(Boolean).join(' · '), v, t.reference);
+        }
+      }
+      if (r.include_treatment !== 0) {
+        const add = this._productAdds(r).get(key);
+        if (add) push(r, 'Products (13.0)', add.weight_m3 ? 'products and weighting material' : 'products', add.product_m3 + add.weight_m3);
+      }
+      if (r.fill_loc === key && num(r.hole_fill_m3) !== null) push(r, 'Hole fill', r.hole_fill_m3 >= 0 ? 'to the hole (calculated)' : 'from the hole (calculated)', -r.hole_fill_m3);
+    }
+    return { tank: { id: pit.id, key, name: pit.name, code: pit.pit_code, pit_type: pit.pit_type, system, status: pit.status, capacity_m3: num(pit.capacity_m3) }, rows, closing_m3: bal };
+  },
+
   getReportFluids(reportId) {
     const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
     if (!report) throw new Error('Report not found.');
@@ -386,7 +432,7 @@ const methods = {
       WHERE ${earlierSql()} AND ft.tx_type = 'receipt' AND ft.fluid_id IS NOT NULL AND ft.price_unit_m3 > 0 AND ft.unit_price IS NOT NULL`, earlierArgs(report)) || 0;
     const check = this._fluidEval(report, data);
     return {
-      ...data, fill_loc: check.fill_loc, saved: !!saved, sections: this._recapSections(report.well_id), report_section_id: report.section_id || null, prev_report_no: prev ? prev.report_no : null, legacy: legacy || null, legacy_unit: this.getSettings().volume_unit, cost_before: costBefore,
+      ...data, well_id: report.well_id, fill_loc: check.fill_loc, saved: !!saved, sections: this._recapSections(report.well_id), report_section_id: report.section_id || null, prev_report_no: prev ? prev.report_no : null, legacy: legacy || null, legacy_unit: this.getSettings().volume_unit, cost_before: costBefore,
       fluids: this._fluidCatalog(report), options: { types: TYPES, whole_mud: WHOLE_MUD, from_hole: FROM_HOLE, active_types: ACTIVE_TYPES, loss_groups: LOSS_GROUPS },
       updated_at: saved ? saved.updated_at : null, updated_by: saved ? saved.updated_by : null, check,
     };
@@ -454,7 +500,8 @@ const methods = {
 
 function cleanTx(t) {
   const c = { tx_type: t.tx_type, sub_type: str(t.sub_type), from_loc: str(t.from_loc), to_loc: str(t.to_loc), volume_m3: num(t.volume_m3), reference: str(t.reference), remarks: str(t.remarks),
-    fluid_id: num(t.fluid_id), fluid_label: str(t.fluid_label), unit_price: num(t.unit_price), price_unit_m3: num(t.price_unit_m3), section_id: num(t.section_id) || null };
+    fluid_id: num(t.fluid_id), fluid_label: str(t.fluid_label), unit_price: num(t.unit_price), price_unit_m3: num(t.price_unit_m3), section_id: num(t.section_id) || null,
+    inv_cat: t.tx_type === 'receipt' && ['active', 'reserve'].includes(t.inv_cat) ? t.inv_cat : null };
   const T = TYPES[c.tx_type];
   if (T && !T.from) c.from_loc = null;
   if (T && !T.to) c.to_loc = null;
@@ -469,5 +516,5 @@ function cleanData(d) {
   return { tx: (x.tx || []).map(cleanTx), measured, include_treatment: x.include_treatment !== false && x.include_treatment !== 0, fill_loc: str(x.fill_loc) };
 }
 
-const perms = { getReportFluids: 'read', validateReportFluids: 'read', saveReportFluids: 'edit' };
+const perms = { fluidTankLedger: 'read', getReportFluids: 'read', validateReportFluids: 'read', saveReportFluids: 'edit' };
 module.exports = { methods, perms, V11_SQL, V12_SQL, FLUID_COST_SQL, evaluateFluids, moves, stockMoves, priceUnitM3, lossGroup, SECTION, TYPES, HOLE, ACTIVE_TYPES, LOSS_GROUPS, WHOLE_MUD };

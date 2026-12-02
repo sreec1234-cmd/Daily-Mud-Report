@@ -463,6 +463,15 @@ async function tally(file) {
   await page.click('#flAdd');
   assert.equal(await page.$eval(`${flRow} [data-fk="sub_type"]`, (e) => e.value), 'Whole mud from mud plant');
   assert.equal(await page.$eval(`${flRow} [data-fk="fluid_id"]`, (e) => e.value), String(obmRev), 'the only fluid of the master is chosen');
+  // Active or Reserve inventory first: only the tanks of that inventory, from the Well configuration.
+  assert.equal(await page.$eval(`${flRow} [data-fk="inv_cat"]`, (e) => e.value), 'reserve', 'whole mud goes to Reserve inventory by default');
+  const tanks = async () => page.$$eval(`${flRow} [data-fk="to_loc"] option`, (o) => o.map((x) => x.value).filter(Boolean));
+  assert.deepEqual(await tanks(), [String(pitR)], 'Reserve inventory lists the reserve tanks only');
+  await page.selectOption(`${flRow} [data-fk="inv_cat"]`, 'active');
+  await page.waitForTimeout(400);
+  assert.ok(!(await tanks()).includes(String(pitR)) && (await tanks()).includes(String(pitA)), 'Active inventory lists the active tanks only');
+  await page.selectOption(`${flRow} [data-fk="inv_cat"]`, 'reserve');
+  await page.waitForTimeout(400);
   await page.selectOption(`${flRow} [data-fk="to_loc"]`, String(pitR));
   await page.fill(`${flRow} [data-fk="volume_m3"]`, '100');
   await page.waitForTimeout(600);
@@ -540,6 +549,13 @@ async function tally(file) {
   assert.ok(Math.abs(solSaved.equipment.find((e) => e.category === 'Centrifuge').uf_kgm3 - 16.5 * 119.826427) < 1e-6, 'density stored in kg/m3');
   const pumpsSaved = db.getReportPumps(r2);
   assert.equal(pumpsSaved.saved, true); assert.equal(pumpsSaved.pumps.find((p) => p.pump_id === mp1).spm, 100);
+  // Tank transaction history: the receipt into the reserve tank with its running balance.
+  await page.click('#s2tabs [data-t="2.14"]');
+  await page.waitForSelector('#flLgCat');
+  await page.selectOption('#flLgCat', 'reserve');
+  await page.waitForSelector('#flLedgerT');
+  assert.match(await page.textContent('#flLedgerT'), /Initial volume.*Receipt.*Whole mud from mud plant.*100/s, 'reserve tank history shows the receipt');
+  await shot('10h-tank-history');
   step(`saved: ${saved.casing.length} casing string(s), BHA ${saved.s2.bha_id}, ${mud.checks.length} mud checks`);
   noErrors('save');
 

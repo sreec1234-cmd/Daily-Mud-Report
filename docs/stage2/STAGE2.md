@@ -230,6 +230,16 @@ Click a component for its details. Views: full drill string, BHA only, component
 vertical scale, casing shoes and open hole drawn), dimension-wise (diameters to scale with dimension arrows),
 2D technical drawing (hatched section, centre line, title block). Export PNG or PDF (A4/A3).
 
+## Fluid receipt: Active or Reserve inventory
+
+A receipt in 14.0 first takes the inventory, Active or Reserve, then the receiving tank: only the tanks of that
+inventory are listed, read from Well configuration → Mud pit configuration (Active and Suction pits are Active
+inventory; Reserve, Settling, Sand trap, Pill, Slug, Trip tank, Mixing, Storage and Premix are Reserve). The volume is
+added to that tank only. Validation refuses a tank of the other inventory, a tank of another well and a tank out of
+service. Saved receipts of earlier versions take the inventory of their tank. "Tank transaction history" lists every
+movement of one tank over the saved reports (initial volume, receipts, transfers, losses, transfers out, adjustments,
+products from 13.0, hole fill) with the running balance (`fluidTankLedger`).
+
 ## RECAP
 
 A tab of the daily report after the Casing Master, for the well of the report. Export to Excel and Print on each.
@@ -292,7 +302,7 @@ adds `section_id` (the interval / section of the line; empty = the report's hole
 
 | Permission | Methods |
 |---|---|
-| read | `listCasingMaster`, `listDrillStringMaster`, `listBhas`, `getBha`, `getReportS2`, `validateReportS2`, `getReportMud`, `validateReportMud`, `getMudSpec`, `getReportPumps`, `validateReportPumps`, `getReportSolids`, `validateReportSolids`, `getReportInventory`, `validateReportInventory`, `getReportFluids`, `validateReportFluids`, `recapReports`, `recapIntervalUsage`, `recapMonthlyProducts`, `recapMonthlyFluids`, `recapWorkbook` |
+| read | `listCasingMaster`, `listDrillStringMaster`, `listBhas`, `getBha`, `getReportS2`, `validateReportS2`, `getReportMud`, `validateReportMud`, `getMudSpec`, `getReportPumps`, `validateReportPumps`, `getReportSolids`, `validateReportSolids`, `getReportInventory`, `validateReportInventory`, `getReportFluids`, `validateReportFluids`, `fluidTankLedger`, `recapReports`, `recapIntervalUsage`, `recapMonthlyProducts`, `recapMonthlyFluids`, `recapWorkbook` |
 | edit | `saveCasingMaster`, `setCasingStatus`, `addApiCasingSizes`, `saveDrillStringMaster`, `setDrillStringStatus`, `saveBha`, `copyBha`, `deleteBha`, `saveReportS2`, `saveReportMud`, `saveReportPumps`, `saveReportSolids`, `saveReportInventory`, `saveReportFluids` |
 | approve | `approveBha` |
 
@@ -300,7 +310,7 @@ Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well 
 
 ## Tests
 
-- `npm test`: 89 tests pass: RECAP and the interval / section link in `test/recap.test.js`, hole volume and fluid inventory in `test/reportfluids.test.js`, product inventory in `test/reportinventory.test.js`, solids control and mud cleaner screens in `test/reportsolids.test.js`, mud pumps in `test/reportpumps.test.js`, hole sections and actual survey in `test/wellpath.test.js`, mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
+- `npm test`: 90 tests pass: RECAP and the interval / section link in `test/recap.test.js`, hole volume and fluid inventory in `test/reportfluids.test.js`, product inventory in `test/reportinventory.test.js`, solids control and mud cleaner screens in `test/reportsolids.test.js`, mud pumps in `test/reportpumps.test.js`, hole sections and actual survey in `test/wellpath.test.js`, mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
   design export, work string PDF, picture grid) in `test/bhaformats.test.js`; synthetic look-alike data only.
 - `node test/ui/stage2.js [screenshotDir]`: browser run of Casing Master with API sizes, Drill String Master entry
   in oilfield units, BHA tally import, BHA editor and approval, a BHA picture read by OCR, report sections 1.0 to 14.0 (numbering and groups, fluid inventory: whole mud from the fluid master with its cost, transfer, downhole loss made up from the active pit, hole volume calculated after the open hole size is entered, fluid stock, measured volume booked; active inventory; product inventory: receipts, consumption by pit, transfer out, closing stock, volume added and cost, solids control: screens, hours, shaker load and densities, mud cleaner screens in the configuration, mud checks in oilfield units, six-check limit, fluid and salt types, mud pumps: SPM above the maximum flagged, two pumps at 100 SPM = 992.9 gpm), adding casing, all six
