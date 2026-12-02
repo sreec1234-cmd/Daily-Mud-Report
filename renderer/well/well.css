@@ -335,3 +335,12 @@ tr.row-warn td { background: color-mix(in srgb, #d99a00 14%, transparent); }
   .recap-table { font-size: 9px; }
   .recap .checks { overflow: visible !important; }
 }
+
+/* 16.0 Hydraulics: the daily mud report sheet layout. */
+.hyd-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start; }
+@media (max-width: 1100px) { .hyd-grid { grid-template-columns: 1fr; } }
+.hyd-sheet th { text-align: left; font-weight: 500; white-space: nowrap; }
+.hyd-sheet thead th { font-weight: 600; }
+.hyd-sheet tr.hl th, .hyd-sheet tr.hl td { background: var(--accent-soft); }
+.hyd-sheet .out { color: var(--danger); font-weight: 600; }
+.hyd-inputs .qty input { width: 110px; }

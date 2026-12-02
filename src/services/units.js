@@ -57,6 +57,12 @@
     // Consistency index K of the power law and Herschel-Bulkley models: 1 lb·sⁿ/100ft² = 0.4788026 Pa·sⁿ,
     // 1 dyne·sⁿ/cm² = 0.1 Pa·sⁿ.
     consistency: { label: 'Consistency index K', canonical: 'Pa.s^n', units: { 'lb.s^n/100ft2': 0.4788026, 'Pa.s^n': 1, 'dyne.s^n/cm2': 0.1 } },
+    // Hydraulics (16.0): annular and pipe velocity, nozzle jet velocity, hydraulic power (1 hp = 745.699872 W,
+    // mechanical horsepower) and power per bit area (HSI, 1 hp/in² = 0.745699872 kW / 6.4516 cm²).
+    velocity: { label: 'Velocity (annular, pipe)', canonical: 'm/min', units: { 'ft/min': FT, 'm/min': 1, 'm/s': 60 } },
+    jet_velocity: { label: 'Jet velocity', canonical: 'm/s', units: { 'ft/s': FT, 'm/s': 1 } },
+    power: { label: 'Hydraulic power', canonical: 'kW', units: { hp: 0.745699872, kW: 1 } },
+    power_density: { label: 'Power per bit area (HSI)', canonical: 'kW/cm2', units: { 'hp/in2': 0.745699872 / 6.4516, 'kW/cm2': 1 } },
   };
 
   // Display names for unit codes.
@@ -64,7 +70,7 @@
     'kg/m3': 'kg/m³', m3: 'm³', 'm3/min': 'm³/min', 'm3/hr': 'm³/hr', degC: '°C', degF: '°F', 'mPa.s': 'mPa·s',
     'lb/100ft2': 'lb/100ft²', 'deg/100ft': '°/100ft', 'deg/30m': '°/30m', 'deg/10m': '°/10m', deg: '°',
     'm3/stk': 'm³/stk', um: 'µm', 'g/cc': 'g/cm³', in2: 'in²', mm2: 'mm²',
-    '1/32in': '1/32 in', 'lb.s^n/100ft2': 'lb·sⁿ/100ft²', 'Pa.s^n': 'Pa·sⁿ', 'dyne.s^n/cm2': 'dyne·sⁿ/cm²',
+    '1/32in': '1/32 in', 'lb.s^n/100ft2': 'lb·sⁿ/100ft²', 'Pa.s^n': 'Pa·sⁿ', 'dyne.s^n/cm2': 'dyne·sⁿ/cm²', 'hp/in2': 'hp/in²', 'kW/cm2': 'kW/cm²',
   };
 
   const PROFILES = {
@@ -75,6 +81,7 @@
       concentration_ion: 'mg/L', voltage: 'V', percent: '%', screen_opening: 'um', funnel_viscosity: 's/qt',
       force: 'klb', linear_weight: 'lb/ft', rotary_speed: 'rpm', area: 'in2', time_hours: 'hr',
       cake_thickness: '1/32in', titration: 'mL', consistency: 'lb.s^n/100ft2',
+      velocity: 'ft/min', jet_velocity: 'ft/s', power: 'hp', power_density: 'hp/in2',
     },
     si: {
       depth: 'm', length: 'mm', dimension: 'm', hole_size: 'mm', mud_weight: 'kg/m3', density: 'kg/m3', flow_rate: 'm3/hr',
@@ -83,6 +90,7 @@
       concentration_ion: 'mg/L', voltage: 'V', percent: '%', screen_opening: 'um', funnel_viscosity: 's/qt',
       force: 'kN', linear_weight: 'kg/m', rotary_speed: 'rpm', area: 'mm2', time_hours: 'hr',
       cake_thickness: 'mm', titration: 'mL', consistency: 'Pa.s^n',
+      velocity: 'm/min', jet_velocity: 'm/s', power: 'kW', power_density: 'kW/cm2',
     },
   };
 

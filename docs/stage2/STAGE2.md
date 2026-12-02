@@ -271,6 +271,22 @@ on screen for the report being edited, the saved lines for every earlier report)
 - **RECAP → Product concentration:** trend of a product over the reports of the well (chart and table), by hole
   section, and the wells of the rig; Excel export.
 
+## 16.0 Hydraulics
+
+- **Daily report → Hydraulics → 16.0 Hydraulics**, laid out like the daily mud report sheet: Rheology / Hydraulics by
+  annular section (type, length, annular, critical and drill string velocity, drill string and annular pressure
+  loss, flow regime), Pressure losses (total, bit, drill string, annulus, downhole tools, motor: value and %),
+  ECD / ESD with and without cuttings at the casing shoe and at TD, Bit data / fluid properties (jet velocity,
+  HHP / HSI, PV / YP, n and K) and Circulation (strokes and minutes surface to bit, bottoms up, surface to surface,
+  pits).
+- Read from the report: hole and drill string (1.0 to 5.0 with the BHA), nozzles and bit size (4.0), ROP (8.0), mud
+  weight and Fann readings of the chosen mud check (10.0, the last one by default), flow rate and SPM (11.0), active
+  pit volume (14.0) and TVD from the actual survey (else the planned survey, else MD). Entered on 16.0: the mud check,
+  the motor and downhole tool pressure losses and the cuttings density (SG 2.6 by default).
+- Equations: API RP 13D power law (`src/services/hydraulics.js`, the header lists each one). Total pressure loss
+  leaves out the surface equipment. ESD has no downhole temperature or pressure correction.
+- The inputs and the results are kept with the report when it is saved (`report_hydraulics`).
+
 ## Transaction history and undo (14.0 and 15.0)
 
 - **14.0 Fluid inventory → Transaction history** (the sixth button after Adjustments) and **15.0 Product
@@ -324,7 +340,7 @@ A tab of the daily report after the Casing Master, for the well of the report. E
   program, no internet needed). Workbooks that report a million formatted rows are read up to the last row with data.
 - `src/stage2/recap.js`: the RECAP figures and the Excel workbook (ExcelJS); window: `renderer/well/views-recap.js`.
 
-## Database (version 15)
+## Database (version 16)
 
 `casing_master`, `drillstring_master`, `bha` (well_id NULL = BHA Master; status Draft/Approved; source, source file,
 copied_from, import batch), `bha_components` (seq 1 = bit), `report_s2` (one row per report), `report_casing`,
@@ -340,21 +356,22 @@ or off, measured volumes as JSON); version 12 adds `fluid_id`, `fluid_label`, `u
 `report_fluid_tx`, and `fill_loc`, `hole_m3`, `hole_fill_m3` and `hole_json` (the calculated hole volume) on `report_fluid`; version 13
 adds `section_id` (the interval / section of the line; empty = the report's hole section) on `report_inventory_tx` and
 `report_fluid_tx`; version 14 adds `product_conc_config` (calculation method and unit of a product for a well); version 15 adds
-`tx_undo_log` (undone 13.0 / 14.0 lines: report, kind, line number, the line as JSON, reason, undone and restored by and at).
+`tx_undo_log` (undone 13.0 / 14.0 lines: report, kind, line number, the line as JSON, reason, undone and restored by and at); version 16 adds `report_hydraulics` (16.0: mud check, motor and tool losses,
+cuttings density and the results as JSON) and the velocity, jet velocity, power and HSI units.
 
 ## API
 
 | Permission | Methods |
 |---|---|
-| read | `listCasingMaster`, `listDrillStringMaster`, `listBhas`, `getBha`, `getReportS2`, `validateReportS2`, `getReportMud`, `validateReportMud`, `getMudSpec`, `getReportPumps`, `validateReportPumps`, `getReportSolids`, `validateReportSolids`, `getReportInventory`, `validateReportInventory`, `getReportFluids`, `validateReportFluids`, `fluidTankLedger`, `concentrationReport`, `concentrationHistory`, `concentrationRig`, `transactionHistory`, `recapReports`, `recapIntervalUsage`, `recapMonthlyProducts`, `recapMonthlyFluids`, `recapWorkbook` |
-| edit | `saveCasingMaster`, `setCasingStatus`, `addApiCasingSizes`, `saveDrillStringMaster`, `setDrillStringStatus`, `saveBha`, `copyBha`, `deleteBha`, `saveReportS2`, `saveReportMud`, `saveReportPumps`, `saveReportSolids`, `saveReportInventory`, `saveReportFluids`, `saveConcConfig`, `undoTransaction`, `restoreTransaction` |
+| read | `listCasingMaster`, `listDrillStringMaster`, `listBhas`, `getBha`, `getReportS2`, `validateReportS2`, `getReportMud`, `validateReportMud`, `getMudSpec`, `getReportPumps`, `validateReportPumps`, `getReportSolids`, `validateReportSolids`, `getReportInventory`, `validateReportInventory`, `getReportFluids`, `validateReportFluids`, `fluidTankLedger`, `concentrationReport`, `concentrationHistory`, `concentrationRig`, `transactionHistory`, `hydraulicsReport`, `validateReportHydraulics`, `recapReports`, `recapIntervalUsage`, `recapMonthlyProducts`, `recapMonthlyFluids`, `recapWorkbook` |
+| edit | `saveCasingMaster`, `setCasingStatus`, `addApiCasingSizes`, `saveDrillStringMaster`, `setDrillStringStatus`, `saveBha`, `copyBha`, `deleteBha`, `saveReportS2`, `saveReportMud`, `saveReportPumps`, `saveReportSolids`, `saveReportInventory`, `saveReportFluids`, `saveConcConfig`, `undoTransaction`, `restoreTransaction`, `saveReportHydraulics` |
 | approve | `approveBha` |
 
 Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well scoped).
 
 ## Tests
 
-- `npm test`: 96 tests pass: transaction history, undo and restore in `test/txhistory.test.js`, product concentration in `test/concentration.test.js`, RECAP and the interval / section link in `test/recap.test.js`, hole volume and fluid inventory in `test/reportfluids.test.js`, product inventory in `test/reportinventory.test.js`, solids control and mud cleaner screens in `test/reportsolids.test.js`, mud pumps in `test/reportpumps.test.js`, hole sections and actual survey in `test/wellpath.test.js`, mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
+- `npm test`: 99 tests pass: hydraulics worked by hand in `test/hydraulics.test.js`, transaction history, undo and restore in `test/txhistory.test.js`, product concentration in `test/concentration.test.js`, RECAP and the interval / section link in `test/recap.test.js`, hole volume and fluid inventory in `test/reportfluids.test.js`, product inventory in `test/reportinventory.test.js`, solids control and mud cleaner screens in `test/reportsolids.test.js`, mud pumps in `test/reportpumps.test.js`, hole sections and actual survey in `test/wellpath.test.js`, mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
   design export, work string PDF, picture grid) in `test/bhaformats.test.js`; synthetic look-alike data only.
 - `node test/ui/stage2.js [screenshotDir]`: browser run of Casing Master with API sizes, Drill String Master entry
   in oilfield units, BHA tally import, BHA editor and approval, a BHA picture read by OCR, report sections 1.0 to 14.0 (numbering and groups, fluid inventory: whole mud from the fluid master with its cost, transfer, downhole loss made up from the active pit, hole volume calculated after the open hole size is entered, fluid stock, measured volume booked; active inventory; product inventory: receipts, consumption by pit, transfer out, closing stock, volume added and cost, solids control: screens, hours, shaker load and densities, mud cleaner screens in the configuration, mud checks in oilfield units, six-check limit, fluid and salt types, mud pumps: SPM above the maximum flagged, two pumps at 100 SPM = 992.9 gpm), adding casing, all six

@@ -122,9 +122,9 @@ async function tally(file) {
   await go('report', { id: r2 });
   assert.match(await page.textContent('#cDaily'), /KWD$/, 'daily cost in the well currency');
   await page.waitForSelector('#s2tabs');
-  assert.equal(await page.$$eval('#s2tabs [data-t]', (b) => b.map((x) => x.dataset.t).join(' ')), '2.1 2.2 2.3 2.4 2.5 2.6 2.7 2.8 2.9 2.10 2.11 2.12 2.13 2.14 2.15 inv', 'fifteen sections and the active inventory under the daily report');
-  assert.equal(await page.$$eval('#s2tabs [data-t] .no', (b) => b.map((x) => x.textContent).join(' ')), '1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0 10.0 11.0 12.0 13.0 14.0 15.0 ∑', 'numbered 1.0 to 15.0');
-  assert.equal(await page.$$eval('#s2tabs .secnav-group', (g) => g.length), 6, 'grouped');
+  assert.equal(await page.$$eval('#s2tabs [data-t]', (b) => b.map((x) => x.dataset.t).join(' ')), '2.1 2.2 2.3 2.4 2.5 2.6 2.7 2.8 2.9 2.10 2.11 2.12 2.13 2.14 2.15 inv 2.16', 'sixteen sections and the active inventory under the daily report');
+  assert.equal(await page.$$eval('#s2tabs [data-t] .no', (b) => b.map((x) => x.textContent).join(' ')), '1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0 10.0 11.0 12.0 13.0 14.0 15.0 ∑ 16.0', 'numbered 1.0 to 16.0');
+  assert.equal(await page.$$eval('#s2tabs .secnav-group', (g) => g.length), 7, 'grouped');
   await shot('00c-report-kwd');
   step('report tabs: masters open in the report window once a daily report is started; mud properties hidden');
 
@@ -611,6 +611,31 @@ async function tally(file) {
   await page.waitForSelector('#ccT', { state: 'visible' });
   step('transaction history: undo and restore of a 14.0 and a 13.0 line');
   noErrors('transaction history');
+
+  // 16.0 Hydraulics: the sheet of the daily mud report from the sections of this report.
+  await page.click('#s2tabs [data-t="2.16"]');
+  await page.waitForSelector('#hyT, #hyReason');
+  assert.equal(await page.$('#hyReason'), null, await page.$eval('#hyReason', (e) => e.textContent).catch(() => ''));
+  assert.match(await page.textContent('#hyT'), /Length.*Ann\. Vel\..*Crit\. Vel\..*DS Vel\..*DS P\. Loss.*Ann\. P\. Loss/s);
+  assert.match(await page.textContent('#hyLoss'), /Total P\. Loss.*Bit Loss.*DS Loss.*Ann\. Loss.*DH Tools.*Motor/s);
+  assert.match(await page.textContent('#hyEcd'), /ECD \/ \+ Cut at Shoe.*ECD \/ \+ Cut at TD.*ESD \/ \+ Cut at Shoe.*ESD \/ \+ Cut at TD/s);
+  assert.match(await page.textContent('#hyBit'), /Bit JV.*Bit HHP \/ HSI.*PV \/ YP/s);
+  assert.match(await page.textContent('#hyCirc'), /Surf\. – Bit.*Btm up.*Surf\. – Surf\..*Pits/s);
+  const totalBefore = await page.textContent('#hyLoss tr.hl td');
+  await page.fill('[data-hy="motor_kpa"]', '300');
+  await page.waitForFunction((t) => document.querySelector('#hyLoss tr.hl td') && document.querySelector('#hyLoss tr.hl td').textContent !== t, totalBefore);
+  const tot = (x) => Number(x.replace(/,/g, ''));
+  assert.ok(Math.abs(tot(await page.textContent('#hyLoss tr.hl td')) - tot(totalBefore) - 300) <= 1, 'motor loss of 300 psi added to the total');
+  await shot('10l-hydraulics');
+  await page.click('#save');
+  await page.waitForFunction(() => document.querySelector('#dirty') && document.querySelector('#dirty').classList.contains('hidden'));
+  await page.waitForSelector('#s2tabs .on[data-t="2.16"]', { state: 'attached' });
+  await page.waitForSelector('#repTabs [data-rt]');
+  const hyd = db.hydraulicsReport(r2);
+  assert.equal(hyd.saved, true); assert.ok(Math.abs(hyd.settings.motor_kpa - 300 * 6.894757293) < 1e-6, 'motor loss stored in kPa');
+  assert.equal(hyd.result.ok, true);
+  step(`hydraulics: ${hyd.result.sections.length} annular sections, total ${Math.round(hyd.result.losses.total_kpa / 6.894757293)} psi, ECD at TD ${(hyd.result.td.ecd_kgm3 / 119.826427).toFixed(2)} ppg`);
+  noErrors('hydraulics');
   step(`saved: ${saved.casing.length} casing string(s), BHA ${saved.s2.bha_id}, ${mud.checks.length} mud checks`);
   noErrors('save');
 
