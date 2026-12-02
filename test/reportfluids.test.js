@@ -188,6 +188,7 @@ test('receipt into Active or Reserve inventory: only tanks of that inventory, in
   db.saveReportFluids(r2, { tx: [{ tx_type: 'loss', sub_type: 'Evaporation', from_loc: String(reserve), volume_m3: 2 }, rec('active', active, 1)] });
   const lg = db.fluidTankLedger(wellId, reserve);
   assert.equal(lg.tank.system, 'reserve');
+  near(lg.tank.capacity_m3, 36, 1e-9);
   assert.deepEqual(lg.rows.map((r) => [r.kind, r.report_no, r.in_m3, r.out_m3, r.balance_m3]), [
     ['Initial volume', null, null, null, 10], ['Receipt', 1, 15, null, 25], ['Internal transfer', 1, null, 6, 19], ['Loss', 2, null, 2, 17]]);
   assert.match(lg.rows[2].description, /to Active 1/);

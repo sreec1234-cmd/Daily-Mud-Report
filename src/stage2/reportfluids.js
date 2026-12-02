@@ -387,6 +387,8 @@ const methods = {
     const pit = this._get('SELECT * FROM mud_pits WHERE id = ? AND well_id = ? AND deleted_at IS NULL', [pitId, wellId]);
     if (!pit) throw new Error('Tank not found on this well.');
     const key = String(pit.id);
+    // Capacity as the 14.0 locations show it (listPits works it out from the rated or calculated capacity).
+    const capOf = (id) => { const x = this.listPits(wellId).pits.find((q) => q.id === id); return x ? num(x.capacity_m3) : null; };
     const system = ACTIVE_TYPES.includes(pit.pit_type) ? 'active' : 'reserve';
     const pits = new Map(this._all('SELECT id, name FROM mud_pits WHERE well_id = ?', [wellId]).map((x) => [String(x.id), x.name]));
     const where = (k) => (k === HOLE ? 'Hole' : pits.get(k) || k || '');
@@ -414,7 +416,7 @@ const methods = {
       }
       if (r.fill_loc === key && num(r.hole_fill_m3) !== null) push(r, 'Hole fill', r.hole_fill_m3 >= 0 ? 'to the hole (calculated)' : 'from the hole (calculated)', -r.hole_fill_m3);
     }
-    return { tank: { id: pit.id, key, name: pit.name, code: pit.pit_code, pit_type: pit.pit_type, system, status: pit.status, capacity_m3: num(pit.capacity_m3) }, rows, closing_m3: bal };
+    return { tank: { id: pit.id, key, name: pit.name, code: pit.pit_code, pit_type: pit.pit_type, system, status: pit.status, capacity_m3: capOf(pit.id) }, rows, closing_m3: bal };
   },
 
   getReportFluids(reportId) {
