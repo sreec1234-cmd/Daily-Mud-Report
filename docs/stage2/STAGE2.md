@@ -271,6 +271,18 @@ on screen for the report being edited, the saved lines for every earlier report)
 - **RECAP → Product concentration:** trend of a product over the reports of the well (chart and table), by hole
   section, and the wells of the rig; Excel export.
 
+## Transaction history and undo (14.0 and 15.0)
+
+- **14.0 Fluid inventory → Transaction history** (the sixth button after Adjustments) and **15.0 Product
+  concentration → Transaction history** list the saved lines of 13.0 Product inventory and 14.0 Fluid inventory:
+  this report or all reports of the well, product lines, fluid lines or both, with a search.
+- **Undo** (with an optional reason, typed on the line) takes the line out of its report and saves that report again
+  through the normal save: stock, pit volumes, daily cost and concentrations of that report and the reports after it
+  are worked out again without it. The line goes to **Undone transactions** with who undid it, when and why;
+  **Restore** puts it back at the same place in its report. Both are in the audit log.
+- Only saved lines are listed; a report with unsaved changes on screen must be saved before its lines are undone.
+  A line is either on its report or in the undo log, never both, so nothing is counted twice.
+
 ## RECAP
 
 A tab of the daily report after the Casing Master, for the well of the report. Export to Excel and Print on each.
@@ -312,7 +324,7 @@ A tab of the daily report after the Casing Master, for the well of the report. E
   program, no internet needed). Workbooks that report a million formatted rows are read up to the last row with data.
 - `src/stage2/recap.js`: the RECAP figures and the Excel workbook (ExcelJS); window: `renderer/well/views-recap.js`.
 
-## Database (version 14)
+## Database (version 15)
 
 `casing_master`, `drillstring_master`, `bha` (well_id NULL = BHA Master; status Draft/Approved; source, source file,
 copied_from, import batch), `bha_components` (seq 1 = bit), `report_s2` (one row per report), `report_casing`,
@@ -327,21 +339,22 @@ movement, locations as a pit id or `hole`, volume in m³) and `report_fluid` (on
 or off, measured volumes as JSON); version 12 adds `fluid_id`, `fluid_label`, `unit_price` and `price_unit_m3` on
 `report_fluid_tx`, and `fill_loc`, `hole_m3`, `hole_fill_m3` and `hole_json` (the calculated hole volume) on `report_fluid`; version 13
 adds `section_id` (the interval / section of the line; empty = the report's hole section) on `report_inventory_tx` and
-`report_fluid_tx`; version 14 adds `product_conc_config` (calculation method and unit of a product for a well).
+`report_fluid_tx`; version 14 adds `product_conc_config` (calculation method and unit of a product for a well); version 15 adds
+`tx_undo_log` (undone 13.0 / 14.0 lines: report, kind, line number, the line as JSON, reason, undone and restored by and at).
 
 ## API
 
 | Permission | Methods |
 |---|---|
-| read | `listCasingMaster`, `listDrillStringMaster`, `listBhas`, `getBha`, `getReportS2`, `validateReportS2`, `getReportMud`, `validateReportMud`, `getMudSpec`, `getReportPumps`, `validateReportPumps`, `getReportSolids`, `validateReportSolids`, `getReportInventory`, `validateReportInventory`, `getReportFluids`, `validateReportFluids`, `fluidTankLedger`, `concentrationReport`, `concentrationHistory`, `concentrationRig`, `recapReports`, `recapIntervalUsage`, `recapMonthlyProducts`, `recapMonthlyFluids`, `recapWorkbook` |
-| edit | `saveCasingMaster`, `setCasingStatus`, `addApiCasingSizes`, `saveDrillStringMaster`, `setDrillStringStatus`, `saveBha`, `copyBha`, `deleteBha`, `saveReportS2`, `saveReportMud`, `saveReportPumps`, `saveReportSolids`, `saveReportInventory`, `saveReportFluids`, `saveConcConfig` |
+| read | `listCasingMaster`, `listDrillStringMaster`, `listBhas`, `getBha`, `getReportS2`, `validateReportS2`, `getReportMud`, `validateReportMud`, `getMudSpec`, `getReportPumps`, `validateReportPumps`, `getReportSolids`, `validateReportSolids`, `getReportInventory`, `validateReportInventory`, `getReportFluids`, `validateReportFluids`, `fluidTankLedger`, `concentrationReport`, `concentrationHistory`, `concentrationRig`, `transactionHistory`, `recapReports`, `recapIntervalUsage`, `recapMonthlyProducts`, `recapMonthlyFluids`, `recapWorkbook` |
+| edit | `saveCasingMaster`, `setCasingStatus`, `addApiCasingSizes`, `saveDrillStringMaster`, `setDrillStringStatus`, `saveBha`, `copyBha`, `deleteBha`, `saveReportS2`, `saveReportMud`, `saveReportPumps`, `saveReportSolids`, `saveReportInventory`, `saveReportFluids`, `saveConcConfig`, `undoTransaction`, `restoreTransaction` |
 | approve | `approveBha` |
 
 Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well scoped).
 
 ## Tests
 
-- `npm test`: 93 tests pass: product concentration in `test/concentration.test.js`, RECAP and the interval / section link in `test/recap.test.js`, hole volume and fluid inventory in `test/reportfluids.test.js`, product inventory in `test/reportinventory.test.js`, solids control and mud cleaner screens in `test/reportsolids.test.js`, mud pumps in `test/reportpumps.test.js`, hole sections and actual survey in `test/wellpath.test.js`, mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
+- `npm test`: 96 tests pass: transaction history, undo and restore in `test/txhistory.test.js`, product concentration in `test/concentration.test.js`, RECAP and the interval / section link in `test/recap.test.js`, hole volume and fluid inventory in `test/reportfluids.test.js`, product inventory in `test/reportinventory.test.js`, solids control and mud cleaner screens in `test/reportsolids.test.js`, mud pumps in `test/reportpumps.test.js`, hole sections and actual survey in `test/wellpath.test.js`, mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
   design export, work string PDF, picture grid) in `test/bhaformats.test.js`; synthetic look-alike data only.
 - `node test/ui/stage2.js [screenshotDir]`: browser run of Casing Master with API sizes, Drill String Master entry
   in oilfield units, BHA tally import, BHA editor and approval, a BHA picture read by OCR, report sections 1.0 to 14.0 (numbering and groups, fluid inventory: whole mud from the fluid master with its cost, transfer, downhole loss made up from the active pit, hole volume calculated after the open hole size is entered, fluid stock, measured volume booked; active inventory; product inventory: receipts, consumption by pit, transfer out, closing stock, volume added and cost, solids control: screens, hours, shaker load and densities, mud cleaner screens in the configuration, mud checks in oilfield units, six-check limit, fluid and salt types, mud pumps: SPM above the maximum flagged, two pumps at 100 SPM = 992.9 gpm), adding casing, all six

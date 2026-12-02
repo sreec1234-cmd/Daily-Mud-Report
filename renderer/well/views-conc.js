@@ -1,5 +1,5 @@
 'use strict';
-/* global $, $$, esc, call, toast, can, dv, ul, uu, Units, Concentration, issuesList, secHead */
+/* global $, $$, esc, call, toast, can, dv, ul, uu, Units, Concentration, issuesList, secHead, txHistoryPanel */
 // 15.0 Product concentration (daily report) and the concentration RECAP. The figures come from
 // src/stage2/concentration.js (mass balance of src/services/concentration.js); this screen converts kg/m3 to the unit
 // chosen for each product (lb/bbl, ppb, kg/m³, g/L, mg/L, ppm by weight, gal/bbl, vol %).
@@ -16,7 +16,8 @@ const concKg = (v) => (v === null || v === undefined || Math.abs(v) < 5e-7 ? '' 
 const concVol = (m3) => (m3 === null || m3 === undefined ? null : Math.round(Units.fromCanonical(m3, 'volume', uu('volume')) * 10) / 10);
 const concUnitLabel = (u) => (Concentration.UNITS[u] || {}).label || u;
 
-// d: concentrationReport. ctx: { wellId, reload() }.
+const CONC_MODE = { v: 'conc' };
+// d: concentrationReport. ctx: { wellId, reportId, reload(), history: options of txHistoryPanel }.
 function concTab(body, d, ctx) {
   const ro = !can('edit');
   const P = d.products;
@@ -27,6 +28,9 @@ function concTab(body, d, ctx) {
   const masses = (pm) => Object.entries(pm || {}).filter(([, m]) => Math.abs(m) > 5e-7).map(([pid, m]) => `${name(pid)} ${concKg(m)}`).join('; ');
   const vol = (v) => `${dv(v, 'volume', 1) || '0'} ${ul('volume')}`;
   body.innerHTML = `${secHead('2.15', `<span class="muted sec-sub">mass balance from report #1 to report #${esc(d.report_no)}${d.section ? ` · section ${esc(d.section)}` : ''}</span>`)}
+    <div class="seg" id="ccMode"><button data-ccm="conc" class="${CONC_MODE.v === 'conc' ? 'on' : ''}">Concentration</button><button data-ccm="hist" class="${CONC_MODE.v === 'hist' ? 'on' : ''}">Transaction history</button></div>
+    <div id="ccHist" class="${CONC_MODE.v === 'hist' ? '' : 'hidden'}"></div>
+    <div id="ccMain" class="${CONC_MODE.v === 'hist' ? 'hidden' : ''}">
     <div class="pump-kpis" id="ccKpis">
       <div class="kpi"><div class="k">Active mud volume</div><div class="v">${esc(dv(d.active_m3, 'volume', 1) || '0')} <small>${esc(ul('volume'))}</small></div><div class="s">opening ${esc(vol(d.active_open_m3))} · active pits and hole</div></div>
       <div class="kpi"><div class="k">Reserve volume</div><div class="v">${esc(dv(d.reserve_m3, 'volume', 1) || '0')} <small>${esc(ul('volume'))}</small></div><div class="s">other pits</div></div>
@@ -57,7 +61,17 @@ function concTab(body, d, ctx) {
       <li>Retained = product mass ÷ volume of the active system (Active and Suction pits + hole). Daily added = mass added to the active system today ÷ its closing volume (as if nothing was lost). Cumulative added = all mass added to date ÷ all mud built to date (initial pit volumes, whole mud, base fluid, water, product volume). Interval = mass added in the hole section ÷ (volume on location at its start + mud built in it).</li>
       <li>Calculation method per product (for this well): solids by mass (lb/bbl, kg/m³), liquid additives by volume (gal/bbl, vol %: need the product SG), dissolved chemicals (mg/L, or ppm by weight: needs the mud weight of 10.0). Mass of a quantity: pack size × quantity (Master inventory), for liquids × SG.</li>
       <li>Nothing is stored: the balance is worked out again from the saved reports (and the lines on screen for this report) every time, so editing a report never counts anything twice. Each figure comes from the report and line listed under Sources.</li>
-    </ul>`;
+      <li>Transaction history: the saved 13.0 and 14.0 lines behind these figures, with Undo and Restore.</li>
+    </ul></div>`;
+  // Concentration or the transaction history behind it (13.0 lines by default), with undo.
+  const showHist = () => { if (ctx.history) txHistoryPanel($('#ccHist', body), { key: 'product', wellId: ctx.wellId, ...ctx.history }); };
+  $$('[data-ccm]', body).forEach((b) => { b.onclick = () => {
+    CONC_MODE.v = b.dataset.ccm;
+    $$('[data-ccm]', body).forEach((x) => x.classList.toggle('on', x === b));
+    $('#ccHist', body).classList.toggle('hidden', CONC_MODE.v !== 'hist'); $('#ccMain', body).classList.toggle('hidden', CONC_MODE.v === 'hist');
+    if (CONC_MODE.v === 'hist') showHist();
+  }; });
+  if (CONC_MODE.v === 'hist') showHist();
   const saveCfg = async (pid, method, unit) => {
     try { await call('saveConcConfig', ctx.wellId, pid, { method, unit }); toast('Calculation method saved'); ctx.reload(); } catch (err) { toast(err.message, true); }
   };

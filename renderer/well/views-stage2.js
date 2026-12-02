@@ -602,15 +602,34 @@ async function mountReportSections(host, o) {
       getCheck: () => flCheck,
       openInv: () => openTab('inv'),
       changed: async (full) => { markDirty(); if (full) tabs['2.14'](); await revalFl(); fluidsRefresh(body, fl, flCheck); },
+      history: histOpts(),
     });
   };
+  // Transaction history (14.0 and 15.0): undo and restore of saved lines. The lines of this report are read again
+  // after a change to it; a report with unsaved changes on screen is saved first.
+  const reloadLines = async () => {
+    const [i2, f2] = await Promise.all([call('getReportInventory', o.id), call('getReportFluids', o.id)]);
+    iv.tx = i2.tx.map((t) => ({ ...t })); iv.saved = i2.saved;
+    fl.tx = f2.tx.map((t) => ({ ...t })); fl.measured = { ...f2.measured }; fl.include_treatment = f2.include_treatment; fl.fill_loc = f2.fill_loc; fl.saved = f2.saved;
+  };
+  const histOpts = () => ({
+    reportId: o.id,
+    canChange: (rid) => (dirty && rid === o.id ? 'This report has unsaved changes: save it first, then undo or restore its lines.' : null),
+    afterChange: async (res) => {
+      if (res.report_id === o.id) await reloadLines();
+      fl.histCount = null;
+      invCheck = await call('validateReportInventory', o.id, iv.tx);
+      await checkFluids(); showCheck(); costOut();
+      await tabs[tab]();
+    },
+  });
   // 15.0 Product concentration: the mass balance with the 13.0 and 14.0 lines as on screen.
   tabs['2.15'] = async () => {
     renderCalc = () => {};
     body.innerHTML = '<div class="empty">Working out the concentrations…</div>';
     try {
       const d = await call('concentrationReport', o.id, { inventoryTx: iv.tx, fluidData: flPayload(), geometry: geoPayload() });
-      if (tab === '2.15') concTab(body, d, { wellId: data.report.well_id, reload: () => tabs['2.15']() });
+      if (tab === '2.15') concTab(body, d, { wellId: data.report.well_id, reportId: o.id, reload: () => tabs['2.15'](), history: histOpts() });
     } catch (err) { body.innerHTML = `<div class="notice">${esc(err.message)}</div>`; }
   };
   tabs.inv = () => {
@@ -915,7 +934,7 @@ function inventoryRefresh(body, iv, c) {
 // geometry (sections 1.0 to 5.0); its change and the hole losses are taken from the pit that fills the hole. Fluid
 // stock per fluid of the master: opening + received − used − backload − lost. The volumes, stock and cost are worked
 // out on the server (src/stage2/reportfluids.js, src/services/holevolume.js); every volume in the well's units.
-const FL_SUBS = [['receipt', 'Receipts', '+ Add receipt'], ['transfer', 'Internal transfers', '+ Add transfer'], ['loss', 'Losses', '+ Add loss'], ['transfer_out', 'Transfers out', '+ Add transfer out'], ['adjustment', 'Adjustments', '+ Add adjustment']];
+const FL_SUBS = [['receipt', 'Receipts', '+ Add receipt'], ['transfer', 'Internal transfers', '+ Add transfer'], ['loss', 'Losses', '+ Add loss'], ['transfer_out', 'Transfers out', '+ Add transfer out'], ['adjustment', 'Adjustments', '+ Add adjustment'], ['history', 'Transaction history', null]];
 const flSwatch = (l) => `<span class="fl-sw" style="background:${esc(l.kind === 'hole' ? 'var(--ink)' : (l.color || 'var(--line)'))}"></span>`;
 // Transaction history of one tank: Active or Reserve inventory, then a tank of it (pits of the Well configuration).
 function fluidLedger(body, fl, locs) {
@@ -1008,10 +1027,10 @@ function fluidsTab(body, fl, cb) {
     <div class="pump-kpis" id="flKpis"></div>
     <h3>Hole volume</h3>
     <div id="flHole"></div>
-    <div class="seg" id="flSub">${FL_SUBS.map(([k, l]) => `<button data-fsub="${k}" class="${k === sub ? 'on' : ''}">${esc(l)} <span class="cnt">${lines(k).length}</span></button>`).join('')}</div>
-    <div class="checks"><table class="edit inv-table fl-table" id="flT"><thead><tr>${head[sub]}</tr></thead><tbody>
+    <div class="seg" id="flSub">${FL_SUBS.map(([k, l]) => `<button data-fsub="${k}" class="${k === sub ? 'on' : ''}">${esc(l)} <span class="cnt" ${k === 'history' ? 'id="flHistCnt" title="Saved fluid lines of the well"' : ''}>${k === 'history' ? esc(fl.histCount ?? '…') : lines(k).length}</span></button>`).join('')}</div>
+    ${sub === 'history' ? '<div id="flHist"></div>' : `<div class="checks"><table class="edit inv-table fl-table" id="flT"><thead><tr>${head[sub]}</tr></thead><tbody>
       ${L.map(([t, i]) => `<tr data-fx="${i}">${row[sub](t, i)}</tr>`).join('') || `<tr><td colspan="11" class="empty">No ${esc(FL_SUBS.find((x) => x[0] === sub)[1].toLowerCase())} on this report.</td></tr>`}</tbody></table></div>
-    ${ro ? '' : `<div class="toolbar" style="margin-top:8px"><button class="btn sm primary" id="flAdd">${esc(FL_SUBS.find((x) => x[0] === sub)[2])}</button></div>`}
+    ${ro ? '' : `<div class="toolbar" style="margin-top:8px"><button class="btn sm primary" id="flAdd">${esc(FL_SUBS.find((x) => x[0] === sub)[2])}</button></div>`}`}
     <label class="check-line"><input type="checkbox" id="flTreat" ${fl.include_treatment ? 'checked' : ''} ${ro ? 'disabled' : ''}><span>Count the volume of the products added in 13.0 Product inventory, fresh mix and treatment (<span id="flTreatV"></span>)</span></label>
     <h3>Volume by pit: opening to closing</h3>
     <div class="checks"><table class="data compact inv-stock fl-loc" id="flLoc"><thead><tr><th>Location</th><th class="num">${uh('Opening', 'volume')}</th><th class="num">Base fluid</th><th class="num">Water</th><th class="num">Products</th><th class="num">Weight. mat.</th><th class="num">Mixed</th><th class="num">Whole mud</th><th class="num">Transfers</th><th class="num">Sent out</th><th class="num">Losses</th><th class="num">Adj.</th><th class="num">${uh('Closing', 'volume')}</th><th class="num">Full</th><th class="num">${uh('Measured', 'volume')}</th><th class="num">Diff.</th><th></th></tr></thead>
@@ -1039,6 +1058,9 @@ function fluidsTab(body, fl, cb) {
     </ul>`;
   fluidsRefresh(body, fl, c);
   fluidLedger(body, fl, locs);
+  // 6 Transaction history: saved lines of the well with undo.
+  if (fl.histCount === null || fl.histCount === undefined) call('transactionHistory', fl.well_id, { kind: 'fluid' }).then((x) => { fl.histCount = x.rows.length; const e = $('#flHistCnt', body); if (e) e.textContent = fl.histCount; }).catch(() => {});
+  if (sub === 'history' && cb.history) txHistoryPanel($('#flHist', body), { key: 'fluid', wellId: fl.well_id, ...cb.history });
   const goInv = $('[data-goinv]', body); if (goInv) goInv.onclick = () => cb.openInv();
   $$('[data-fsub]', body).forEach((b) => { b.onclick = () => { fl.sub = b.dataset.fsub; fluidsTab(body, fl, cb); }; });
   if ($('#flAdd', body)) $('#flAdd', body).onclick = () => {

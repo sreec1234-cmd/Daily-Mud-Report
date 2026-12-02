@@ -575,6 +575,42 @@ async function tally(file) {
   await page.waitForSelector('#flLedgerT');
   assert.match(await page.textContent('#flLedgerT'), /Initial volume.*Receipt.*Whole mud from mud plant.*100/s, 'reserve tank history shows the receipt');
   await shot('10h-tank-history');
+  // 6 Transaction history: the saved lines with Undo (reason on the line) and Restore.
+  assert.match(await page.textContent('#flSub'), /Transaction history/);
+  await page.click('[data-fsub="history"]');
+  await page.waitForSelector('#flHist [data-thlist] [data-undo]');
+  assert.equal(await page.$$eval('#flHist [data-thlist] [data-undo]', (b) => b.length), 4, 'the four saved fluid lines of this report');
+  const firstFl = flSaved.tx[0];
+  await page.click('#flHist [data-thlist] [data-undo]');
+  await page.fill('#flHist [data-ureason]', 'UI test');
+  await page.click('#flHist [data-uok]');
+  await page.waitForFunction(() => document.querySelectorAll('#flHist [data-restore]').length === 1);
+  assert.equal(db.getReportFluids(r2).tx.length, 3, 'line taken out of the report');
+  assert.match(await page.textContent('#flHist [data-thundone]'), /UI test/);
+  assert.equal(await page.textContent('#flSub [data-fsub="receipt"] .cnt'), String(flSaved.tx.filter((t) => t.tx_type === 'receipt').length - (firstFl.tx_type === 'receipt' ? 1 : 0)), 'the lines on screen follow');
+  await shot('10j-fluid-history-undo');
+  await page.click('#flHist [data-restore]');
+  await page.waitForFunction(() => document.querySelectorAll('#flHist [data-restore]').length === 0 && document.querySelectorAll('#flHist [data-undo]').length === 4);
+  assert.deepEqual(db.getReportFluids(r2).tx.map((t) => [t.tx_type, t.volume_m3]), flSaved.tx.map((t) => [t.tx_type, t.volume_m3]), 'restored at its place');
+  // 15.0: the product lines behind the concentrations, with undo.
+  await page.click('#s2tabs [data-t="2.15"]');
+  await page.waitForSelector('#ccMode');
+  await page.click('[data-ccm="hist"]');
+  await page.waitForSelector('#ccHist [data-thlist] [data-undo]');
+  assert.equal(await page.$$eval('#ccHist [data-thlist] [data-undo]', (b) => b.length), 5, 'the five saved product lines of this report');
+  await page.click('#ccHist [data-thlist] [data-undo]');
+  await page.click('#ccHist [data-uok]');
+  await page.waitForFunction(() => document.querySelectorAll('#ccHist [data-restore]').length === 1);
+  assert.equal(db.getReportInventory(r2).tx.length, 4);
+  await shot('10k-concentration-history-undo');
+  await page.click('#ccHist [data-restore]');
+  await page.waitForFunction(() => document.querySelectorAll('#ccHist [data-restore]').length === 0 && document.querySelectorAll('#ccHist [data-undo]').length === 5);
+  assert.equal(db.getReportInventory(r2).tx.length, 5);
+  assert.equal(db.getReportInventory(r2).check.stock.find((x) => x.product_id === pBar).closing, 350, 'stock as before');
+  await page.click('[data-ccm="conc"]');
+  await page.waitForSelector('#ccT', { state: 'visible' });
+  step('transaction history: undo and restore of a 14.0 and a 13.0 line');
+  noErrors('transaction history');
   step(`saved: ${saved.casing.length} casing string(s), BHA ${saved.s2.bha_id}, ${mud.checks.length} mud checks`);
   noErrors('save');
 
