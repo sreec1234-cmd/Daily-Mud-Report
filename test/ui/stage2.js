@@ -459,8 +459,14 @@ async function tally(file) {
   await page.click('#s2tabs [data-t="2.14"]');
   await page.waitForSelector('#flHoleV');
   const flRow = '#flT tbody tr:last-child';
+  // + Add: wait until the new line is drawn (the checks run first).
+  const flAdd = async () => {
+    const before = await page.$$eval('#flT tbody tr[data-fx]', (t) => t.length);
+    await page.click('#flAdd');
+    await page.waitForFunction((b) => document.querySelectorAll('#flT tbody tr[data-fx]').length > b, before);
+  };
   // Whole mud from the fluid master: 100 bbl at 13.89 per bbl into the reserve pit.
-  await page.click('#flAdd');
+  await flAdd();
   assert.equal(await page.$eval(`${flRow} [data-fk="sub_type"]`, (e) => e.value), 'Whole mud from mud plant');
   assert.equal(await page.$eval(`${flRow} [data-fk="fluid_id"]`, (e) => e.value), String(obmRev), 'the only fluid of the master is chosen');
   // Active or Reserve inventory first: only the tanks of that inventory, from the Well configuration.
@@ -478,13 +484,13 @@ async function tally(file) {
   assert.equal(await page.textContent(`${flRow} [data-fc]`), '1,389.00', 'cost = 100 bbl × 13.89');
   assert.equal(await page.$$eval('#flT [data-fk="to_loc"] option[value="hole"]', (o) => o.length), 0, 'a calculated hole takes no receipts');
   await page.click('[data-fsub="transfer"]');
-  await page.click('#flAdd');
+  await flAdd();
   await page.selectOption(`${flRow} [data-fk="from_loc"]`, String(pitR));
   await page.selectOption(`${flRow} [data-fk="to_loc"]`, String(pitA));
   await page.fill(`${flRow} [data-fk="volume_m3"]`, '50');
   await page.selectOption(`${flRow} [data-fk="fluid_id"]`, String(obmRev));
   await page.click('[data-fsub="loss"]');
-  await page.click('#flAdd');
+  await flAdd();
   await page.selectOption(`${flRow} [data-fk="sub_type"]`, 'Formation (downhole)');
   await page.waitForTimeout(400);
   assert.equal(await page.$eval(`${flRow} [data-fk="from_loc"]`, (e) => e.value), 'hole', 'a downhole loss comes out of the hole');
