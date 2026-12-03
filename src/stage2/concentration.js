@@ -8,6 +8,7 @@ const { num, str } = require('../stage1/core');
 const C = require('../services/concentration');
 const { addedBy, productPack } = require('./reportinventory');
 const { HOLE, ACTIVE_TYPES } = require('./reportfluids');
+const { cleanConc } = require('./wellprofile');
 
 const V14_SQL = `
 CREATE TABLE product_conc_config (
@@ -98,6 +99,7 @@ const methods = {
           fillLoc = T.fill_loc || liveEval.fill_loc; fill = T.hole_auto ? T.hole_fill_m3 : null; hole = T.hole_auto ? T.hole_m3 : null;
         }
       }
+      tx = tx.map((t) => ({ ...t, conc: t.tx_type === 'receipt' ? cleanConc(t.conc !== undefined && t.conc !== null ? t.conc : t.conc_json) : null }));
       return { id: r.id, report_no: r.report_no, report_date: r.report_date, section_id: r.section_id, roles: rolesOf.get(r.id) || {}, tx, lines, include_treatment: include, fill_loc: fillLoc, hole_fill_m3: fill, hole_m3: hole,
         mud_kgm3: this._concMudWeight(r.id) };
     });
@@ -109,6 +111,7 @@ const methods = {
     const ids = new Set();
     for (const d of days) for (const l of d.lines) ids.add(Number(l.product_id));
     for (const m of formulations.values()) for (const pid of m.keys()) ids.add(pid);
+    for (const d of days) for (const t of d.tx) for (const x of t.conc || []) ids.add(Number(x.product_id));
     const products = this._concProducts(wellId, [...ids].filter(Boolean));
     const locs = this._concLocations(wellId);
     const res = C.run(days, { locs, products, formulations });

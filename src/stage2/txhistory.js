@@ -25,7 +25,7 @@ CREATE TABLE tx_undo_log (
 CREATE INDEX idx_undo_well ON tx_undo_log(well_id);
 `;
 const KINDS = ['product', 'fluid'];
-const FL_COLS = ['tx_type', 'sub_type', 'from_loc', 'to_loc', 'volume_m3', 'reference', 'remarks', 'fluid_id', 'fluid_label', 'unit_price', 'price_unit_m3', 'section_id', 'grp', 'grp_total_m3'];
+const FL_COLS = ['tx_type', 'sub_type', 'from_loc', 'to_loc', 'volume_m3', 'reference', 'remarks', 'fluid_id', 'fluid_label', 'unit_price', 'price_unit_m3', 'section_id', 'grp', 'grp_total_m3', 'conc_json'];
 const IV_COLS = ['tx_type', 'sub_type', 'product_id', 'qty', 'pit_id', 'pit_label', 'reference', 'unit_price', 'remarks', 'section_id'];
 const pick = (t, cols) => Object.fromEntries(cols.map((k) => [k, t[k] === undefined ? null : t[k]]));
 

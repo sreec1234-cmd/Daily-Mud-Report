@@ -155,10 +155,12 @@
         const base = { source: '14.0', report_id: d.id, report_no: d.report_no, line: t.seq, kind: `${t.tx_type}${t.sub_type ? ` (${t.sub_type})` : ''}`, volume_m3: v, product_masses: null };
         if (t.tx_type === 'receipt' && locs.has(t.to_loc)) {
           V.set(t.to_loc, V.get(t.to_loc) + v); cum.built_m3 += v; secOf(secKey(t.section_id)).built_m3 += v;
-          const f = t.fluid_id ? ctx.formulations.get(Number(t.fluid_id)) : null;
+          // Concentrations typed on the receipt (14.0), else those of the fluid master formulation.
+          const typed = Array.isArray(t.conc) && t.conc.length ? new Map(t.conc.filter((x) => ctx.products.has(Number(x.product_id))).map((x) => [Number(x.product_id), Number(x.kgm3) || 0])) : null;
+          const f = typed || (t.fluid_id ? ctx.formulations.get(Number(t.fluid_id)) : null);
           const pm = new Map();
-          if (f) for (const [pid, c] of f) { addM(t.to_loc, pid, v * c); madd(flows.received, pid, v * c); madd(cum.added, pid, v * c); madd(secOf(secKey(t.section_id)).added, pid, v * c); pm.set(pid, v * c); }
-          sources.push({ ...base, location: locs.get(t.to_loc).name, product_masses: Object.fromEntries(pm), note: f ? 'products of the fluid master formulation' : 'no product (dilution)' });
+          if (f) for (const [pid, c] of f) { if (!(c > 0)) continue; addM(t.to_loc, pid, v * c); madd(flows.received, pid, v * c); madd(cum.added, pid, v * c); madd(secOf(secKey(t.section_id)).added, pid, v * c); pm.set(pid, v * c); }
+          sources.push({ ...base, location: locs.get(t.to_loc).name, product_masses: Object.fromEntries(pm), note: typed ? 'product concentrations typed on the receipt' : f ? 'products of the fluid master formulation' : 'no product (dilution)' });
         } else if (t.tx_type === 'adjustment' && locs.has(t.to_loc)) {
           const sign = t.sub_type === 'Correction' ? Math.sign(v) : 1;
           neutral(t.to_loc, V.get(t.to_loc) + sign * Math.abs(v));

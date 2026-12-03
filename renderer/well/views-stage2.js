@@ -230,13 +230,13 @@ s1view('s2-bha', async (o = {}) => {
 // Internal keys (2.1 ...) stay as they were saved and checked; the report shows them numbered 1.0 to 14.0, grouped.
 // 'inv' (Active inventory) is a view of 13.0 and 14.0 together, with nothing of its own to save.
 const S2_TABS = [
-  ['2.1', '1.0', 'Well information'], ['2.2', '2.0', 'Cased hole'], ['2.3', '3.0', 'Open hole'], ['2.4', '4.0', 'Bit information'], ['2.5', '5.0', 'Drill string'],
+  ['2.1', '1.0', 'Well information'], ['2.2', '2.0', 'Cased hole'], ['2.3', '3.0', 'Open hole'], ['wp', '3.1', 'Well profile'], ['2.4', '4.0', 'Bit information'], ['2.5', '5.0', 'Drill string'],
   ['2.6', '6.0', 'BHA import'], ['2.7', '7.0', 'BHA visualization'], ['2.8', '8.0', 'Drilling parameters'], ['2.9', '9.0', 'Time distribution'],
   ['2.10', '10.0', 'Mud properties'], ['2.11', '11.0', 'Mud pumps'], ['2.12', '12.0', 'Solids control equipment'],
   ['2.13', '13.0', 'Product inventory'], ['2.14', '14.0', 'Fluid inventory'], ['2.15', '15.0', 'Product concentration'], ['inv', '∑', 'Active inventory'],
   ['2.16', '16.0', 'Hydraulics'],
 ];
-const S2_GROUPS = [['Well and hole', ['2.1', '2.2', '2.3', '2.4']], ['Drill string and BHA', ['2.5', '2.6', '2.7']], ['Operations', ['2.8', '2.9']], ['Fluids and circulation', ['2.10', '2.11']], ['Solids control', ['2.12']], ['Inventory', ['2.13', '2.14', '2.15', 'inv']], ['Hydraulics', ['2.16']]];
+const S2_GROUPS = [['Well and hole', ['2.1', '2.2', '2.3', 'wp', '2.4']], ['Drill string and BHA', ['2.5', '2.6', '2.7']], ['Operations', ['2.8', '2.9']], ['Fluids and circulation', ['2.10', '2.11']], ['Solids control', ['2.12']], ['Inventory', ['2.13', '2.14', '2.15', 'inv']], ['Hydraulics', ['2.16']]];
 const secNo = (k) => (S2_TABS.find((t) => t[0] === k) || [k, k])[1];
 const secName = (k) => { const t = S2_TABS.find((x) => x[0] === k); return t ? `${t[1]} ${t[2]}` : k; };
 const secHead = (k, extra = '') => { const t = S2_TABS.find((x) => x[0] === k); return `<div class="sec-head"><span class="sec-no">${esc(t[1])}</span><h2>${esc(t[2])}</h2>${extra}</div>`; };
@@ -254,6 +254,7 @@ async function mountReportSections(host, o) {
   const st = {
     s2: { ...data.s2 }, casing: data.casing.map((c) => ({ ...c })), openhole: { ...data.openhole }, bit: { ...data.bit, nozzles: (data.bit.nozzles || []).map((z) => ({ ...z })) },
     time: data.time.map((t) => ({ ...t, from_time: null, to_time: null })), bha: data.bha,
+    well_fluids: (data.well_fluids || []).map((f) => ({ ...f })),
   };
   const md = { ...mud0, checks: mud0.checks.map((c) => ({ ...c })), extra: (mud0.extra || []).map((x) => ({ ...x, values: [...(x.values || [])] })) };
   delete md.check;
@@ -282,11 +283,11 @@ async function mountReportSections(host, o) {
   fl.check = flCheck;
   const flPayload = () => ({ tx: fl.tx, measured: fl.measured, include_treatment: fl.include_treatment, fill_loc: fl.fill_loc, roles: fl.roles });
   // Well geometry as typed in 1.0 to 5.0, for the hole volume.
-  const geoPayload = () => ({ md_m: st.s2.md_m, bit_depth_m: st.s2.bit_depth_m, bha_id: st.s2.bha_id, casing: st.casing, openhole: st.openhole, bit_size_mm: st.bit.size_mm });
+  const geoPayload = () => ({ md_m: st.s2.md_m, bit_depth_m: st.s2.bit_depth_m, bha_id: st.s2.bha_id, casing: st.casing, openhole: st.openhole, bit_size_mm: st.bit.size_mm, well_fluids: st.well_fluids });
   const volOut = () => { if (o.onVolume) o.onVolume(`${dv(flCheck.totals.circulating_m3, 'volume', 1) || '0'} ${ul('volume')}`); };
   let dirty = false;
   let hydCheck = { errors: [], warnings: [] }; // 16.0 Hydraulics
-  const payload = () => ({ ...st.s2, casing: st.casing, openhole: st.openhole, bit: st.bit, time: st.time.filter((t) => t.hours || t.category || t.description).map((t) => ({ ...t, from_time: null, to_time: null })) });
+  const payload = () => ({ ...st.s2, casing: st.casing, openhole: st.openhole, bit: st.bit, well_fluids: st.well_fluids, time: st.time.filter((t) => t.hours || t.category || t.description).map((t) => ({ ...t, from_time: null, to_time: null })) });
   const mudPayload = () => ({ ...md, checks: md.checks, interval_id: st.s2.interval_id, md_m: st.s2.md_m });
   const pumpPayload = () => pu.pumps.map((p) => ({ pump_id: p.pump_id, spm: p.spm }));
   const solidsPayload = () => ({ fromConfig: so.fromConfig, shakers: so.shakers, equipment: so.equipment });
@@ -361,14 +362,33 @@ async function mountReportSections(host, o) {
     '2.2': () => {
       const master = [];
       const draw = async () => {
-        body.innerHTML = `${secHead('2.2')}<table class="edit compact"><thead><tr><th>#</th><th>Description</th><th class="num">${uh('OD', 'length')}</th><th class="num">${uh('Weight', 'linear_weight')}</th><th class="num">${uh('ID', 'length')}</th><th>Grade</th><th class="num">${uh('Top MD', 'depth')}</th><th class="num">${uh('Shoe MD', 'depth')}</th><th class="num">${uh('Length', 'depth')}</th><th>Liner</th><th></th></tr></thead>
+        const progHole = (c) => { const h = L.holeSizes.find((x) => x.casing_size_mm && Math.abs(x.casing_size_mm - (c.od_mm || 0)) < 1); return h ? h.hole_size_mm : null; };
+        body.innerHTML = `${secHead('2.2')}<div class="checks"><table class="edit compact cas-t"><thead><tr><th>#</th><th>Description</th><th class="num">${uh('OD', 'length')}</th><th class="num">${uh('Weight', 'linear_weight')}</th><th class="num">${uh('ID', 'length')}</th><th>Grade</th><th class="num">${uh('Top MD', 'depth')}</th><th class="num">${uh('Shoe MD', 'depth')}</th><th class="num">${uh('Length', 'depth')}</th><th>Liner</th><th class="cem-h">Cemented</th><th class="num cem-h">${uh('Top of cement', 'depth')}</th><th class="num cem-h">${uh('Hole size', 'hole_size')}</th><th class="num cem-h">${uh('Cement volume', 'volume')}</th><th></th></tr></thead>
           <tbody>${st.casing.map((c, i) => `<tr data-i="${i}"><td>${i + 1}</td><td>${esc(c.description)}</td><td class="num">${esc(dv(c.od_mm, 'length', 3))}</td><td class="num">${esc(dv(c.weight_kgm, 'linear_weight', 1))}</td><td class="num">${esc(dv(c.id_mm, 'length', 3))}</td><td>${esc(c.grade || '')}</td>
             <td class="num"><input data-ck="top_md_m" data-q="depth" type="number" step="any" style="width:90px" value="${esc(dn(c.top_md_m, 'depth'))}"></td>
             <td class="num"><input data-ck="shoe_md_m" data-q="depth" type="number" step="any" style="width:90px" value="${esc(dn(c.shoe_md_m, 'depth'))}"></td>
             <td class="num calc">${esc(c.shoe_md_m !== null && c.shoe_md_m !== undefined && c.top_md_m !== null && c.top_md_m !== undefined ? dv(c.shoe_md_m - c.top_md_m, 'depth', 1) : '')}</td>
-            <td style="text-align:center"><input type="checkbox" data-ck="liner" style="width:auto" ${c.liner ? 'checked' : ''}></td><td><button class="x" data-rm="${i}">×</button></td></tr>`).join('') || `<tr><td colspan="11" class="empty">No casing on this report yet.</td></tr>`}</tbody></table>
-          <div class="toolbar" style="margin-top:8px"><button class="btn" id="addCas">+ Add new casing</button>${L.holeSizes.some((h) => h.casing_size_mm) ? '<span class="muted">Shoe depths can come from the approved drilling programme: pick the casing and the shoe is suggested.</span>' : ''}</div>`;
-        $$('[data-ck]', body).forEach((el) => { el.onchange = () => { const c = st.casing[Number(el.closest('tr').dataset.i)]; c[el.dataset.ck] = el.type === 'checkbox' ? el.checked : cv(el.value, 'depth'); changed(); draw(); }; });
+            <td style="text-align:center"><input type="checkbox" data-ck="liner" style="width:auto" ${c.liner ? 'checked' : ''}></td>
+            <td class="cem-c"><select data-ck="cemented" class="cem-sel ${c.cemented ? 'yes' : 'no'}" title="Is this string cemented?"><option value="0" ${c.cemented ? '' : 'selected'}>No</option><option value="1" ${c.cemented ? 'selected' : ''}>Yes</option></select></td>
+            <td class="num cem-c">${c.cemented ? `<input data-ck="toc_md_m" data-q="depth" type="number" step="any" style="width:90px" value="${esc(dn(c.toc_md_m, 'depth'))}" placeholder="${esc(dn(c.top_md_m ?? 0, 'depth'))}" title="Top of cement (blank: the top of the string)">` : ''}</td>
+            <td class="num cem-c">${c.cemented ? `<input data-ck="hole_mm" data-q="hole_size" type="number" step="any" style="width:80px" value="${esc(dn(c.hole_mm, 'hole_size'))}" placeholder="${esc(progHole(c) ? dn(progHole(c), 'hole_size') : '')}" title="Hole size the casing was run in (blank: from the drilling programme)">` : ''}</td>
+            <td class="num calc cem-c" data-cemv="${i}"></td><td><button class="x" data-rm="${i}">×</button></td></tr>`).join('') || `<tr><td colspan="15" class="empty">No casing on this report yet.</td></tr>`}</tbody>
+          <tfoot id="cemFoot"></tfoot></table></div>
+          <div class="toolbar" style="margin-top:8px"><button class="btn" id="addCas">+ Add new casing</button>${L.holeSizes.some((h) => h.casing_size_mm) ? '<span class="muted">Shoe depths can come from the approved drilling programme: pick the casing and the shoe is suggested.</span>' : ''}</div>
+          <p class="hint">Cemented: the annulus between the casing and the open hole it was run in (or the casing outside it, where the top of cement is inside it), from the top of cement to the shoe, is filled with cement: annular volume = π/4 × (hole size² − casing OD²) × length. It is shown in 14.0 Fluid inventory and 3.1 Well profile as cement behind casing. Not cemented: the annulus is left as it is.</p>`;
+        $$('[data-ck]', body).forEach((el) => { el.onchange = () => {
+          const c = st.casing[Number(el.closest('tr').dataset.i)]; const k = el.dataset.ck;
+          if (k === 'cemented') { c.cemented = el.value === '1'; if (c.cemented && (c.hole_mm === null || c.hole_mm === undefined)) c.hole_mm = progHole(c); }
+          else c[k] = el.type === 'checkbox' ? el.checked : cv(el.value, el.dataset.q || 'depth');
+          changed(); draw();
+        }; });
+        // Cement volume of each cemented string, from the 14.0 calculation.
+        checkFluids().then(() => {
+          const o = (flCheck && flCheck.other) || { cement: [] };
+          for (const r of o.cement || []) { const td = $(`[data-cemv="${r.ix}"]`, body); if (td) { td.textContent = dv(r.volume_m3, 'volume', 2); td.title = `open-hole annulus ${dv(r.open_m3, 'volume', 2)} · cased annulus ${dv(r.cased_m3, 'volume', 2)} ${ul('volume')}`; } }
+          const f = $('#cemFoot', body);
+          if (f && (o.cement || []).length) f.innerHTML = `<tr><td colspan="13" style="text-align:right"><b>Cement behind casing</b> <span class="muted small">(shown in 14.0 Fluid inventory)</span></td><td class="num close"><b>${esc(dv(o.cement_m3, 'volume', 2))}</b></td><td></td></tr>`;
+        });
         $$('[data-rm]', body).forEach((b) => { b.onclick = () => { if (!askDelete(`casing ${st.casing[Number(b.dataset.rm)].description || ''}`)) return; st.casing.splice(Number(b.dataset.rm), 1); changed(); draw(); }; });
         $('#addCas').onclick = () => addCasing();
       };
@@ -410,6 +430,18 @@ async function mountReportSections(host, o) {
       $('#fromShoe').onclick = () => { st.openhole.start_md_m = check.calc.last_shoe_m; changed(); tabs['2.3'](); };
       $('#toMd').onclick = () => { st.openhole.end_md_m = st.s2.md_m; changed(); tabs['2.3'](); };
       renderCalc = () => { $('#c23').innerHTML = `${calcBox('Interval length', esc(fmtQ(check.calc.oh_length_m, 'depth', 1)))}${calcBox('Open hole volume', esc(fmtQ(check.calc.oh_volume_m3, 'volume', 1)))}${calcBox('Volume with washout', esc(fmtQ(check.calc.oh_volume_washout_m3, 'volume', 1)))}`; };
+      body.insertAdjacentHTML('beforeend', '<div class="toolbar"><button class="btn" id="goWp" type="button">3.1 Well profile: cased and open hole schematic →</button></div>');
+      $('#goWp').onclick = () => openTab('wp');
+    },
+    // 3.1 Well profile: drawing of the cased and open hole, fluids other than mud over depth intervals.
+    wp: async () => {
+      renderCalc = () => {};
+      await checkFluids();
+      wellProfileTab(body, {
+        st, lookups: L, head: secHead('wp', '<span class="muted sec-sub">from 1.0 MD, 2.0 Cased hole, 3.0 Open hole and 5.0 Drill string, as typed</span>'),
+        title: `${data.well ? data.well.name : ''} · report #${data.report.report_no} · ${data.report.report_date}`,
+        check: () => flCheck, refresh: async () => { await checkFluids(); showCheck(); }, changed: () => changed(), open: (k) => openTab(k),
+      });
     },
     '2.4': () => {
       const drawNoz = () => `<table class="edit compact" style="max-width:360px"><thead><tr><th class="num">Count</th><th class="num">Size (1/32")</th><th></th></tr></thead><tbody>${st.bit.nozzles.map((z, i) => `<tr data-z="${i}"><td class="num"><input data-zk="count" type="number" step="1" style="width:70px" value="${esc(z.count ?? '')}"></td><td class="num"><input data-zk="size_32nd" type="number" step="1" style="width:70px" value="${esc(z.size_32nd ?? '')}"></td><td><button class="x" data-zrm="${i}">×</button></td></tr>`).join('')}</tbody></table><button class="btn sm" id="addZ" style="margin-top:6px">+ Nozzle size</button>`;
@@ -499,12 +531,29 @@ async function mountReportSections(host, o) {
       const draw = () => {
         body.innerHTML = `${secHead('2.9')}<table class="edit compact" id="tdT"><thead><tr><th class="num">Hours</th><th>Activity</th><th>Description</th><th>NPT</th><th></th></tr></thead>
           <tbody>${st.time.map((t, i) => `<tr data-i="${i}"><td class="num"><input data-tk="hours" type="number" step="0.25" min="0" max="24" style="width:90px" placeholder="h" value="${esc(t.hours !== null && t.hours !== undefined ? +Number(t.hours).toFixed(4) : '')}"></td>
-            <td><select data-tk="category">${opt(L.timeCategories, t.category, { blankLabel: '' })}</select></td><td><input data-tk="description" style="min-width:260px" value="${esc(t.description || '')}"></td>
+            <td>${t.newCat ? `<span class="act-new"><input data-tnew="${i}" placeholder="Type the activity" style="width:170px" value="${esc(t.category || '')}"><button class="btn sm" data-tok="${i}" type="button" title="Add this activity">Add</button><button class="x" data-tcancel="${i}" type="button" title="Back to the list">×</button></span>`
+              : `<select data-tk="category">${opt(L.timeCategories.includes(t.category) || !t.category ? L.timeCategories : [...L.timeCategories, t.category], t.category, { blankLabel: '' })}<option value="__new">+ Add an activity not in the list…</option></select>`}</td><td><input data-tk="description" style="min-width:260px" value="${esc(t.description || '')}"></td>
             <td style="text-align:center"><input type="checkbox" data-tk="npt" style="width:auto" ${t.npt ? 'checked' : ''}></td><td><button class="x" data-rm="${i}">×</button></td></tr>`).join('')}</tbody></table>
           <div class="toolbar" style="margin-top:8px"><button class="btn sm" id="addT">+ Add row</button><span class="spacer"></span><span id="tsum"></span></div>`;
+        // An activity not in the list: typed once, then offered in the list (and on the next reports of the well).
+        const commitNew = (i) => {
+          const t = st.time[i]; const el = $(`[data-tnew="${i}"]`, body);
+          const v = el ? el.value.trim().replace(/\s+/g, ' ') : '';
+          if (!v) { toast('Type the activity first', true); return; }
+          const same = L.timeCategories.find((x) => x.toLowerCase() === v.toLowerCase());
+          t.category = same || v; delete t.newCat;
+          if (!same) L.timeCategories.push(v);
+          changed(); draw();
+        };
+        $$('[data-tok]', body).forEach((b) => { b.onclick = () => commitNew(Number(b.dataset.tok)); });
+        // Typed text counts at once (saving without pressing Add keeps it).
+        $$('[data-tnew]', body).forEach((el) => { el.oninput = () => { st.time[Number(el.dataset.tnew)].category = el.value.trim().replace(/\s+/g, ' '); changed(); }; });
+        $$('[data-tnew]', body).forEach((el) => { el.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); commitNew(Number(el.dataset.tnew)); } if (e.key === 'Escape') { const t = st.time[Number(el.dataset.tnew)]; delete t.newCat; t.category = t.prevCat || ''; draw(); } }; });
+        $$('[data-tcancel]', body).forEach((b) => { b.onclick = () => { const t = st.time[Number(b.dataset.tcancel)]; delete t.newCat; t.category = t.prevCat || ''; draw(); }; });
         $$('[data-tk]', body).forEach((el) => { el.onchange = () => {
           const t = st.time[Number(el.closest('tr').dataset.i)];
           const k = el.dataset.tk;
+          if (k === 'category' && el.value === '__new') { t.prevCat = t.category || ''; t.category = ''; t.newCat = true; draw(); const n = $(`[data-tnew="${el.closest('tr').dataset.i}"]`, body); if (n) n.focus(); return; }
           t[k] = el.type === 'checkbox' ? el.checked : k === 'hours' ? (el.value === '' ? null : Number(el.value)) : el.value;
           // No redraw: a click on + Add row right after typing must not be lost.
           changed(); renderCalc();
@@ -592,7 +641,7 @@ async function mountReportSections(host, o) {
       changed: async (full) => { markDirty(); if (full) tabs['2.13'](); await revalInv(); inventoryRefresh(body, iv, invCheck); },
     });
     const h = $('.sec-head', body);
-    if (h) { h.insertAdjacentHTML('beforeend', '<span class="spacer"></span><button class="btn sm" data-goinv type="button">View active inventory</button>'); $('[data-goinv]', h).onclick = () => openTab('inv'); }
+    if (h) { h.insertAdjacentHTML('beforeend', `<span class="spacer"></span>${invButton()}`); $('[data-goinv]', h).onclick = () => openTab('inv'); }
   };
   let flTmr;
   const revalFl = () => new Promise((res) => { clearTimeout(flTmr); flTmr = setTimeout(async () => { await checkFluids(); showCheck(); costOut(); res(); }, 250); });
@@ -657,9 +706,11 @@ async function mountReportSections(host, o) {
   };
   tabs.inv = () => {
     renderCalc = () => {};
-    activeInventoryTab(body, iv, invCheck, fl, flCheck, { open: (k) => openTab(k) });
+    activeInventoryTab(body, iv, invCheck, fl, flCheck, { open: (k) => openTab(k), back: () => openTab(backTab), backName: secName(backTab) });
   };
-  const openTab = async (t) => { tab = t; showCheck(); await tabs[t](); renderCalc(); };
+  // The Active inventory remembers the section it was opened from, for "Back to report".
+  let backTab = '2.14';
+  const openTab = async (t) => { if (t === 'inv' && tab !== 'inv') backTab = tab; tab = t; showCheck(); await tabs[t](); renderCalc(); };
   $$('#s2tabs [data-t]').forEach((b) => { b.onclick = () => openTab(b.dataset.t); });
   const validate = async () => {
     [check, mudCheck, pumpCheck] = await Promise.all([call('validateReportS2', o.id, payload()), call('validateReportMud', o.id, mudPayload()), call('validateReportPumps', o.id, pumpPayload(), { fromConfig: pu.refresh })]);
@@ -988,7 +1039,11 @@ function fluidLedger(body, fl, locs) {
   catEl.onchange = () => { fl.ledger.cat = catEl.value; fill(); load(); };
   tankEl.onchange = () => { fl.ledger.tank = tankEl.value; load(); };
 }
-const cpTx = (t) => ({ ...t, ...(Array.isArray(t.dist) ? { dist: t.dist.map((d) => ({ ...d })) } : {}) });
+const cpTx = (t) => ({ ...t, ...(Array.isArray(t.dist) ? { dist: t.dist.map((d) => ({ ...d })) } : {}), ...(Array.isArray(t.conc) ? { conc: t.conc.map((c) => ({ ...c })) } : {}) });
+// Concentration of a product in whole mud: kept in kg/m3, shown in kg/m3 or lb/bbl.
+const FL_CONC_UNITS = { 'kg/m3': ['kg/m³', 1], 'lb/bbl': ['lb/bbl', 2.853010174] };
+// The big button that opens the Active inventory (13.0 and 14.0).
+const invButton = () => '<button class="btn inv-big" data-goinv type="button" title="Products and fluids on location: Active system and Reserve pits"><span class="inv-ic" aria-hidden="true">▤</span><span class="inv-tx"><b>View active inventory</b><small>Active system · Reserve pits · Products</small></span></button>';
 const flMoney = (v) => (v === null || v === undefined ? '' : Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 function fluidsTab(body, fl, cb) {
   const c = cb.getCheck();
@@ -1039,6 +1094,24 @@ function fluidsTab(body, fl, cb) {
     const r = roleOf(k); const was = fl.base_roles[k] || r;
     return `<select data-drole="${esc(k)}" class="fl-role ${r}" ${ro ? 'disabled' : ''} title="Status of the tank from this report on: Active (circulated with the active system) or Reserve">${[['active', 'Active'], ['reserve', 'Reserve']].map(([v, l]) => `<option value="${v}" ${r === v ? 'selected' : ''}>${l}</option>`).join('')}</select>${r !== was ? ` <span class="tag">was ${was === 'active' ? 'Active' : 'Reserve'}</span>` : ''}`;
   };
+  // Product concentrations of whole mud received: typed on the receipt, else those of the fluid master formulation.
+  const cu = FL_CONC_UNITS[fl.concUnit] ? fl.concUnit : 'kg/m3';
+  const [cuLabel, cuF] = FL_CONC_UNITS[cu];
+  const prodName = (pid) => { const p = (fl.conc_products || []).find((x) => x.id === Number(pid)); return p ? p.name : `Product ${pid}`; };
+  const cNum = (k) => (k === null || k === undefined ? '' : +(k / cuF).toFixed(4));
+  const concRow = (t, i) => {
+    if (!fl.options.whole_mud.includes(t.sub_type)) return '';
+    const form = (fl.formulations || {})[t.fluid_id] || [];
+    const typed = Array.isArray(t.conc) && t.conc.length;
+    const pSel = (j, cur) => `<select data-ck2="product_id" data-cx="${i}" data-cj="${j}" ${ro ? 'disabled' : ''}><option value="">Product…</option>${(fl.conc_products || []).map((p) => `<option value="${p.id}" ${Number(cur) === p.id ? 'selected' : ''}>${esc(p.name)}${p.code ? ` · ${esc(p.code)}` : ''}</option>`).join('')}${cur && !(fl.conc_products || []).some((p) => p.id === Number(cur)) ? `<option value="${esc(cur)}" selected>${esc(prodName(cur))}</option>` : ''}</select>`;
+    return `<tr class="fl-dist fl-conc" data-fx="${i}"><td></td><td colspan="7"><div class="fl-dist-box"><span class="fl-dist-h">Product concentration in the whole mud</span>
+      ${typed || t.concOpen ? `<table class="compact fl-dist-t"><thead><tr><th>Product</th><th class="num">Concentration (${esc(cuLabel)})</th><th class="num">In this receipt</th><th></th></tr></thead><tbody>
+        ${(t.conc || []).map((c, j) => `<tr><td>${pSel(j, c.product_id)}</td><td class="num"><input data-ck2="kgm3" data-cx="${i}" data-cj="${j}" type="number" step="any" min="0" style="width:110px" value="${esc(cNum(c.kgm3))}" ${ro ? 'readonly' : ''} placeholder="0"></td>
+          <td class="num calc" data-cmass="${i}:${j}">${c.kgm3 !== null && c.kgm3 !== undefined && Number(t.volume_m3) > 0 ? `${(+(c.kgm3 * Number(t.volume_m3)).toFixed(1)).toLocaleString('en-US')} kg` : ''}</td><td>${ro ? '' : `<button class="x" data-crm="${i}:${j}" type="button" title="Remove">×</button>`}</td></tr>`).join('')}</tbody></table>` : ''}
+      <div class="fl-dist-foot">${ro ? '' : `<button class="btn sm" data-cadd="${i}" type="button">+ Product</button>${form.length ? `<button class="btn sm" data-cform="${i}" type="button" title="Fill in the concentrations of the fluid master formulation, to change them">Start from the formulation</button>` : ''}`}
+        <select class="fl-cu" data-cunit="1" title="Unit of the concentrations">${Object.entries(FL_CONC_UNITS).map(([k, [l]]) => `<option value="${k}" ${k === cu ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+        <span class="fl-dist-sum ${typed ? 'ok' : ''}">${typed ? `${t.conc.length} product${t.conc.length > 1 ? 's' : ''} typed: used in 15.0 Product concentration` : form.length ? `Not typed: 15.0 uses the formulation, ${esc(form.map((x) => `${x.name} ${cNum(x.kgm3)}`).join(', '))} ${esc(cuLabel)}` : 'Not typed and no formulation: counted as mud with no product (dilution)'}</span></div></div></td><td></td></tr>`;
+  };
   const distRow = (t, i) => {
     if (!Array.isArray(t.dist)) t.dist = [{ to_loc: t.to_loc || null, volume_m3: t.volume_m3 ?? null }];
     return `<tr class="fl-dist" data-fx="${i}"><td></td><td colspan="7"><div class="fl-dist-box"><span class="fl-dist-h">Distribute into tanks</span>
@@ -1067,7 +1140,9 @@ function fluidsTab(body, fl, cb) {
   const pits = locs.filter((l) => l.kind === 'pit');
   const lg = fl.legacy;
   const fmtN = (v) => (v === null || v === undefined ? '–' : Number(v).toLocaleString('en-US', { maximumFractionDigits: 1 }));
-  body.innerHTML = `${secHead('2.14', `<span class="muted sec-sub">${pits.length} pits and the hole · opening ${fl.prev_report_no ? `from report #${esc(fl.prev_report_no)}` : 'from the initial pit volumes (first report)'}</span><span class="spacer"></span><button class="btn sm" data-goinv type="button">View active inventory</button>`)}
+  body.innerHTML = `${secHead('2.14', `<span class="muted sec-sub">${pits.length} pits and the hole · opening ${fl.prev_report_no ? `from report #${esc(fl.prev_report_no)}` : 'from the initial pit volumes (first report)'}</span><span class="spacer"></span>${invButton()}`)}
+    <div class="bal-bar"><button class="btn primary bal-btn" id="flBalBtn" type="button">✓ Check volume balance</button><span id="flBalChip"></span><span class="muted small">Checks every pit and the hole, the total on location, transfers, receipts, measured volumes and the fluid stock for any discrepancy.</span></div>
+    <div id="flBal"></div>
     ${lg ? `<div class="notice">Volumes typed on the old screen for this report (${esc(fl.legacy_unit)}): active ${esc(fmtN(lg.active))}, reserve ${esc(fmtN(lg.reserve))}, hole ${esc(fmtN(lg.hole))}. Enter the day's movements below, or the measured volume of each pit; saving replaces the old figures.</div>` : ''}
     ${!pits.length ? '<div class="notice">No mud pits for this well yet. Add them in Well management → Mud pit configuration (type, size and initial volume).</div>' : ''}
     ${!fluids.length ? '<div class="notice">No fluids in the fluid master of this well yet. Add the whole mud formulations in Well management → OBM Master and assign them to the well: they are offered here with their price.</div>' : ''}
@@ -1075,9 +1150,11 @@ function fluidsTab(body, fl, cb) {
     <div class="pump-kpis" id="flKpis"></div>
     <h3>Hole volume</h3>
     <div id="flHole"></div>
+    <h3>Fluids in the well other than mud</h3>
+    <div id="flOther"></div>
     <div class="seg" id="flSub">${FL_SUBS.map(([k, l]) => `<button data-fsub="${k}" class="${k === sub ? 'on' : ''}">${esc(l)} <span class="cnt" ${k === 'history' ? 'id="flHistCnt" title="Saved fluid lines of the well"' : ''}>${k === 'history' ? esc(fl.histCount ?? '…') : lines(k).length}</span></button>`).join('')}</div>
     ${sub === 'history' ? '<div id="flHist"></div>' : `<div class="checks"><table class="edit inv-table fl-table" id="flT"><thead><tr>${head[sub]}</tr></thead><tbody>
-      ${L.map(([t, i]) => `<tr data-fx="${i}" ${sub === 'receipt' ? 'class="fl-rc"' : ''}>${row[sub](t, i)}</tr>${sub === 'receipt' ? distRow(t, i) : ''}`).join('') || `<tr><td colspan="11" class="empty">No ${esc(FL_SUBS.find((x) => x[0] === sub)[1].toLowerCase())} on this report.</td></tr>`}</tbody></table></div>
+      ${L.map(([t, i]) => `<tr data-fx="${i}" ${sub === 'receipt' ? 'class="fl-rc"' : ''}>${row[sub](t, i)}</tr>${sub === 'receipt' ? distRow(t, i) + concRow(t, i) : ''}`).join('') || `<tr><td colspan="11" class="empty">No ${esc(FL_SUBS.find((x) => x[0] === sub)[1].toLowerCase())} on this report.</td></tr>`}</tbody></table></div>
     ${ro ? '' : `<div class="toolbar" style="margin-top:8px"><button class="btn sm primary" id="flAdd">${esc(FL_SUBS.find((x) => x[0] === sub)[2])}</button></div>`}`}
     <label class="check-line"><input type="checkbox" id="flTreat" ${fl.include_treatment ? 'checked' : ''} ${ro ? 'disabled' : ''}><span>Count the volume of the products added in 13.0 Product inventory, fresh mix and treatment (<span id="flTreatV"></span>)</span></label>
     <h3>Volume by pit: opening to closing</h3>
@@ -1114,6 +1191,23 @@ function fluidsTab(body, fl, cb) {
   if (fl.histCount === null || fl.histCount === undefined) call('transactionHistory', fl.well_id, { kind: 'fluid' }).then((x) => { fl.histCount = x.rows.length; const e = $('#flHistCnt', body); if (e) e.textContent = fl.histCount; }).catch(() => {});
   if (sub === 'history' && cb.history) txHistoryPanel($('#flHist', body), { key: 'fluid', wellId: fl.well_id, ...cb.history });
   const goInv = $('[data-goinv]', body); if (goInv) goInv.onclick = () => cb.openInv();
+  $('#flBalBtn', body).onclick = () => { fl.showBal = true; fluidsRefresh(body, fl, cb.getCheck()); const p = $('#flBal', body); if (p) p.scrollIntoView({ block: 'nearest' }); };
+  // Product concentrations of whole mud received.
+  $$('[data-ck2]', body).forEach((el) => { el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => {
+    const t = fl.tx[Number(el.dataset.cx)]; const c = t.conc[Number(el.dataset.cj)];
+    if (el.dataset.ck2 === 'product_id') { c.product_id = el.value ? Number(el.value) : null; cb.changed(false); return; }
+    c.kgm3 = el.value === '' ? null : Number(el.value) * cuF;
+    const m = $(`[data-cmass="${el.dataset.cx}:${el.dataset.cj}"]`, body); if (m) m.textContent = c.kgm3 !== null && Number(t.volume_m3) > 0 ? `${(+(c.kgm3 * Number(t.volume_m3)).toFixed(1)).toLocaleString('en-US')} kg` : '';
+    cb.changed(false);
+  }); });
+  $$('[data-cadd]', body).forEach((b) => { b.onclick = () => { const t = fl.tx[Number(b.dataset.cadd)]; if (!Array.isArray(t.conc)) t.conc = []; t.conc.push({ product_id: null, kgm3: null }); t.concOpen = true; cb.changed(true); }; });
+  $$('[data-cform]', body).forEach((b) => { b.onclick = () => {
+    const t = fl.tx[Number(b.dataset.cform)]; const form = (fl.formulations || {})[t.fluid_id] || [];
+    if (Array.isArray(t.conc) && t.conc.length && !window.confirm('Replace the concentrations typed on this receipt with those of the formulation?')) return;
+    t.conc = form.map((x) => ({ product_id: x.product_id, kgm3: x.kgm3 })); t.concOpen = true; cb.changed(true);
+  }; });
+  $$('[data-crm]', body).forEach((b) => { b.onclick = () => { const [i, j] = b.dataset.crm.split(':').map(Number); fl.tx[i].conc.splice(j, 1); cb.changed(true); }; });
+  $$('[data-cunit]', body).forEach((el) => { el.onchange = () => { fl.concUnit = el.value; fluidsTab(body, fl, cb); }; });
   $$('[data-fsub]', body).forEach((b) => { b.onclick = () => { fl.sub = b.dataset.fsub; fluidsTab(body, fl, cb); }; });
   if ($('#flAdd', body)) $('#flAdd', body).onclick = () => {
     const last = [...fl.tx].reverse().find((t) => t.tx_type === sub);
@@ -1211,6 +1305,16 @@ function fluidsRefresh(body, fl, c) {
       <div class="check-line">Mud for the hole (new hole and hole losses) is taken from <select id="flFill" ${!can('edit') ? 'disabled' : ''}><option value="">(no pit)</option>${pits.map((l) => `<option value="${esc(l.key)}" ${t.fill_loc === l.key ? 'selected' : ''}>${esc(l.name)}${l.pit_type ? ` (${esc(l.pit_type)})` : ''}</option>`).join('')}</select></div>`
     : `<div class="notice">Hole volume not calculated: ${esc(h ? h.reason : 'no well geometry')}. Until then the hole is kept from its own movements (transfers to and from the hole, losses).</div>`;
   const tv = $('#flTreatV', body); if (tv) tv.textContent = `${vol(t.product_m3 + t.weight_m3, 2) || '0'} ${ul('volume')} today`;
+  // Fluids other than mud: over depth intervals of the hole (3.1) and cement behind casing (2.0).
+  const oth = $('#flOther', body);
+  if (oth) oth.innerHTML = otherFluidsTable(c);
+  // Volume balance: the chip always, the detail once asked for.
+  const B = c.balance;
+  const chip = $('#flBalChip', body);
+  if (chip && B) chip.innerHTML = B.ok ? '<span class="bal-chip ok">✓ Balanced · no discrepancy</span>' : `<span class="bal-chip bad">⚠ ${B.discrepancies} discrepanc${B.discrepancies === 1 ? 'y' : 'ies'}</span>`;
+  const bp = $('#flBal', body);
+  if (bp && B && fl.showBal) bp.innerHTML = balancePanel(B);
+  const bc = $('#flBalClose', body); if (bc) bc.onclick = () => { fl.showBal = false; bp.innerHTML = ''; };
   const cost = new Map();
   c.rows.forEach((r, i) => { const k = r.ui_ix ?? i; const v = r.cost ?? r.value ?? null; if (v !== null) cost.set(k, (cost.get(k) || 0) + v); else if (!cost.has(k)) cost.set(k, null); });
   for (const [k, v] of cost) { const td = $(`[data-fc="${k}"]`, body); if (td) td.textContent = v === null ? '' : flMoney(v); }
@@ -1245,6 +1349,26 @@ function fluidsRefresh(body, fl, c) {
   }
   $('#flFluid', body).innerHTML = fluidSummary(c);
 }
+// Volumes in the check details come as ⟦m3⟧: shown in the volume unit of the well.
+const balText = (s) => String(s || '').replace(/⟦([^⟧]+)⟧/g, (m, n) => `${dv(Number(n), 'volume', 2) || '0'} ${ul('volume')}`);
+// Result of the volume balance check: one line per check, with what was compared.
+function balancePanel(B) {
+  return `<div class="bal-panel ${B.ok ? 'ok' : 'bad'}"><div class="bal-head"><span class="bal-ic">${B.ok ? '✓' : '⚠'}</span><div><b>${B.ok ? 'Volume balanced: no discrepancy' : `${B.discrepancies} discrepanc${B.discrepancies === 1 ? 'y' : 'ies'} found`}</b>
+    <div class="small">${B.ok ? `All ${B.checks.length} checks pass: every volume adds up, from the opening to the closing of this report.` : 'Correct the lines marked below, then check again.'}</div></div><span class="spacer"></span><button class="btn sm" id="flBalClose" type="button">Close</button></div>
+    <ul class="bal-list">${B.checks.map((x) => `<li class="${x.ok ? 'ok' : 'bad'}"><span class="bal-mk">${x.ok ? '✓' : '✗'}</span><span><b>${esc(x.label)}</b><br><span class="muted small">${esc(balText(x.detail))}</span></span></li>`).join('')}</ul></div>`;
+}
+// Fluids in the well other than mud (3.1 Well profile intervals and cement behind casing of 2.0).
+function otherFluidsTable(c) {
+  const o = c.other || { fluids: [], cement: [], fluids_m3: 0, cement_m3: 0 };
+  const t = c.totals; const vol = (v, d = 2) => dv(v, 'volume', d) || '0';
+  if (!(o.fluids || []).length && !(o.cement || []).length) return '<div class="muted small" style="margin-bottom:8px">Only mud in the well. Assign a fluid (for example a cement plug) to a depth interval in 3.1 Well profile; set a casing as cemented in 2.0 Cased hole.</div>';
+  return `<div class="checks"><table class="data compact inv-stock" id="flOtherT"><thead><tr><th>Fluid</th><th>Where</th><th class="num">${uh('Top', 'depth')}</th><th class="num">${uh('Bottom', 'depth')}</th><th class="num">${uh('Volume', 'volume')}</th><th>In the inventory</th></tr></thead><tbody>
+    ${(o.fluids || []).map((f) => `<tr><td><span class="fl-sw" style="background:${esc(wpFluidColor(f.fluid))}"></span><b>${esc(f.fluid)}</b></td><td>In the hole (3.1)</td><td class="num">${esc(dv(f.top_md_m, 'depth', 1))}</td><td class="num">${esc(dv(f.bottom_md_m, 'depth', 1))}</td><td class="num close"><b>${esc(vol(f.volume_m3))}</b></td><td class="muted small">taken off the mud in the hole</td></tr>`).join('')}
+    ${(o.cement || []).map((r) => `<tr><td><span class="fl-sw" style="background:#9e9e9e"></span><b>Cement behind ${esc(r.description)}</b></td><td>Annulus (2.0)${r.cased_m3 > 1e-9 ? ` <span class="muted small">open hole ${esc(vol(r.open_m3))} · cased ${esc(vol(r.cased_m3))}</span>` : ''}</td><td class="num">${esc(dv(r.toc_md_m, 'depth', 1))}</td><td class="num">${esc(dv(r.shoe_md_m, 'depth', 1))}</td><td class="num close"><b>${esc(vol(r.volume_m3))}</b></td><td class="muted small">behind the casing, not in the mud</td></tr>`).join('')}</tbody>
+    <tfoot><tr><td colspan="4"><b>Other fluids in the well</b></td><td class="num"><b>${esc(vol(o.total_m3))}</b></td><td></td></tr>
+    <tr><td colspan="4">Mud in the hole${t.hole_auto ? ' (calculated)' : ''}</td><td class="num">${esc(vol(t.hole_m3))}</td><td></td></tr>
+    <tr><td colspan="4"><b>Total fluid in the well</b></td><td class="num"><b>${esc(vol(t.in_well_m3))}</b></td><td></td></tr></tfoot></table></div>`;
+}
 function fluidStockTable(c) {
   const vol = (v, d = 2) => (v === null || v === undefined ? '' : dv(v, 'volume', d));
   const sg = (v) => (Math.abs(v) < 5e-7 ? '' : `${v > 0 ? '+' : '−'}${dv(Math.abs(v), 'volume', 2)}`);
@@ -1277,7 +1401,15 @@ function activeInventoryTab(body, iv, ic, fl, fc, cb) {
   const onLoc = ic.stock.filter((x) => x.closing > 1e-9).length;
   const status = (x) => (x.closing < -1e-9 ? '<span class="tag bad">negative</span>' : Math.abs(x.closing) <= 1e-9 ? '<span class="tag">out of stock</span>' : x.below_min ? '<span class="tag warn">below minimum</span>' : '<span class="tag ok">OK</span>');
   const bar = (pct) => (pct === null ? '' : `<span class="fill-bar"><span style="width:${Math.max(0, Math.min(100, pct)).toFixed(0)}%"></span></span> ${pct.toFixed(0)} %`);
-  body.innerHTML = `${secHead('inv', `<span class="muted sec-sub">on location at the end of this report: products from 13.0, fluids from 14.0</span><span class="spacer"></span><button class="btn sm" data-go="2.13" type="button">13.0 Product inventory</button><button class="btn sm" data-go="2.14" type="button">14.0 Fluid inventory</button>`)}
+  const backBtn = (id) => `<button class="btn back-btn" id="${id}" type="button" title="Back to ${esc(cb.backName || 'the report')}">← Back to report <small>${esc(cb.backName || '')}</small></button>`;
+  const pitRows = (xs) => xs.map((l) => `<tr class="${l.closing_m3 < -1e-6 ? 'neg' : ''}"><td>${flSwatch(l)}<b>${esc(l.name)}</b> <span class="muted small">${esc(l.code || '')}</span>${l.status === 'Out of service' ? ' <span class="tag">out of service</span>' : ''}</td><td>${esc(l.kind === 'hole' ? (t.hole_auto ? 'Hole (calculated)' : 'Hole') : l.pit_type || '')}</td><td>${esc(l.fluid_type || '')}</td>
+        <td class="num">${esc(vol(l.opening_m3, 2))}</td><td class="num close"><b>${esc(vol(l.closing_m3, 2))}</b></td><td class="num">${esc(l.capacity_m3 ? vol(l.capacity_m3) : '')}</td><td>${bar(l.fill_pct)}</td><td class="num">${l.measured_m3 === null ? '' : esc(vol(l.measured_m3, 2))}</td></tr>`).join('');
+  const pitHead = `<thead><tr><th>Location</th><th>Type</th><th>Fluid</th><th class="num">${uh('Opening', 'volume')}</th><th class="num">${uh('Closing', 'volume')}</th><th class="num">${uh('Capacity', 'volume')}</th><th>Fill</th><th class="num">${uh('Measured', 'volume')}</th></tr></thead>`;
+  const sumRow = (label, xs) => `<tfoot><tr><td colspan="3"><b>${esc(label)}</b></td><td class="num">${esc(vol(xs.reduce((a, l) => a + l.opening_m3, 0), 2))}</td><td class="num close"><b>${esc(vol(xs.reduce((a, l) => a + l.closing_m3, 0), 2))}</b></td><td class="num">${esc(vol(xs.filter((l) => l.kind === 'pit').reduce((a, l) => a + (l.capacity_m3 || 0), 0)))}</td><td colspan="2"></td></tr></tfoot>`;
+  const act = fc.locations.filter((l) => l.system !== 'reserve');
+  const res = fc.locations.filter((l) => l.system === 'reserve');
+  body.innerHTML = `<div class="inv-top">${backBtn('aiBack')}<span class="spacer"></span><button class="btn sm" data-go="2.13" type="button">13.0 Product inventory</button><button class="btn sm" data-go="2.14" type="button">14.0 Fluid inventory</button></div>
+    ${secHead('inv', '<span class="muted sec-sub">on location at the end of this report: products from 13.0, fluids from 14.0 (Active system and Reserve pits)</span>')}
     <div class="pump-kpis" id="aiKpis">
       <div class="kpi"><div class="k">Fluid on location</div><div class="v">${esc(vol(t.closing_m3))} <small>${esc(ul('volume'))}</small></div><div class="s">pits ${esc(vol(t.active_m3 + t.reserve_m3))} · hole ${esc(vol(t.hole_m3))}</div></div>
       <div class="kpi"><div class="k">Circulating volume</div><div class="v">${esc(vol(t.circulating_m3))} <small>${esc(ul('volume'))}</small></div><div class="s">active pits + hole${t.hole_auto ? ' (calculated)' : ''}</div></div>
@@ -1285,10 +1417,13 @@ function activeInventoryTab(body, iv, ic, fl, fc, cb) {
       <div class="kpi"><div class="k">Products on location</div><div class="v">${onLoc}</div><div class="s">${p.below_min ? `${p.below_min} below minimum` : 'none below minimum'}</div></div>
       <div class="kpi"><div class="k">Stock value</div><div class="v">${esc(flMoney(p.stock_value + t.stock_value))}</div><div class="s">products ${esc(flMoney(p.stock_value))} · whole mud ${esc(flMoney(t.stock_value))}</div></div>
     </div>
-    <h3>Fluids</h3>
-    <div class="checks"><table class="data compact inv-stock" id="aiFluids"><thead><tr><th>Location</th><th>Type</th><th>Fluid</th><th class="num">${uh('Volume', 'volume')}</th><th class="num">${uh('Capacity', 'volume')}</th><th>Fill</th><th class="num">${uh('Measured', 'volume')}</th></tr></thead>
-      <tbody>${fc.locations.map((l) => `<tr class="${l.closing_m3 < -1e-6 ? 'neg' : ''}"><td>${flSwatch(l)}<b>${esc(l.name)}</b></td><td>${esc(l.kind === 'hole' ? (t.hole_auto ? 'Hole (calculated)' : 'Hole') : l.pit_type || '')}</td><td>${esc(l.fluid_type || '')}</td>
-        <td class="num close"><b>${esc(vol(l.closing_m3, 2))}</b></td><td class="num">${esc(l.capacity_m3 ? vol(l.capacity_m3) : '')}</td><td>${bar(l.fill_pct)}</td><td class="num">${l.measured_m3 === null ? '' : esc(vol(l.measured_m3, 2))}</td></tr>`).join('')}</tbody></table></div>
+    ${fc.balance ? `<div class="bal-line">${fc.balance.ok ? '<span class="bal-chip ok">✓ Volumes balanced · no discrepancy</span>' : `<span class="bal-chip bad">⚠ ${fc.balance.discrepancies} volume discrepanc${fc.balance.discrepancies === 1 ? 'y' : 'ies'}: see 14.0 Fluid inventory → Check volume balance</span>`}</div>` : ''}
+    <h3 class="inv-h act">Active system <span class="muted small">Active and Suction pits and the hole: circulated</span></h3>
+    <div class="checks"><table class="data compact inv-stock" id="aiActive">${pitHead}<tbody>${pitRows(act) || '<tr><td colspan="8" class="empty">No Active pits.</td></tr>'}</tbody>${sumRow('Circulating volume (active pits + hole)', act)}</table></div>
+    <h3 class="inv-h res">Reserve pits <span class="muted small">reserve and storage, not circulated</span></h3>
+    <div class="checks"><table class="data compact inv-stock" id="aiReserve">${pitHead}<tbody>${pitRows(res) || '<tr><td colspan="8" class="empty">No Reserve pits on this report.</td></tr>'}</tbody>${sumRow('Reserve and storage', res)}</table></div>
+    <h3>Fluids in the well other than mud</h3>
+    ${otherFluidsTable(fc)}
     <div class="checks" style="margin-top:8px">${fluidSummary(fc)}</div>
     <h3>Whole mud stock</h3>
     <div class="checks">${fluidStockTable(fc)}</div>
@@ -1297,8 +1432,10 @@ function activeInventoryTab(body, iv, ic, fl, fc, cb) {
       <tbody>${prods.map((x) => `<tr class="${x.closing < -1e-9 ? 'neg' : x.below_min ? 'low' : ''}"><td><b>${esc(x.name)}</b> <span class="muted small">${esc(x.code)}</span></td><td>${esc(x.category || '')}</td><td>${esc(x.unit || '')}</td>
         <td class="num close"><b>${fq(x.closing)}</b></td><td class="num">${x.min_stock === null || x.min_stock === undefined ? '' : fq(x.min_stock)}</td><td>${status(x)}</td><td class="num">${x.consumption ? fq(x.consumption) : ''}</td><td class="num">${esc(flMoney(x.price))}</td><td class="num">${x.value === null ? '' : esc(flMoney(x.value))}</td></tr>`).join('') || '<tr><td colspan="9" class="empty">No products on location.</td></tr>'}</tbody>
       <tfoot><tr><td colspan="8"><b>Stock value</b></td><td class="num"><b>${esc(flMoney(p.stock_value))}</b></td></tr></tfoot></table></div>
-    <p class="hint">Figures follow what is typed in 13.0 and 14.0 on this report, before it is saved.</p>`;
+    <p class="hint">Figures follow what is typed in 13.0 and 14.0 on this report, before it is saved.</p>
+    <div class="inv-top" style="margin-top:10px">${backBtn('aiBack2')}</div>`;
   $$('[data-go]', body).forEach((b) => { b.onclick = () => cb.open(b.dataset.go); });
+  for (const id of ['aiBack', 'aiBack2']) { const b = $(`#${id}`, body); if (b) b.onclick = () => (cb.back ? cb.back() : cb.open('2.14')); }
   $('#aiAll', body).onchange = (e) => { fl.invAll = e.target.checked; activeInventoryTab(body, iv, ic, fl, fc, cb); };
 }
 

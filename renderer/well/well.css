@@ -394,3 +394,56 @@ select.fl-role.reserve { border-color: var(--tk-reserve); }
 .fl-dist-t select.fl-role { width: auto; min-width: 110px; }
 .fl-dist-t td { white-space: nowrap; vertical-align: middle; }
 .mud-extra input[data-xf] { text-align: left; }
+
+/* View active inventory: a large button in 13.0 and 14.0. */
+button.btn.inv-big { display: inline-flex; align-items: center; gap: 10px; padding: 8px 16px 8px 12px; border-radius: 10px; border: 1px solid var(--accent);
+  background: linear-gradient(180deg, var(--accent), color-mix(in srgb, var(--accent) 82%, #000)); color: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.18); text-align: left; line-height: 1.2; }
+button.btn.inv-big:hover { filter: brightness(1.07); background: linear-gradient(180deg, var(--accent), color-mix(in srgb, var(--accent) 82%, #000)); }
+button.btn.inv-big .inv-ic { font-size: 22px; line-height: 1; opacity: .95; }
+button.btn.inv-big .inv-tx b { display: block; font-size: 14px; font-weight: 650; letter-spacing: .01em; }
+button.btn.inv-big .inv-tx small { display: block; font-size: 11px; opacity: .85; }
+.sec-head button.btn.inv-big { align-self: center; }
+/* Active inventory: Back to report, Active and Reserve groups. */
+.inv-top { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.inv-top .spacer { flex: 1; }
+button.btn.back-btn { font-weight: 600; padding: 7px 14px; border-radius: 8px; border-color: var(--accent); color: var(--accent); }
+button.btn.back-btn small { font-weight: 400; color: var(--muted); margin-left: 6px; }
+h3.inv-h { display: flex; align-items: baseline; gap: 10px; padding-left: 8px; border-left: 4px solid var(--line); }
+h3.inv-h.act { border-left-color: var(--tk-active); }
+h3.inv-h.res { border-left-color: var(--tk-reserve); }
+/* 14.0 volume balance check. */
+.bal-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: -4px 0 10px; }
+button.btn.bal-btn { font-weight: 600; }
+.bal-chip { display: inline-block; font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; }
+.bal-chip.ok { background: var(--ok-soft); color: var(--ok); }
+.bal-chip.bad { background: var(--warn-soft); color: var(--warn); }
+.bal-line { margin: 4px 0 6px; }
+.bal-panel { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; }
+.bal-panel.ok { border-color: var(--ok); background: var(--ok-soft); }
+.bal-panel.bad { border-color: var(--warn); background: var(--warn-soft); }
+.bal-head { display: flex; align-items: center; gap: 12px; }
+.bal-head .spacer { flex: 1; }
+.bal-ic { font-size: 26px; font-weight: 700; }
+.bal-panel.ok .bal-ic { color: var(--ok); }
+.bal-panel.bad .bal-ic { color: var(--warn); }
+.bal-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 4px 18px; }
+.bal-list li { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; padding: 3px 0; }
+.bal-mk { font-weight: 700; width: 14px; }
+.bal-list li.ok .bal-mk { color: var(--ok); }
+.bal-list li.bad .bal-mk { color: var(--danger); }
+/* 14.0 product concentrations of whole mud received. */
+.fl-table tr.fl-conc > td { padding-top: 0; }
+.fl-table tr.fl-conc .fl-dist-t select { min-width: 220px; }
+select.fl-cu { width: auto; }
+/* 2.0 cemented casing. */
+table.cas-t th.cem-h, table.cas-t td.cem-c { background: color-mix(in srgb, var(--calc, #f4f6f8) 70%, transparent); }
+select.cem-sel { width: auto; }
+select.cem-sel.yes { border-color: var(--ok); color: var(--ok); font-weight: 600; }
+/* 9.0 an activity not in the list. */
+.act-new { display: inline-flex; gap: 4px; align-items: center; }
+/* 3.1 Well profile. */
+.wp-wrap { display: grid; grid-template-columns: minmax(420px, 1.15fr) minmax(360px, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 1250px) { .wp-wrap { grid-template-columns: 1fr; } }
+.wp-svg { border: 1px solid var(--line); border-radius: 8px; overflow: auto; max-height: 82vh; background: #fff; }
+.wp-svg svg { display: block; width: 100%; height: auto; }
+.wp-sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }

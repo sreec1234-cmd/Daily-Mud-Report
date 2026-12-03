@@ -19,7 +19,8 @@
 const { num, isBlank, str } = require('../stage1/core');
 const { sectionName } = require('./sections');
 const { addedBy } = require('./reportinventory');
-const { holeVolume } = require('../services/holevolume');
+const { holeVolume, cementBehindCasing } = require('../services/holevolume');
+const { cleanConc } = require('./wellprofile');
 const { cleanRoles } = require('./tankroles');
 
 const SECTION = '2.14';
@@ -272,7 +273,7 @@ function evaluateFluids(locs, tx, o = {}) {
   return { rows, locations, by_fluid: [...byFluid.values()], stock, hole: hole.calc || null, totals, errors, warnings };
 }
 
-const TX_COLS = ['tx_type', 'sub_type', 'from_loc', 'to_loc', 'volume_m3', 'reference', 'remarks', 'fluid_id', 'fluid_label', 'unit_price', 'price_unit_m3', 'section_id', 'grp', 'grp_total_m3'];
+const TX_COLS = ['tx_type', 'sub_type', 'from_loc', 'to_loc', 'volume_m3', 'reference', 'remarks', 'fluid_id', 'fluid_label', 'unit_price', 'price_unit_m3', 'section_id', 'grp', 'grp_total_m3', 'conc_json'];
 const BBL = 0.158987294928;
 const earlierSql = (alias = 'r') => `${alias}.well_id = ? AND ${alias}.id <> ? AND (${alias}.report_date < ? OR (${alias}.report_date = ? AND ${alias}.report_no < ?))`;
 const earlierArgs = (report) => [report.well_id, report.id, report.report_date, report.report_date, report.report_no];
@@ -341,7 +342,7 @@ const methods = {
   // Well geometry of the report for the hole volume: from the window (sections 1.0 to 5.0 as typed) or as saved.
   _fluidGeometry(report, geometry) {
     let g = geometry;
-    if (!g) { const d = this.getReportS2(report.id); g = { md_m: d.s2.md_m, bit_depth_m: d.s2.bit_depth_m, bha_id: d.s2.bha_id, casing: d.casing, openhole: d.openhole, bit_size_mm: (d.bit || {}).size_mm }; }
+    if (!g) { const d = this.getReportS2(report.id); g = { md_m: d.s2.md_m, bit_depth_m: d.s2.bit_depth_m, bha_id: d.s2.bha_id, casing: d.casing, openhole: d.openhole, bit_size_mm: (d.bit || {}).size_mm, well_fluids: d.well_fluids }; }
     const md = num(g.md_m);
     const bit = num(g.bit_depth_m) ?? md;
     const bha = g.bha_id ? this.getBha(Number(g.bha_id), { bitDepthM: bit }) : null;
@@ -350,9 +351,22 @@ const methods = {
     const oh = { ...(g.openhole || {}) };
     const ohFromBit = num(oh.hole_size_mm) === null && num(g.bit_size_mm) > 0;
     if (ohFromBit) oh.hole_size_mm = num(g.bit_size_mm);
-    const calc = holeVolume({ md_m: md, bit_depth_m: bit, casing: g.casing || [], openhole: oh, string });
+    const fluids = (g.well_fluids || []).filter((f) => f && (f.fluid || f.top_md_m !== null)).map((f) => ({ fluid: str(f.fluid) || 'Other fluid', top_md_m: num(f.top_md_m), bottom_md_m: num(f.bottom_md_m) }));
+    const calc = holeVolume({ md_m: md, bit_depth_m: bit, casing: g.casing || [], openhole: oh, string, fluids });
     if (calc.ok) calc.open_from_bit = ohFromBit;
     if (calc.ok) calc.string_name = bha ? bha.name : null;
+    calc.fluids_typed = fluids.length;
+    // Cement behind the cemented strings; without a hole size typed, the hole size of the drilling programme for
+    // that casing size (else, for the deepest string, the open hole size).
+    const prog = this.currentProgramme ? this.currentProgramme(report.well_id) : null;
+    const holes = prog ? prog.rows.filter((r) => num(r.hole_size_mm) > 0 && num(r.casing_size_mm) > 0) : [];
+    const casing = (g.casing || []).map((c) => {
+      if (!c.cemented || num(c.hole_mm) !== null) return c;
+      const h = holes.find((r) => Math.abs(num(r.casing_size_mm) - num(c.od_mm)) < 1);
+      return { ...c, hole_mm: h ? num(h.hole_size_mm) : null, hole_from: h ? 'drilling programme' : null };
+    });
+    calc.cement = cementBehindCasing(casing);
+    for (const r of calc.cement.rows) { const c = casing[r.ix]; r.hole_from = c && c.hole_from ? c.hole_from : null; }
     return calc;
   },
   _fluidEval(report, data, { invTx = null, geometry = null } = {}) {
@@ -387,6 +401,15 @@ const methods = {
     }
     // Role changes made on this report.
     res.role_changes = locs.filter((l) => l.kind === 'pit' && l.system !== l.system_before).map((l) => ({ key: l.key, name: l.name, from: l.system_before, to: l.system }));
+    // Fluids in the well that are not mud: other fluids over depth intervals (3.1) and cement behind casing (2.0).
+    const plugs = calc.ok ? calc.fluids || [] : [];
+    if (!calc.ok && calc.fluids_typed) res.warnings.push({ section: SECTION, message: `${calc.fluids_typed} fluid interval${calc.fluids_typed > 1 ? 's' : ''} of 3.1 Well profile not counted: the hole volume is not calculated (${calc.reason}).` });
+    const cement = calc.cement || { rows: [], issues: [], volume_m3: 0, open_m3: 0, cased_m3: 0 };
+    for (const m of cement.issues) res.warnings.push({ section: '2.2', message: m });
+    const plugM3 = plugs.reduce((a, f) => a + f.volume_m3, 0);
+    res.other = { fluids: plugs, cement: cement.rows, fluids_m3: plugM3, cement_m3: cement.volume_m3, cement_open_m3: cement.open_m3, cement_cased_m3: cement.cased_m3, total_m3: plugM3 + cement.volume_m3 };
+    Object.assign(res.totals, { other_fluids_m3: plugM3, cement_m3: cement.volume_m3, non_mud_m3: plugM3 + cement.volume_m3, in_well_m3: (res.totals.hole_m3 || 0) + plugM3 + cement.volume_m3 });
+    res.balance = volumeBalance(res, data.tx);
     return res;
   },
 
@@ -434,7 +457,8 @@ const methods = {
     const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
     if (!report) throw new Error('Report not found.');
     const saved = this._get('SELECT * FROM report_fluid WHERE report_id = ?', [reportId]);
-    const tx = this._all('SELECT * FROM report_fluid_tx WHERE report_id = ? ORDER BY seq', [reportId]).map((t) => Object.fromEntries(['id', ...TX_COLS].map((k) => [k, t[k]])));
+    const tx = this._all('SELECT * FROM report_fluid_tx WHERE report_id = ? ORDER BY seq', [reportId]).map((t) => Object.fromEntries(['id', ...TX_COLS].map((k) => [k, t[k]])))
+      .map((t) => ({ ...t, conc: cleanConc(t.conc_json) }));
     let measured = {};
     try { measured = saved && saved.measured ? JSON.parse(saved.measured) : {}; } catch (e) { measured = {}; }
     const data = { tx: collapseReceipts(tx), measured, include_treatment: saved ? !!saved.include_treatment : true, fill_loc: saved ? saved.fill_loc : null,
@@ -449,9 +473,29 @@ const methods = {
     return {
       base_roles: R.before,
       ...data, well_id: report.well_id, fill_loc: check.fill_loc, saved: !!saved, sections: this._recapSections(report.well_id), report_section_id: report.section_id || null, prev_report_no: prev ? prev.report_no : null, legacy: legacy || null, legacy_unit: this.getSettings().volume_unit, cost_before: costBefore,
-      fluids: this._fluidCatalog(report), options: { types: TYPES, whole_mud: WHOLE_MUD, from_hole: FROM_HOLE, active_types: ACTIVE_TYPES, loss_groups: LOSS_GROUPS },
+      fluids: this._fluidCatalog(report), formulations: this._fluidFormulationConc(report), conc_products: this.fluidConcProducts(), options: { types: TYPES, whole_mud: WHOLE_MUD, from_hole: FROM_HOLE, active_types: ACTIVE_TYPES, loss_groups: LOSS_GROUPS },
       updated_at: saved ? saved.updated_at : null, updated_by: saved ? saved.updated_by : null, check,
     };
+  },
+
+  // Product concentrations (kg/m3) of the fluid master formulations of the well, to start the concentrations of a
+  // whole mud receipt: { fluid id: [{ product_id, name, kgm3 }] }, and the products that can be typed.
+  _fluidFormulationConc(report) {
+    const out = {};
+    const names = new Map(this._all('SELECT id, name FROM products').map((p) => [p.id, p.name]));
+    const byName = new Map([...names].map(([id, n]) => [String(n).trim().toLowerCase(), id]));
+    for (const f of this._fluidCatalog(report)) {
+      const m = new Map();
+      for (const c of this._all('SELECT product_id, product_name, concentration_kgm3 FROM obm_formulation_components WHERE revision_id = ?', [f.id])) {
+        const pid = c.product_id || byName.get(String(c.product_name || '').trim().toLowerCase());
+        if (pid && num(c.concentration_kgm3) > 0) m.set(pid, (m.get(pid) || 0) + num(c.concentration_kgm3));
+      }
+      out[f.id] = [...m].map(([pid, k]) => ({ product_id: pid, name: names.get(pid) || `Product ${pid}`, kgm3: k }));
+    }
+    return out;
+  },
+  fluidConcProducts() {
+    return this._all("SELECT id, code, name, category, unit FROM products WHERE active = 1 AND COALESCE(status, 'Active') <> 'Inactive' ORDER BY name");
   },
 
   validateReportFluids(reportId, data, { inventoryTx = null, geometry = null } = {}) {
@@ -520,6 +564,10 @@ function cleanTx(t) {
     fluid_id: num(t.fluid_id), fluid_label: str(t.fluid_label), unit_price: num(t.unit_price), price_unit_m3: num(t.price_unit_m3), section_id: num(t.section_id) || null,
     inv_cat: t.tx_type === 'receipt' && ['active', 'reserve'].includes(t.inv_cat) ? t.inv_cat : null,
     grp: t.tx_type === 'receipt' ? str(t.grp) : null, grp_total_m3: t.tx_type === 'receipt' && str(t.grp) ? num(t.grp_total_m3) : null, ui_ix: Number.isInteger(t.ui_ix) ? t.ui_ix : undefined };
+  // Product concentrations of whole mud received, as typed on the receipt (none typed: the fluid master formulation).
+  const conc = c.tx_type === 'receipt' && isWholeMud(c.sub_type) ? cleanConc(t.conc !== undefined ? t.conc : t.conc_json) : null;
+  c.conc = conc && conc.length ? conc : null;
+  c.conc_json = c.conc ? JSON.stringify(c.conc) : null;
   const T = TYPES[c.tx_type];
   if (T && !T.from) c.from_loc = null;
   if (T && !T.to) c.to_loc = null;
@@ -565,6 +613,58 @@ function groupsOf(tx) {
   }
   return [...m.values()];
 }
+// Volume balance check of 14.0 (the "Check volume balance" button): every figure worked out a second way and
+// compared. Returns { ok, discrepancies, checks: [{ key, label, ok, detail, diff_m3 }] }.
+const TOL = 0.0005; // m3 (0.5 litre)
+function volumeBalance(res, txIn) {
+  const checks = [];
+  const V = (x) => `⟦${+Number(x).toFixed(6)}⟧`;
+  const add = (key, label, ok, detail, diff = null) => checks.push({ key, label, ok, detail, diff_m3: diff });
+  const t = res.totals; const locs = res.locations;
+  // 1. Each pit and the hole: closing again from the opening and the lines (a second calculation).
+  const net = new Map(locs.map((l) => [l.key, 0]));
+  for (const x of txIn || []) if (complete(x)) for (const [k, v] of moves(x)) if (net.has(k)) net.set(k, net.get(k) + v);
+  const bad = [];
+  for (const l of locs) {
+    const again = l.opening_m3 + net.get(l.key) + l.product + l.weight + l.fill;
+    const d = l.closing_m3 - again;
+    if (Math.abs(d) > TOL) bad.push(`${l.name} ${d > 0 ? '+' : ''}${V(d)}`);
+  }
+  add('locations', 'Each pit and the hole: opening + movements = closing', !bad.length, bad.length ? bad.join(', ') : `${locs.length} locations checked`);
+  // 2. The whole location: opening + received + products − losses − sent out ± adjustments = closing.
+  const dTot = t.closing_m3 - t.balance_m3;
+  add('location', 'Total on location: opening + in − out = closing', Math.abs(dTot) <= TOL, `opening ${V(t.opening_m3)} + received ${V(t.received_m3)} + products ${V((t.product_m3 + t.weight_m3))} − losses ${V(t.loss_m3)} − sent out ${V(t.sent_out_m3)} ${t.adjust_m3 < 0 ? '−' : '+'} adjustments ${V(Math.abs(t.adjust_m3))}${t.hole_auto && !t.fill_loc && Math.abs(t.hole_fill_m3) > 1e-9 ? ` + hole change ${V(t.hole_fill_m3)}` : ''} = ${V(t.balance_m3)}; closing ${V(t.closing_m3)}`, dTot);
+  // 3. Transfers inside the well: what leaves one location arrives in another (the hole fill included).
+  const tin = locs.reduce((a, l) => a + l.transfer_in, 0); const tout = locs.reduce((a, l) => a + l.transfer_out_int, 0);
+  const fill = locs.reduce((a, l) => a + l.fill, 0);
+  const dTr = tin - tout + (t.fill_loc ? fill : 0);
+  add('transfers', 'Internal transfers and hole fill: out = in', Math.abs(dTr) <= TOL, `transfers out ${V(tout)}, in ${V(tin)}${t.hole_auto ? `; hole fill ${V(t.hole_fill_m3 || 0)} ${t.fill_loc ? 'from the fill pit' : 'from no pit'}` : ''}`, dTr);
+  // 4. Receipts: the volume received is all in tanks.
+  const groups = groupsOf((txIn || []).filter((x) => x.tx_type === 'receipt'));
+  const open = groups.filter((g) => g.total !== null && Math.abs(g.total - g.sum) > 1e-6);
+  add('receipts', 'Receipts: volume received = volume put into tanks', !open.length, groups.length ? (open.length ? open.map((g) => `line ${g.ui_ix + 1}: ${V(g.sum)} of ${V(g.total)}`).join(', ') : `${groups.length} receipt${groups.length > 1 ? 's' : ''} fully distributed`) : 'no receipts today');
+  // 5. Strapped (measured) volumes against the calculated closing volumes.
+  const meas = locs.filter((l) => l.measured_m3 !== null && !l.calculated);
+  const off = meas.filter((l) => Math.abs(l.diff_m3) > TOL);
+  add('measured', 'Measured (strapped) = calculated volume', !off.length, meas.length ? (off.length ? off.map((l) => `${l.name} ${l.diff_m3 > 0 ? '+' : ''}${V(l.diff_m3)}`).join(', ') : `${meas.length} pit${meas.length > 1 ? 's' : ''} measured, all match`) : 'no pit measured today (type the strapped volumes to compare)');
+  // 6. No pit below empty or over its capacity.
+  const neg = locs.filter((l) => l.closing_m3 < -1e-6); const over = locs.filter((l) => l.capacity_m3 > 0 && l.closing_m3 > l.capacity_m3 + 1e-6);
+  add('limits', 'No pit below empty or over capacity', !neg.length && !over.length, [...neg.map((l) => `${l.name} below empty`), ...over.map((l) => `${l.name} over capacity`)].join(', ') || 'all pits within 0 and their capacity');
+  // 7. Hole: closing = calculated hole volume (mud), the other fluids taken off.
+  if (t.hole_auto && res.hole) {
+    const h = locs.find((l) => l.kind === HOLE); const dH = h ? h.closing_m3 - res.hole.hole_m3 : 0;
+    add('hole', 'Hole: closing = calculated hole volume', Math.abs(dH) <= TOL, `calculated ${V(res.hole.hole_m3)}${res.hole.other_m3 > 1e-9 ? ` (after ${V(res.hole.other_m3)} of other fluids)` : ''}`, dH);
+  }
+  // 8. Fluid stock of the fluid master never below zero.
+  const ns = res.stock.filter((s) => s.closing < -1e-6);
+  add('stock', 'Whole mud stock: no fluid below zero', !ns.length, ns.length ? ns.map((s) => `${s.label} ${V(s.closing)}`).join(', ') : `${res.stock.length} fluid${res.stock.length === 1 ? '' : 's'} checked`);
+  // 9. Errors left on the lines (incomplete or wrong lines are not in the figures).
+  const errs = res.errors.filter((e) => e.section === SECTION);
+  add('lines', 'Every line complete and correct', !errs.length, errs.length ? `${errs.length} to correct (see the checks)` : `${(txIn || []).length} line${(txIn || []).length === 1 ? '' : 's'}`);
+  const n = checks.filter((c) => !c.ok).length;
+  return { ok: !n, discrepancies: n, checks };
+}
+
 function cleanData(d) {
   const x = d || {};
   const measured = {};
@@ -573,5 +673,5 @@ function cleanData(d) {
     roles: cleanRoles(x.roles) };
 }
 
-const perms = { fluidTankLedger: 'read', getReportFluids: 'read', validateReportFluids: 'read', saveReportFluids: 'edit' };
-module.exports = { collapseReceipts, expandReceipts, methods, perms, V11_SQL, V12_SQL, FLUID_COST_SQL, evaluateFluids, moves, stockMoves, priceUnitM3, lossGroup, SECTION, TYPES, HOLE, ACTIVE_TYPES, LOSS_GROUPS, WHOLE_MUD };
+const perms = { fluidTankLedger: 'read', getReportFluids: 'read', validateReportFluids: 'read', saveReportFluids: 'edit', fluidConcProducts: 'read' };
+module.exports = { volumeBalance, collapseReceipts, expandReceipts, methods, perms, V11_SQL, V12_SQL, FLUID_COST_SQL, evaluateFluids, moves, stockMoves, priceUnitM3, lossGroup, SECTION, TYPES, HOLE, ACTIVE_TYPES, LOSS_GROUPS, WHOLE_MUD };

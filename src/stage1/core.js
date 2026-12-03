@@ -88,6 +88,10 @@ function migrateV17(mdb) {
   mdb.db.exec(require('../stage2/tankroles').V17_SQL);
 }
 
+function migrateV18(mdb) {
+  mdb.db.exec(require('../stage2/wellprofile').V18_SQL);
+}
+
 function migrateV16(mdb) {
   const { V16_SQL, SI_UNITS_V16 } = require('../stage2/hydraulics');
   mdb.db.exec(V16_SQL);
@@ -431,4 +435,4 @@ const CORE_PERMS = {
   listUsers: 'admin', listRoles: 'read', saveUser: 'admin', changeOwnPassword: 'read', auditLog: 'read',
 };
 
-module.exports = { revisioned, migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, migrateV7, migrateV8, migrateV9, migrateV10, migrateV11, migrateV12, migrateV13, migrateV14, migrateV15, migrateV16, migrateV17, coreMethods, CORE_PERMS, hashPassword, isBlank, num, str, nowIso, MODULES, ROLE_RANK, PERM_RANK };
+module.exports = { revisioned, migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, migrateV7, migrateV8, migrateV9, migrateV10, migrateV11, migrateV12, migrateV13, migrateV14, migrateV15, migrateV16, migrateV17, migrateV18, coreMethods, CORE_PERMS, hashPassword, isBlank, num, str, nowIso, MODULES, ROLE_RANK, PERM_RANK };

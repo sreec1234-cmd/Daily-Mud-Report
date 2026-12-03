@@ -7,9 +7,9 @@
 const fs = require('fs');
 const path = require('path');
 const initSqlJs = require('sql.js');
-const { migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, migrateV7, migrateV8, migrateV9, migrateV10, migrateV11, migrateV12, migrateV13, migrateV14, migrateV15, migrateV16, migrateV17 } = require('./stage1/core');
+const { migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, migrateV7, migrateV8, migrateV9, migrateV10, migrateV11, migrateV12, migrateV13, migrateV14, migrateV15, migrateV16, migrateV17, migrateV18 } = require('./stage1/core');
 
-const SCHEMA_VERSION = 17;
+const SCHEMA_VERSION = 18;
 // Whole mud received in 14.0 Fluid inventory is part of the daily cost.
 const { FLUID_COST_SQL } = require('./stage2/reportfluids');
 
@@ -421,6 +421,18 @@ class MudDatabase {
       } catch (err) {
         this.db.run('ROLLBACK');
         throw new Error(`Database upgrade to version 17 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 18) {
+      // 2.0 cemented casing, 3.1 fluids other than mud over depth intervals, 14.0 concentrations of whole mud received.
+      this.db.run('BEGIN');
+      try {
+        migrateV18(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 18 failed, nothing was changed: ${err.message}`);
       }
       this._migrated = true;
     }

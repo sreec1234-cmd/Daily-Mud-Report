@@ -5,6 +5,7 @@ const { sectionName } = require('./sections');
 // 2.9 time distribution. All values canonical (m, mm, kg/m, kN, m/hr, mm²).
 const { isBlank, num, str } = require('../stage1/core');
 const BHA = require('../services/bha');
+const WP = require('./wellprofile');
 
 const ACTIVITIES = ['Drilling', 'Sliding', 'Reaming', 'Circulating', 'Tripping in', 'Tripping out', 'Running casing', 'Cementing', 'Logging', 'BOP / wellhead', 'Wait on cement', 'Coring', 'Fishing', 'Rig repair', 'Waiting', 'Other'];
 // Time categories that count as drilling (on-bottom) time for the average ROP.
@@ -47,6 +48,13 @@ function evaluate(p, ctx) {
     if (num(c.od_mm) !== null && num(c.id_mm) !== null && c.id_mm >= c.od_mm) errors.push({ section: '2.2', message: `${n}: ID is not smaller than OD.` });
     if (num(c.shoe_md_m) === null) errors.push({ section: '2.2', message: `${n}: no shoe depth.` });
     if (num(c.top_md_m) !== null && num(c.shoe_md_m) !== null && c.shoe_md_m <= c.top_md_m) errors.push({ section: '2.2', message: `${n}: shoe is not below the top.` });
+    // Cemented: top of cement within the string, the hole it was run in larger than its OD.
+    if (c.cemented) {
+      const toc = num(c.toc_md_m);
+      if (toc !== null && num(c.shoe_md_m) !== null && toc >= c.shoe_md_m) errors.push({ section: '2.2', message: `${n}: the top of cement must be above the shoe.` });
+      if (toc !== null && num(c.top_md_m) !== null && toc < c.top_md_m - 0.01) warnings.push({ section: '2.2', message: `${n}: the top of cement is above the top of the string; the cement is counted from the top of the string.` });
+      if (num(c.hole_mm) !== null && num(c.od_mm) !== null && c.hole_mm <= c.od_mm) errors.push({ section: '2.2', message: `${n}: the hole size must be larger than the casing OD.` });
+    }
     if (md !== null && num(c.shoe_md_m) !== null && c.shoe_md_m > md + 0.01) errors.push({ section: '2.2', message: `${n}: shoe is below the current MD.` });
   });
   const bySize = [...(p.casing || [])].filter((c) => num(c.od_mm) !== null).sort((a, b) => b.od_mm - a.od_mm);
@@ -57,6 +65,10 @@ function evaluate(p, ctx) {
   }
   const last = bySize.length ? bySize.reduce((a, c) => (num(c.shoe_md_m) !== null && (a === null || c.shoe_md_m > a.shoe_md_m) ? c : a), null) : null;
   calc.last_shoe_m = last ? last.shoe_md_m : null;
+
+  // 3.1 Well profile: fluids other than mud over depth intervals.
+  const wf = WP.checkWellFluids(p.well_fluids, md);
+  errors.push(...wf.errors); warnings.push(...wf.warnings);
 
   // 2.3 open hole: interval length = end MD - start MD; volume = pi/4 × D² × L × (1 + washout/100).
   const oh = p.openhole || {};
@@ -140,7 +152,8 @@ const methods = {
     if (isBlank(s2.activity)) s2.activity = report.activity;
     const wellCode = this._scalar('SELECT well_code FROM wells WHERE id = ?', [report.well_id]);
     if (isBlank(s2.dmr_no)) s2.dmr_no = `DMR-${wellCode || report.well_id}-${String(report.report_no).padStart(3, '0')}`;
-    const casing = from ? this._all('SELECT * FROM report_casing WHERE report_id = ? ORDER BY seq', [from]).map(({ id, report_id, ...c }) => c) : [];
+    const casing = from ? this._all('SELECT * FROM report_casing WHERE report_id = ? ORDER BY seq', [from]).map(({ id, report_id, ...c }) => ({ ...c, cemented: !!c.cemented })) : [];
+    const wellFluids = from ? this._all('SELECT fluid, top_md_m, bottom_md_m, remarks FROM report_well_fluids WHERE report_id = ? ORDER BY seq', [from]) : [];
     const openhole = from ? this._get('SELECT * FROM report_openhole WHERE report_id = ?', [from]) || {} : {};
     const bit = from ? this._get('SELECT * FROM report_bit WHERE report_id = ?', [from]) || {} : {};
     bit.nozzles = bit.nozzles_json ? JSON.parse(bit.nozzles_json) : [];
@@ -159,13 +172,16 @@ const methods = {
       reps: this._all('SELECT DISTINCT operator_rep AS o, contractor_rep AS c FROM report_s2 rs JOIN reports r ON r.id = rs.report_id WHERE r.well_id = ?', [wellId]),
       bhas: this.listBhas({ wellId }),
       activities: ACTIVITIES,
-      timeCategories: ACTIVITIES,
+      // The list of activities and those typed on the time distribution of this well.
+      timeCategories: [...ACTIVITIES, ...this._all(`SELECT DISTINCT t.category FROM report_time t JOIN reports r ON r.id = t.report_id WHERE r.well_id = ? AND t.category IS NOT NULL AND TRIM(t.category) <> ''`, [wellId])
+        .map((x) => x.category.trim()).filter((x) => !ACTIVITIES.includes(x)).sort((a, b) => a.localeCompare(b))],
+      otherFluids: WP.OTHER_FLUIDS,
     };
     const bitDepth = num(s2.bit_depth_m) ?? num(s2.md_m);
     const bha = s2.bha_id ? this.getBha(s2.bha_id, { bitDepthM: bitDepth }) : null;
     const well = this.getWellMaster ? this.getWellMaster(wellId) : null;
-    const out = { report, well, s2, casing, openhole, bit, time, prev: prev ? { id: prev.id, report_no: prev.report_no, md_m: prevMd } : null, carried, lookups, bha, units: this.wellUnits(wellId) };
-    out.check = evaluate({ ...s2, casing, openhole, bit, time }, { prevMd, bha });
+    const out = { report, well, s2, casing, openhole, bit, time, well_fluids: wellFluids, prev: prev ? { id: prev.id, report_no: prev.report_no, md_m: prevMd } : null, carried, lookups, bha, units: this.wellUnits(wellId) };
+    out.check = evaluate({ ...s2, casing, openhole, bit, time, well_fluids: wellFluids }, { prevMd, bha });
     return out;
   },
 
@@ -207,8 +223,12 @@ const methods = {
           [reportId, ...S2_COLS.map((k) => vals[k]), ...validated, this._user(), this._user()]);
       }
       this._run('DELETE FROM report_casing WHERE report_id = ?', [reportId]);
-      (p.casing || []).filter((c) => !isBlank(c.description)).forEach((c, i) => this._run(`INSERT INTO report_casing(report_id, seq, casing_master_id, description, od_mm, weight_kgm, id_mm, grade, top_md_m, shoe_md_m, liner)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?)`, [reportId, i + 1, c.casing_master_id ? Number(c.casing_master_id) : null, String(c.description).trim(), num(c.od_mm), num(c.weight_kgm), num(c.id_mm), str(c.grade), num(c.top_md_m), num(c.shoe_md_m), c.liner ? 1 : 0]));
+      (p.casing || []).filter((c) => !isBlank(c.description)).forEach((c, i) => this._run(`INSERT INTO report_casing(report_id, seq, casing_master_id, description, od_mm, weight_kgm, id_mm, grade, top_md_m, shoe_md_m, liner, cemented, toc_md_m, hole_mm)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [reportId, i + 1, c.casing_master_id ? Number(c.casing_master_id) : null, String(c.description).trim(), num(c.od_mm), num(c.weight_kgm), num(c.id_mm), str(c.grade), num(c.top_md_m), num(c.shoe_md_m), c.liner ? 1 : 0,
+          c.cemented ? 1 : 0, c.cemented ? num(c.toc_md_m) : null, c.cemented ? num(c.hole_mm) : null]));
+      this._run('DELETE FROM report_well_fluids WHERE report_id = ?', [reportId]);
+      (p.well_fluids || []).map(WP.cleanWellFluid).filter((f) => f.fluid || f.top_md_m !== null || f.bottom_md_m !== null)
+        .forEach((f, i) => this._run('INSERT INTO report_well_fluids(report_id, seq, fluid, top_md_m, bottom_md_m, remarks) VALUES (?,?,?,?,?,?)', [reportId, i + 1, f.fluid || 'Other fluid', f.top_md_m, f.bottom_md_m, f.remarks]));
       this._run('DELETE FROM report_openhole WHERE report_id = ?', [reportId]);
       const oh = p.openhole || {};
       this._run('INSERT INTO report_openhole(report_id, hole_size_mm, start_md_m, end_md_m, washout_pct) VALUES (?,?,?,?,?)', [reportId, num(oh.hole_size_mm), num(oh.start_md_m), num(oh.end_md_m), num(oh.washout_pct)]);
