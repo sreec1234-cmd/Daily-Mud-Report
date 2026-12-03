@@ -61,7 +61,7 @@
   //   unit, mass (qty → kg or null), volume (qty → m3 or null), reason }, formulations: Map fluid id → Map product id
   //   → kg/m3 }.
   function run(days, ctx) {
-    const locs = new Map(ctx.locs.map((l) => [l.key, l]));
+    const locs = new Map(ctx.locs.map((l) => [l.key, { ...l }]));
     const V = new Map(ctx.locs.map((l) => [l.key, l.initial_m3 || 0]));
     // Mass is kept per pool: the active system (Active and Suction pits and the hole) is circulated, so it is one
     // well-mixed pool; every other pit is a pool of its own. Volumes are kept per location.
@@ -83,6 +83,23 @@
     };
     for (const d of days) {
       const warnings = []; const sources = [];
+      // 0. Tank roles of this report (14.0): a Reserve tank put into the Active system mixes into it; an Active tank
+      // put into Reserve keeps the mud of the active system at its concentration at the start of the day.
+      for (const [k, role] of Object.entries(d.roles || {})) {
+        const l = locs.get(k);
+        if (!l || l.system === 'hole' || !['active', 'reserve'].includes(role) || l.system === role) continue;
+        const pm = new Map();
+        if (role === 'active') {
+          const own = M.get(k) || new Map(); const act = M.get(ACT);
+          for (const [pid, m] of own) { act.set(pid, (act.get(pid) || 0) + m); pm.set(pid, m); }
+          M.delete(k); l.system = 'active';
+        } else {
+          const pv = poolVol(ACT); const act = M.get(ACT); const own = new Map();
+          if (pv > 1e-12) for (const [pid, m] of act) { const mk = m * V.get(k) / pv; own.set(pid, mk); act.set(pid, m - mk); pm.set(pid, mk); }
+          l.system = 'reserve'; M.set(k, own);
+        }
+        sources.push({ source: '14.0', report_id: d.id, report_no: d.report_no, line: null, kind: `tank role: ${role === 'active' ? 'Reserve → Active' : 'Active → Reserve'}`, volume_m3: V.get(k), location: l.name, product_masses: Object.fromEntries(pm) });
+      }
       const open = { active: sysTotals('active'), reserve: sysTotals('reserve') };
       const totalOpen = new Map(); for (const s of ['active', 'reserve']) for (const [pid, m] of open[s].mass) totalOpen.set(pid, (totalOpen.get(pid) || 0) + m);
       const flows = { added: { active: new Map(), reserve: new Map() }, received: new Map(), lost: new Map(), dumped: new Map(), sent: new Map(), neutral: new Map(),

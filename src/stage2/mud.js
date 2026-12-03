@@ -34,9 +34,16 @@ function clean(m) {
   const fluid = MudCalc.FLUIDS[m.fluid_type] ? m.fluid_type : 'OBM';
   const salt = MudCalc.SALTS[m.salt_type] ? m.salt_type : 'CaCl2';
   const model = MudCalc.MODELS[m.rheo_model] ? m.rheo_model : 'bingham';
-  const checks = (m.checks || []).map((c) => Object.fromEntries(CHECK_KEYS.map((k) => [k, TEXT_KEYS.includes(k) ? str(c[k]) : num(c[k])])))
-    .filter((c) => CHECK_KEYS.some((k) => !isBlank(c[k])));
-  return { fluid_type: fluid, salt_type: salt, rheo_model: model, base_sg: num(m.base_sg), lgs_sg: num(m.lgs_sg), hgs_sg: num(m.hgs_sg), checks };
+  // Additional properties typed by the user: a name, a unit and a value per check (number or text).
+  const extraIn = (m.extra || []).filter((x) => x && !isBlank(x.name));
+  const val = (v) => (isBlank(v) ? null : num(v) !== null ? num(v) : str(v));
+  const all = (m.checks || []).map((c) => Object.fromEntries(CHECK_KEYS.map((k) => [k, TEXT_KEYS.includes(k) ? str(c[k]) : num(c[k])])));
+  const keep = all.map((c, i) => CHECK_KEYS.some((k) => !isBlank(c[k])) || extraIn.some((x) => !isBlank((x.values || [])[i])));
+  const checks = all.filter((_, i) => keep[i]);
+  const extra = extraIn.map((x) => ({ name: str(x.name), unit: str(x.unit), values: all.map((_, i) => val((x.values || [])[i])).filter((_, i) => keep[i]) }));
+  // Water based mud: chlorides are taken as sodium chloride (no salt choice).
+  return { fluid_type: fluid, salt_type: fluid === 'WBM' ? 'NaCl' : salt, weighting: m.weighting === 'unweighted' ? 'unweighted' : 'weighted', rheo_model: model,
+    base_sg: num(m.base_sg), lgs_sg: num(m.lgs_sg), hgs_sg: num(m.hgs_sg), checks, extra };
 }
 
 const FT = 0.3048;
@@ -67,12 +74,14 @@ const methods = {
     const row = this._get('SELECT * FROM report_mud WHERE report_id = ?', [reportId]);
     let m; let carried = false; let legacy = false;
     if (row) {
-      m = { ...row, checks: JSON.parse(row.checks_json || '[]') };
+      m = { ...row, checks: JSON.parse(row.checks_json || '[]'), extra: JSON.parse(row.extra_json || '[]') };
     } else {
       const prev = this._get(`SELECT m.* FROM report_mud m JOIN reports r ON r.id = m.report_id WHERE r.well_id = ? AND (r.report_date < ? OR (r.report_date = ? AND r.report_no < ?))
         ORDER BY r.report_date DESC, r.report_no DESC LIMIT 1`, [report.well_id, report.report_date, report.report_date, report.report_no]);
       const fluid = prev ? prev.fluid_type : MudCalc.fluidOf(report.mud_type);
-      m = prev ? { fluid_type: prev.fluid_type, salt_type: prev.salt_type, base_sg: prev.base_sg, lgs_sg: prev.lgs_sg, hgs_sg: prev.hgs_sg, rheo_model: prev.rheo_model }
+      // The additional properties of the previous report are carried forward without their values.
+      m = prev ? { fluid_type: prev.fluid_type, salt_type: prev.salt_type, weighting: prev.weighting, base_sg: prev.base_sg, lgs_sg: prev.lgs_sg, hgs_sg: prev.hgs_sg, rheo_model: prev.rheo_model,
+        extra: JSON.parse(prev.extra_json || '[]').map((x) => ({ name: x.name, unit: x.unit, values: [] })) }
         : { fluid_type: fluid, salt_type: fluid === 'WBM' ? 'NaCl' : 'CaCl2', base_sg: MudCalc.DEFAULTS.base_sg[fluid], lgs_sg: MudCalc.DEFAULTS.lgs_sg, hgs_sg: MudCalc.DEFAULTS.hgs_sg, rheo_model: 'bingham' };
       carried = !!prev;
       const old = this._all('SELECT * FROM mud_checks WHERE report_id = ? ORDER BY seq', [reportId]);
@@ -108,11 +117,11 @@ const methods = {
     const res = MudCalc.evaluate(v, spec && spec.limits);
     if (strict && res.errors.length) throw new Error(`Correct these before saving: ${res.errors.map((e) => `[${sectionName(e.section)}] ${e.message}`).join(' ')}`);
     return this._tx(() => {
-      this._run(`INSERT INTO report_mud(report_id, fluid_type, salt_type, base_sg, lgs_sg, hgs_sg, rheo_model, checks_json, updated_at, updated_by)
-        VALUES (?,?,?,?,?,?,?,?, datetime('now','localtime'), ?)
-        ON CONFLICT(report_id) DO UPDATE SET fluid_type = excluded.fluid_type, salt_type = excluded.salt_type, base_sg = excluded.base_sg, lgs_sg = excluded.lgs_sg,
-          hgs_sg = excluded.hgs_sg, rheo_model = excluded.rheo_model, checks_json = excluded.checks_json, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-      [reportId, v.fluid_type, v.salt_type, v.base_sg, v.lgs_sg, v.hgs_sg, v.rheo_model, JSON.stringify(v.checks), this._user()]);
+      this._run(`INSERT INTO report_mud(report_id, fluid_type, salt_type, weighting, base_sg, lgs_sg, hgs_sg, rheo_model, checks_json, extra_json, updated_at, updated_by)
+        VALUES (?,?,?,?,?,?,?,?,?,?, datetime('now','localtime'), ?)
+        ON CONFLICT(report_id) DO UPDATE SET fluid_type = excluded.fluid_type, salt_type = excluded.salt_type, weighting = excluded.weighting, base_sg = excluded.base_sg, lgs_sg = excluded.lgs_sg,
+          hgs_sg = excluded.hgs_sg, rheo_model = excluded.rheo_model, checks_json = excluded.checks_json, extra_json = excluded.extra_json, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+      [reportId, v.fluid_type, v.salt_type, v.weighting, v.base_sg, v.lgs_sg, v.hgs_sg, v.rheo_model, JSON.stringify(v.checks), JSON.stringify(v.extra), this._user()]);
       // The report list and the dashboard read the old check table, in the units of the general settings: keep it in step.
       const settings = this.getSettings();
       const mwU = Units.resolveUnit('mud_weight', settings.mw_unit || 'pcf') || 'pcf';

@@ -25,7 +25,7 @@ CREATE TABLE tx_undo_log (
 CREATE INDEX idx_undo_well ON tx_undo_log(well_id);
 `;
 const KINDS = ['product', 'fluid'];
-const FL_COLS = ['tx_type', 'sub_type', 'from_loc', 'to_loc', 'volume_m3', 'reference', 'remarks', 'fluid_id', 'fluid_label', 'unit_price', 'price_unit_m3', 'section_id'];
+const FL_COLS = ['tx_type', 'sub_type', 'from_loc', 'to_loc', 'volume_m3', 'reference', 'remarks', 'fluid_id', 'fluid_label', 'unit_price', 'price_unit_m3', 'section_id', 'grp', 'grp_total_m3'];
 const IV_COLS = ['tx_type', 'sub_type', 'product_id', 'qty', 'pit_id', 'pit_label', 'reference', 'unit_price', 'remarks', 'section_id'];
 const pick = (t, cols) => Object.fromEntries(cols.map((k) => [k, t[k] === undefined ? null : t[k]]));
 
@@ -78,7 +78,7 @@ const methods = {
   _txResave(kind, reportId, lines) {
     if (kind === 'fluid') {
       const d = this.getReportFluids(reportId);
-      return this.saveReportFluids(reportId, { tx: lines, measured: d.measured, include_treatment: d.include_treatment, fill_loc: d.fill_loc });
+      return this.saveReportFluids(reportId, { tx: lines, measured: d.measured, include_treatment: d.include_treatment, fill_loc: d.fill_loc, roles: d.roles || {} });
     }
     return this.saveReportInventory(reportId, lines);
   },
@@ -97,6 +97,8 @@ const methods = {
     const cols = kind === 'fluid' ? FL_COLS : IV_COLS;
     return this._tx(() => {
       const rest = this._txLines(kind, t.report_id).filter((x) => x.id !== t.id).map((x) => pick(x, cols));
+      // A receipt split over several tanks: the receipt is smaller by the volume of the tank line undone.
+      if (kind === 'fluid' && t.grp) for (const x of rest) if (x.grp === t.grp) x.grp_total_m3 = (num(x.grp_total_m3) || 0) - (num(t.volume_m3) || 0);
       const res = this._txResave(kind, t.report_id, rest);
       this._run('INSERT INTO tx_undo_log(well_id, report_id, kind, seq, payload, reason, undone_by) VALUES (?,?,?,?,?,?,?)',
         [report.well_id, t.report_id, kind, t.seq, JSON.stringify(pick(t, cols)), str(reason), this._user()]);
@@ -118,6 +120,12 @@ const methods = {
     const line = pick(JSON.parse(u.payload), cols);
     return this._tx(() => {
       const lines = this._txLines(u.kind, u.report_id).map((x) => pick(x, cols));
+      // A tank line of a split receipt comes back into its receipt, which grows by its volume.
+      if (u.kind === 'fluid' && line.grp) {
+        const same = lines.filter((x) => x.grp === line.grp);
+        const total = (same.length ? num(same[0].grp_total_m3) || 0 : 0) + (num(line.volume_m3) || 0);
+        for (const x of [...same, line]) x.grp_total_m3 = total;
+      }
       lines.splice(Math.max(0, Math.min(lines.length, u.seq - 1)), 0, line);
       const res = this._txResave(u.kind, u.report_id, lines);
       this._run("UPDATE tx_undo_log SET restored_at = datetime('now','localtime'), restored_by = ? WHERE id = ?", [this._user(), logId]);

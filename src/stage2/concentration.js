@@ -76,6 +76,8 @@ const methods = {
     let reports = this._all('SELECT * FROM reports WHERE well_id = ? ORDER BY report_date, report_no', [wellId]);
     if (upTo) { const i = reports.findIndex((r) => r.id === upTo.id); if (i >= 0) reports = reports.slice(0, i + 1); }
     let liveEval = null;
+    const liveRoles = live && live.fluidData && live.fluidData.roles !== undefined ? { reportId: live.reportId, roles: live.fluidData.roles } : null;
+    const rolesOf = new Map(this._roleTimeline(wellId, liveRoles).timeline.map((x) => [x.report_id, x.after]));
     const days = reports.map((r) => {
       const f = this._get('SELECT * FROM report_fluid WHERE report_id = ?', [r.id]);
       let tx = this._all('SELECT * FROM report_fluid_tx WHERE report_id = ? ORDER BY seq', [r.id]);
@@ -96,7 +98,7 @@ const methods = {
           fillLoc = T.fill_loc || liveEval.fill_loc; fill = T.hole_auto ? T.hole_fill_m3 : null; hole = T.hole_auto ? T.hole_m3 : null;
         }
       }
-      return { id: r.id, report_no: r.report_no, report_date: r.report_date, section_id: r.section_id, tx, lines, include_treatment: include, fill_loc: fillLoc, hole_fill_m3: fill, hole_m3: hole,
+      return { id: r.id, report_no: r.report_no, report_date: r.report_date, section_id: r.section_id, roles: rolesOf.get(r.id) || {}, tx, lines, include_treatment: include, fill_loc: fillLoc, hole_fill_m3: fill, hole_m3: hole,
         mud_kgm3: this._concMudWeight(r.id) };
     });
     return { days, liveEval };

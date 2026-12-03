@@ -112,7 +112,8 @@
     return out;
   }
 
-  // Everything calculated for one check. opts: { fluid, salt, base_sg, lgs_sg, hgs_sg }.
+  // Everything calculated for one check. opts: { fluid, salt, base_sg, lgs_sg, hgs_sg, weighted }.
+  // A non-weighted mud (weighted: false) has no weighting material: all corrected solids are low gravity solids.
   function calcCheck(c, opts = {}) {
     const fluid = FLUIDS[opts.fluid] ? opts.fluid : 'OBM';
     const salt = SALTS[opts.salt] ? opts.salt : 'CaCl2';
@@ -186,9 +187,15 @@
     r.solids_sg = null; r.lgs_vol = null; r.hgs_vol = null; r.lgs_kgm3 = null; r.hgs_kgm3 = null;
     if (mw !== null && (mw < 700 || mw > 2700)) warnings.push('Mud weight looks wrong (outside 0.70 to 2.70 SG).');
     const oilMass = oil === 0 ? 0 : (oil !== null && baseSg !== null ? oil * baseSg : null);
+    const unweighted = opts.weighted === false;
+    if (unweighted && r.corrected_solids !== null && lgsSg !== null) {
+      r.lgs_vol = r.corrected_solids; r.hgs_vol = 0; r.lgs_kgm3 = 10 * lgsSg * r.lgs_vol; r.hgs_kgm3 = 0;
+    }
     if (mw !== null && r.corrected_solids !== null && r.corrected_solids > 0.05 && oilMass !== null && r.brine_sg !== null) {
       r.solids_sg = (100 * mw / 1000 - oilMass - r.brine_sg * r.brine_vol) / r.corrected_solids;
-      if (lgsSg !== null && hgsSg !== null && hgsSg > lgsSg) {
+      if (unweighted) {
+        if (lgsSg !== null && r.solids_sg > lgsSg + 0.3) warnings.push(`Average solids SG ${round(r.solids_sg, 2)} is well above the LGS SG ${lgsSg} for a non-weighted mud: check the mud weight and retort, or set the mud as weighted.`);
+      } else if (lgsSg !== null && hgsSg !== null && hgsSg > lgsSg) {
         if (r.solids_sg < lgsSg - 0.005 || r.solids_sg > hgsSg + 0.005) {
           warnings.push(`Average solids SG ${round(r.solids_sg, 2)} is outside the LGS to HGS range (${lgsSg} to ${hgsSg}): check the mud weight, retort and chlorides. LGS and HGS are not split.`);
         } else {
@@ -273,8 +280,8 @@
     const errors = []; const warnings = []; const calc = [];
     const checks = (m && m.checks) || [];
     if (checks.length > MAX_CHECKS) errors.push({ section: '2.10', message: `At most ${MAX_CHECKS} mud checks per report.` });
-    const opts = { fluid: m.fluid_type, salt: m.salt_type, base_sg: m.base_sg, lgs_sg: m.lgs_sg, hgs_sg: m.hgs_sg };
-    if (num(m.lgs_sg) !== null && num(m.hgs_sg) !== null && Number(m.hgs_sg) <= Number(m.lgs_sg)) errors.push({ section: '2.10', message: 'HGS SG must be more than LGS SG.' });
+    const opts = { fluid: m.fluid_type, salt: m.fluid_type === 'WBM' ? 'NaCl' : m.salt_type, base_sg: m.base_sg, lgs_sg: m.lgs_sg, hgs_sg: m.hgs_sg, weighted: m.weighting !== 'unweighted' };
+    if (m.weighting !== 'unweighted' && num(m.lgs_sg) !== null && num(m.hgs_sg) !== null && Number(m.hgs_sg) <= Number(m.lgs_sg)) errors.push({ section: '2.10', message: 'HGS SG must be more than LGS SG.' });
     checks.forEach((c, i) => {
       const x = calcCheck(c, opts);
       calc.push(x.calc);

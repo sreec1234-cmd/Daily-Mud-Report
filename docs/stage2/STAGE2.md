@@ -92,8 +92,8 @@ group also holds Active inventory (∑), a view of 13.0 and 14.0 together.
 | 6.0 BHA import | import a tally straight into this report | |
 | 7.0 BHA visualization | schematic (below) | |
 | 8.0 Drilling parameters | WOB, RPM, ROP min/max, drilling hours, rotating, slack-off and pick-up weights | average ROP = drilled / drilling hours |
-| 9.0 Time distribution | from/to (24:00 allowed, midnight wrap), activity, NPT | hours; total must be 24 h; NPT and drilling hours |
-| 10.0 Mud properties | fluid type (OBM, SBM, WBM), salt of the brine (CaCl2, NaCl, sodium formate), oil / synthetic SG, LGS and HGS SG, rheological model; up to 6 checks | see below |
+| 9.0 Time distribution | hours (typed directly, no start and end time), activity, NPT; + Add row offers the hours left of the 24 | total must be 24 h; NPT and drilling hours |
+| 10.0 Mud properties | fluid type (OBM, SBM, WBM), salt of the brine (CaCl2, NaCl, sodium formate; not asked for WBM, which is NaCl), weighted or non-weighted mud, oil / synthetic SG, LGS and HGS SG (HGS only for weighted mud), rheological model; up to 6 checks; additional properties (name, unit, a value per check) | see below |
 | 11.0 Mud pumps | SPM of each pump only; everything else comes from the well configuration | displacement, flow rate per pump and in total |
 | 14.0 Fluid inventory | receipts, internal transfers, losses, transfers out, adjustments (per pit and the hole), measured volumes | closing volume per pit, circulating and reserve volume, by fluid type, treatment volume from 13.0 |
 | Active inventory | (view only) | fluids per pit and hole, by system and fluid type; product stock, status and value |
@@ -185,7 +185,11 @@ report #N" copies the previous report's.
 weight and its temperature, funnel viscosity, rheology temperature, 600/300/200/100/6/3 rpm readings, gels, HTHP
 filtrate, temperature and cake, retort oil (or synthetic) and water. OBM / SBM: whole-mud alkalinity (POM),
 electrical stability, whole-mud chlorides. WBM: API filtrate and cake, sand, pH, Pm, Pf, Mf, filtrate chlorides,
-calcium, total hardness, MBT, KCl. Calculated (grey rows, API RP 13B-1/13B-2/13D):
+calcium, total hardness, MBT, KCl. A water based mud takes NaCl as the salt of its water phase (no salt choice).
+Weighted or non-weighted mud: for a non-weighted mud all corrected solids are low gravity solids (HGS = 0, LGS kg/m³ =
+10 × LGS SG × LGS %vol), with a warning when the average solids SG is more than 0.3 above the LGS SG. Additional
+properties: any other test of the day, with its name, unit and a value per check (`report_mud.extra_json`); the names
+and units are carried to the next report, without the values. Calculated (grey rows, API RP 13B-1/13B-2/13D):
 
 | Value | Equation |
 |---|---|
@@ -230,15 +234,33 @@ Click a component for its details. Views: full drill string, BHA only, component
 vertical scale, casing shoes and open hole drawn), dimension-wise (diameters to scale with dimension arrows),
 2D technical drawing (hatched section, centre line, title block). Export PNG or PDF (A4/A3).
 
-## Fluid receipt: Active or Reserve inventory
+## Fluid receipt: distribution over tanks and tank status
 
-A receipt in 14.0 first takes the inventory, Active or Reserve, then the receiving tank: only the tanks of that
-inventory are listed, read from Well configuration → Mud pit configuration (Active and Suction pits are Active
-inventory; Reserve, Settling, Sand trap, Pill, Slug, Trip tank, Mixing, Storage and Premix are Reserve). The volume is
-added to that tank only. Validation refuses a tank of the other inventory, a tank of another well and a tank out of
-service. Saved receipts of earlier versions take the inventory of their tank. "Tank transaction history" lists every
-movement of one tank over the saved reports (initial volume, receipts, transfers, losses, transfers out, adjustments,
-products from 13.0, hole fill) with the running balance (`fluidTankLedger`).
+A receipt in 14.0 has no receiving tank of its own: enter the volume received, then distribute it into one or more
+tanks (tank, volume). One tank takes the whole volume as it is typed; "+ Tank" adds a tank with the volume still to
+distribute; the line shows "Distributed X of Y". Validation refuses a receipt whose tanks do not add up to the volume
+received, a tank of another well and a tank out of service. Each tank becomes its own line in `report_fluid_tx` with
+the group (`grp`) and the volume received (`grp_total_m3`), so the pit volumes, fluid stock, cost, RECAP and
+transaction history work line by line; the screen reads them back as one receipt. Undoing one tank line makes the
+receipt smaller by its volume; restoring it puts it back.
+
+Tank status: every tank is Active (circulated with the active system) or Reserve. The status starts from the pit type
+of Well configuration → Mud pit configuration (Active and Suction pits are Active; Reserve, Settling, Sand trap, Pill,
+Slug, Trip tank, Mixing, Storage and Premix are Reserve) and can be changed on a receipt line, for example when a
+received batch goes into a reserve tank that is then circulated. The change is kept with its report
+(`report_fluid.roles_json`) and holds from that report on, until another report changes it. The pit volumes, the
+active, circulating and reserve totals, the fluid stock and the tank transaction history all use the status of each
+report. In 15.0 a tank put into the Active system mixes its products into the active pool at the start of the day;
+a tank put into Reserve keeps the active mud it holds, at the concentration of the active system.
+
+"Tank transaction history" lists every movement of one tank over the saved reports (initial volume, receipts,
+transfers, losses, transfers out, adjustments, products from 13.0, hole fill) with the running balance (`fluidTankLedger`).
+
+**Tank schematic** (14.0, under "Volume by pit"): every tank drawn filled to its closing volume ÷ capacity, grouped
+into the Active system (with the hole) and Reserve; colour by status (blue Active, amber Reserve, grey hole, red over
+capacity), fill % (green, orange at 90 % or more, red over 100 %), the change today, the fluid type colour of the Well
+configuration, and the product concentration in each tank (mass of the product in the tank ÷ its volume, from the 15.0
+mass balance with the lines as on screen) in the unit chosen for each product; one product or all products.
 
 ## 15.0 Product concentration
 
@@ -340,7 +362,7 @@ A tab of the daily report after the Casing Master, for the well of the report. E
   program, no internet needed). Workbooks that report a million formatted rows are read up to the last row with data.
 - `src/stage2/recap.js`: the RECAP figures and the Excel workbook (ExcelJS); window: `renderer/well/views-recap.js`.
 
-## Database (version 16)
+## Database (version 17)
 
 `casing_master`, `drillstring_master`, `bha` (well_id NULL = BHA Master; status Draft/Approved; source, source file,
 copied_from, import batch), `bha_components` (seq 1 = bit), `report_s2` (one row per report), `report_casing`,
@@ -357,7 +379,9 @@ or off, measured volumes as JSON); version 12 adds `fluid_id`, `fluid_label`, `u
 adds `section_id` (the interval / section of the line; empty = the report's hole section) on `report_inventory_tx` and
 `report_fluid_tx`; version 14 adds `product_conc_config` (calculation method and unit of a product for a well); version 15 adds
 `tx_undo_log` (undone 13.0 / 14.0 lines: report, kind, line number, the line as JSON, reason, undone and restored by and at); version 16 adds `report_hydraulics` (16.0: mud check, motor and tool losses,
-cuttings density and the results as JSON) and the velocity, jet velocity, power and HSI units.
+cuttings density and the results as JSON) and the velocity, jet velocity, power and HSI units; version 17 adds
+`roles_json` (tank status changes) on `report_fluid`, `grp` and `grp_total_m3` (receipt split over tanks) on
+`report_fluid_tx`, and `weighting` and `extra_json` (additional properties) on `report_mud`.
 
 ## API
 
@@ -371,7 +395,7 @@ Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well 
 
 ## Tests
 
-- `npm test`: 99 tests pass: hydraulics worked by hand in `test/hydraulics.test.js`, transaction history, undo and restore in `test/txhistory.test.js`, product concentration in `test/concentration.test.js`, RECAP and the interval / section link in `test/recap.test.js`, hole volume and fluid inventory in `test/reportfluids.test.js`, product inventory in `test/reportinventory.test.js`, solids control and mud cleaner screens in `test/reportsolids.test.js`, mud pumps in `test/reportpumps.test.js`, hole sections and actual survey in `test/wellpath.test.js`, mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
+- `npm test`: 102 tests pass: receipts distributed over tanks, tank status changes (volumes and concentration) and non-weighted mud, WBM salt and additional properties in `test/tankroles.test.js`, hydraulics worked by hand in `test/hydraulics.test.js`, transaction history, undo and restore in `test/txhistory.test.js`, product concentration in `test/concentration.test.js`, RECAP and the interval / section link in `test/recap.test.js`, hole volume and fluid inventory in `test/reportfluids.test.js`, product inventory in `test/reportinventory.test.js`, solids control and mud cleaner screens in `test/reportsolids.test.js`, mud pumps in `test/reportpumps.test.js`, hole sections and actual survey in `test/wellpath.test.js`, mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
   design export, work string PDF, picture grid) in `test/bhaformats.test.js`; synthetic look-alike data only.
 - `node test/ui/stage2.js [screenshotDir]`: browser run of Casing Master with API sizes, Drill String Master entry
   in oilfield units, BHA tally import, BHA editor and approval, a BHA picture read by OCR, report sections 1.0 to 14.0 (numbering and groups, fluid inventory: whole mud from the fluid master with its cost, transfer, downhole loss made up from the active pit, hole volume calculated after the open hole size is entered, fluid stock, measured volume booked; active inventory; product inventory: receipts, consumption by pit, transfer out, closing stock, volume added and cost, solids control: screens, hours, shaker load and densities, mud cleaner screens in the configuration, mud checks in oilfield units, six-check limit, fluid and salt types, mud pumps: SPM above the maximum flagged, two pumps at 100 SPM = 992.9 gpm), adding casing, all six

@@ -264,6 +264,16 @@ async function tally(file) {
     await shot(`05-s2-${k}`);
   }
   noErrors('report tabs');
+  await page.click('#s2tabs [data-t="2.9"]');
+  await page.waitForSelector('#tdT');
+  assert.doesNotMatch(await page.textContent('#tdT thead'), /From|To\b/, 'no start and end time');
+  if (await page.$$eval('#tdT tbody tr', (r) => r.length) === 1 && !(await page.$eval('#tdT [data-tk="hours"]', (e) => e.value))) {
+    await page.fill('#tdT [data-tk="hours"]', '10');
+    await page.click('#addT');
+    await page.waitForFunction(() => document.querySelectorAll('#tdT [data-tk="hours"]').length === 2);
+    assert.equal(await page.$$eval('#tdT [data-tk="hours"]', (e) => e[1].value), '14', 'a new row takes the rest of the day');
+    step('time distribution: hours typed, a new row takes the hours left of the 24');
+  }
 
   // 2.2: add a casing string from the master
   await page.click('#s2tabs [data-t="2.2"]');
@@ -359,7 +369,20 @@ async function tally(file) {
   await page.waitForSelector('#mudT');
   assert.match(await page.textContent('#mudT'), /Filtrate alkalinity \(Pf\)/);
   assert.doesNotMatch(await page.textContent('#mudT'), /Excess lime/);
+  assert.equal(await page.$('[data-ms="salt_type"]'), null, 'no salt choice for a water based mud (NaCl)');
+  assert.ok(await page.$('[data-ms="hgs_sg"]'), 'HGS SG for a weighted mud');
+  await page.selectOption('[data-ms="weighting"]', 'unweighted');
+  await page.waitForSelector('#mudT');
+  assert.equal(await page.$('[data-ms="hgs_sg"]'), null, 'no HGS for a non-weighted mud');
+  assert.equal(await calcOf('hgs_vol'), '0', 'non-weighted: no high gravity solids');
+  await page.click('#addMx');
+  await page.waitForSelector('#mudT [data-xf="name"]');
+  await page.fill('#mudT [data-xi="0"][data-xf="name"]', 'Glycol');
+  await page.fill('#mudT [data-xi="0"][data-xf="unit"]', '%vol');
+  await page.fill('#mudT [data-xi="0"][data-xc="0"]', '3.5');
   await shot('10b-mud-wbm');
+  await page.selectOption('[data-ms="weighting"]', 'weighted');
+  await page.waitForSelector('#mudT [data-ms="hgs_sg"], [data-ms="hgs_sg"]');
   await page.selectOption('[data-ms="fluid_type"]', 'OBM');
   await page.selectOption('[data-ms="salt_type"]', 'CaCl2');
   await page.selectOption('[data-ms="rheo_model"]', 'hb');
@@ -467,22 +490,44 @@ async function tally(file) {
   };
   // Whole mud from the fluid master: 100 bbl at 13.89 per bbl into the reserve pit.
   await flAdd();
-  assert.equal(await page.$eval(`${flRow} [data-fk="sub_type"]`, (e) => e.value), 'Whole mud from mud plant');
-  assert.equal(await page.$eval(`${flRow} [data-fk="fluid_id"]`, (e) => e.value), String(obmRev), 'the only fluid of the master is chosen');
-  // Active or Reserve inventory first: only the tanks of that inventory, from the Well configuration.
-  assert.equal(await page.$eval(`${flRow} [data-fk="inv_cat"]`, (e) => e.value), 'reserve', 'whole mud goes to Reserve inventory by default');
-  const tanks = async () => page.$$eval(`${flRow} [data-fk="to_loc"] option`, (o) => o.map((x) => x.value).filter(Boolean));
-  assert.deepEqual(await tanks(), [String(pitR)], 'Reserve inventory lists the reserve tanks only');
-  await page.selectOption(`${flRow} [data-fk="inv_cat"]`, 'active');
+  assert.equal(await page.$eval(`#flT tr.fl-rc [data-fk="sub_type"]`, (e) => e.value), 'Whole mud from mud plant');
+  assert.equal(await page.$eval(`#flT tr.fl-rc [data-fk="fluid_id"]`, (e) => e.value), String(obmRev), 'the only fluid of the master is chosen');
+  // No receiving tank on the receipt: the volume received is distributed into tanks, each with its status.
+  assert.doesNotMatch(await page.textContent('#flT thead'), /Receiving tank|Inventory/);
+  const rc = '#flT tr.fl-rc'; const fd = '#flT tr.fl-dist';
+  const tanks = async () => page.$$eval(`${fd} [data-dk="to_loc"]:first-of-type option`, (o) => o.map((x) => x.value).filter(Boolean));
+  assert.ok((await tanks()).includes(String(pitR)) && (await tanks()).includes(String(pitA)), 'every tank is offered, Active and Reserve');
+  assert.equal(await page.$$eval(`${fd} [data-dk="to_loc"] option[value="hole"]`, (o) => o.length), 0, 'a calculated hole takes no receipts');
+  await page.selectOption(`${fd} [data-dk="to_loc"]`, String(pitR));
   await page.waitForTimeout(400);
-  assert.ok(!(await tanks()).includes(String(pitR)) && (await tanks()).includes(String(pitA)), 'Active inventory lists the active tanks only');
-  await page.selectOption(`${flRow} [data-fk="inv_cat"]`, 'reserve');
-  await page.waitForTimeout(400);
-  await page.selectOption(`${flRow} [data-fk="to_loc"]`, String(pitR));
-  await page.fill(`${flRow} [data-fk="volume_m3"]`, '100');
+  await page.fill(`${rc} [data-fk="volume_m3"]`, '100');
   await page.waitForTimeout(600);
-  assert.equal(await page.textContent(`${flRow} [data-fc]`), '1,389.00', 'cost = 100 bbl × 13.89');
-  assert.equal(await page.$$eval('#flT [data-fk="to_loc"] option[value="hole"]', (o) => o.length), 0, 'a calculated hole takes no receipts');
+  assert.equal(await page.$eval(`${fd} [data-dk="volume_m3"]`, (e) => e.value), '100', 'one tank takes the whole volume received');
+  assert.match(await page.textContent(`${fd} [data-dsum]`), /all distributed/);
+  // Split: 60 into the first tank, + Tank offers the 40 left.
+  await page.fill(`${fd} [data-dk="volume_m3"]`, '60');
+  await page.waitForTimeout(300);
+  assert.match(await page.textContent(`${fd} [data-dsum]`), /Distributed 60.* of 100.*40.* still to distribute/);
+  await page.click(`${fd} [data-dadd]`);
+  await page.waitForFunction(() => document.querySelectorAll('#flT tr.fl-dist [data-dk="volume_m3"]').length === 2);
+  assert.equal(await page.$$eval(`${fd} [data-dk="volume_m3"]`, (e) => e[1].value), '40', 'the second tank gets what is left');
+  assert.match(await page.textContent(`${fd} [data-dsum]`), /all distributed/);
+  await page.click(`${fd} [data-drm="${await page.$eval(rc, (e) => e.dataset.fx)}:1"]`);
+  await page.waitForFunction(() => document.querySelectorAll('#flT tr.fl-dist [data-dk="volume_m3"]').length === 1);
+  await page.fill(`${fd} [data-dk="volume_m3"]`, '100');
+  await page.waitForTimeout(500);
+  // Tank status on the receipt: Reserve 1 put into the Active system and back.
+  assert.equal(await page.$eval(`${fd} [data-drole="${pitR}"]`, (e) => e.value), 'reserve');
+  await page.selectOption(`${fd} [data-drole="${pitR}"]`, 'active');
+  await page.waitForSelector(`${fd} [data-drole="${pitR}"].active`);
+  assert.match(await page.textContent(fd), /was Reserve/);
+  await page.waitForSelector(`#flTanks [data-tank="${pitR}"].active`);
+  await shot('10e-receipt-tank-status');
+  await page.selectOption(`${fd} [data-drole="${pitR}"]`, 'reserve');
+  await page.waitForSelector(`${fd} [data-drole="${pitR}"].reserve`);
+  await page.waitForSelector(`#flTanks [data-tank="${pitR}"].reserve`);
+  assert.doesNotMatch(await page.textContent(fd), /was Reserve/);
+  assert.equal(await page.textContent(`${rc} [data-fc]`), '1,389.00', 'cost = 100 bbl × 13.89');
   await page.click('[data-fsub="transfer"]');
   await flAdd();
   await page.selectOption(`${flRow} [data-fk="from_loc"]`, String(pitR));
@@ -513,7 +558,15 @@ async function tally(file) {
   await page.waitForTimeout(600);
   assert.match(await locTxt(String(pitR)), /^110(\.0+)?$/, 'correction booked');
   assert.equal(await page.$eval('#flSub .on', (b) => b.dataset.fsub), 'adjustment');
+  await page.waitForFunction((a) => { const c = document.querySelector(`#flTanks [data-tank="${a}"]`); return c && /Barite \(synthetic\)/.test(c.textContent); }, String(pitA), { timeout: 8000 });
+  assert.equal(await page.$$eval('#flTanks .tk-card.active, #flTanks .tk-card.hole', (c) => c.length), 2, 'Active 1 and the hole in the active system');
+  assert.equal(await page.$$eval('#flTanks .tk-card.reserve', (c) => c.length), 1, 'Reserve 1');
+  assert.match(await page.textContent(`#flTanks [data-tank="${pitR}"]`), /\b110\b/, 'tank volume as booked');
+  assert.match(await page.textContent(`#flTanks [data-tank="${pitR}"]`), /% full/);
+  await page.selectOption('#tkProd', { label: (await page.$$eval('#tkProd option', (o) => o.map((x) => x.textContent))).find((x) => /Barite/.test(x)) });
+  assert.match(await page.textContent(`#flTanks [data-tank="${pitA}"] .tk-conc`), /Barite \(synthetic\)\s*[\d.]+/);
   await shot('10f-fluid-inventory');
+  if (shots) { const el = await page.$('#flTanks'); await el.screenshot({ path: path.join(shots, '10k-tank-schematic.png') }); }
   step(`fluid inventory: whole mud from the fluid master with cost, transfer, downhole loss made up from the active pit, hole ${holeTxt} bbl calculated, measured volume booked`);
   noErrors('fluid inventory');
   // Active inventory: products and fluids together.
@@ -591,7 +644,7 @@ async function tally(file) {
   await shot('10j-fluid-history-undo');
   await page.click('#flHist [data-restore]');
   await page.waitForFunction(() => document.querySelectorAll('#flHist [data-restore]').length === 0 && document.querySelectorAll('#flHist [data-undo]').length === 4);
-  assert.deepEqual(db.getReportFluids(r2).tx.map((t) => [t.tx_type, t.volume_m3]), flSaved.tx.map((t) => [t.tx_type, t.volume_m3]), 'restored at its place');
+  assert.deepEqual(db.getReportFluids(r2).tx.map((t) => [t.tx_type, t.volume_m3]), flSaved.tx.map((t) => [t.tx_type, t.volume_m3]), `restored at its place ${JSON.stringify(db.getReportFluids(r2).tx.map((t) => [t.tx_type, t.volume_m3]))} vs ${JSON.stringify(flSaved.tx.map((t) => [t.tx_type, t.volume_m3]))}`);
   // 15.0: the product lines behind the concentrations, with undo.
   await page.click('#s2tabs [data-t="2.15"]');
   await page.waitForSelector('#ccMode');

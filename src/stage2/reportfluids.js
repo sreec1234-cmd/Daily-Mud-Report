@@ -20,6 +20,7 @@ const { num, isBlank, str } = require('../stage1/core');
 const { sectionName } = require('./sections');
 const { addedBy } = require('./reportinventory');
 const { holeVolume } = require('../services/holevolume');
+const { cleanRoles } = require('./tankroles');
 
 const SECTION = '2.14';
 const HOLE = 'hole';
@@ -150,8 +151,8 @@ function evaluateFluids(locs, tx, o = {}) {
   const fluidById = new Map(fluids.map((f) => [f.id, f]));
   const rows = tx.map((t, i) => {
     const T = TYPES[t.tx_type];
-    const n = `Line ${i + 1}`;
-    const out = { cost: null };
+    const n = `Line ${(t.ui_ix ?? i) + 1}`;
+    const out = { cost: null, ui_ix: t.ui_ix ?? i };
     if (!T) { errors.push({ section: SECTION, message: `${n}: unknown transaction type.` }); return out; }
     const v = num(t.volume_m3);
     const label = `${T.label}${t.sub_type ? ` (${t.sub_type})` : ''}`;
@@ -170,7 +171,7 @@ function evaluateFluids(locs, tx, o = {}) {
     if (t.tx_type === 'receipt' && t.to_loc && byKey.has(t.to_loc)) {
       const l = byKey.get(t.to_loc);
       const cat = l.system === 'reserve' ? 'reserve' : 'active';
-      if (t.inv_cat && t.inv_cat !== cat) errors.push({ section: SECTION, message: `${n}, ${label}: ${l.name} is ${cat === 'active' ? 'an Active' : 'a Reserve'} tank, not ${t.inv_cat === 'active' ? 'Active' : 'Reserve'} inventory.` });
+      if (t.inv_cat && !t.grp && t.inv_cat !== cat) errors.push({ section: SECTION, message: `${n}, ${label}: ${l.name} is ${cat === 'active' ? 'an Active' : 'a Reserve'} tank, not ${t.inv_cat === 'active' ? 'Active' : 'Reserve'} inventory.` });
       if (l.status === 'Out of service') errors.push({ section: SECTION, message: `${n}, ${label}: ${l.name} is out of service and cannot receive fluid.` });
     }
     if (t.tx_type === 'receipt' && t.to_loc === HOLE && !auto) warnings.push({ section: SECTION, message: `${n}, ${label}: received straight into the hole.` });
@@ -271,7 +272,7 @@ function evaluateFluids(locs, tx, o = {}) {
   return { rows, locations, by_fluid: [...byFluid.values()], stock, hole: hole.calc || null, totals, errors, warnings };
 }
 
-const TX_COLS = ['tx_type', 'sub_type', 'from_loc', 'to_loc', 'volume_m3', 'reference', 'remarks', 'fluid_id', 'fluid_label', 'unit_price', 'price_unit_m3', 'section_id'];
+const TX_COLS = ['tx_type', 'sub_type', 'from_loc', 'to_loc', 'volume_m3', 'reference', 'remarks', 'fluid_id', 'fluid_label', 'unit_price', 'price_unit_m3', 'section_id', 'grp', 'grp_total_m3'];
 const BBL = 0.158987294928;
 const earlierSql = (alias = 'r') => `${alias}.well_id = ? AND ${alias}.id <> ? AND (${alias}.report_date < ? OR (${alias}.report_date = ? AND ${alias}.report_no < ?))`;
 const earlierArgs = (report) => [report.well_id, report.id, report.report_date, report.report_date, report.report_no];
@@ -285,8 +286,9 @@ const methods = {
     }));
   },
   // The pits of the well and the hole, with the opening volume before this report.
-  _fluidLocations(report, { includeProducts = true } = {}) {
+  _fluidLocations(report, { includeProducts = true, roles = undefined } = {}) {
     const { pits } = this.listPits(report.well_id);
+    const R = this._rolesAt(report, roles);
     const earlier = this._all(`SELECT t.* FROM report_fluid_tx t JOIN reports r ON r.id = t.report_id WHERE ${earlierSql()}`, earlierArgs(report));
     const fills = this._all(`SELECT f.fill_loc, f.hole_fill_m3 FROM report_fluid f JOIN reports r ON r.id = f.report_id WHERE ${earlierSql()} AND f.hole_fill_m3 IS NOT NULL`, earlierArgs(report));
     const net = new Map();
@@ -296,7 +298,8 @@ const methods = {
     if (includeProducts) for (const [k, v] of this._productAdds(report, { earlier: true })) add(k, v.product_m3 + v.weight_m3);
     const order = (p) => (p.pit_type === 'Active' ? 0 : p.pit_type === 'Suction' ? 1 : p.pit_type === 'Reserve' ? 2 : 3);
     const list = [...pits].sort((a, b) => order(a) - order(b) || (a.sort || 0) - (b.sort || 0) || a.id - b.id).map((p) => ({
-      key: String(p.id), id: p.id, name: p.name, code: p.pit_code, kind: 'pit', pit_type: p.pit_type, system: ACTIVE_TYPES.includes(p.pit_type) ? 'active' : 'reserve',
+      key: String(p.id), id: p.id, name: p.name, code: p.pit_code, kind: 'pit', pit_type: p.pit_type, system: R.after[String(p.id)] || (ACTIVE_TYPES.includes(p.pit_type) ? 'active' : 'reserve'),
+      system_before: R.before[String(p.id)] || (ACTIVE_TYPES.includes(p.pit_type) ? 'active' : 'reserve'),
       fluid_type: p.fluid_type, color: p.display_color, capacity_m3: num(p.capacity_m3), working_m3: num(p.working_capacity_m3), dead_m3: num(p.dead_volume_m3), status: p.status,
       initial_m3: num(p.initial_volume_m3) || 0, opening_m3: (num(p.initial_volume_m3) || 0) + (net.get(String(p.id)) || 0),
     }));
@@ -353,7 +356,7 @@ const methods = {
     return calc;
   },
   _fluidEval(report, data, { invTx = null, geometry = null } = {}) {
-    const { list: locs, earlier, firstReport } = this._fluidLocations(report);
+    const { list: locs, earlier, firstReport } = this._fluidLocations(report, { roles: data.roles });
     const include = data.include_treatment !== false && data.include_treatment !== 0;
     const products = this._productAdds(report, { invTx, include });
     const calc = this._fluidGeometry(report, geometry);
@@ -365,9 +368,10 @@ const methods = {
     const fillLoc = data.fill_loc && locs.some((l) => l.key === data.fill_loc) ? data.fill_loc : defFill;
     // Fluid stock opening from the earlier reports.
     const fluids = this._fluidCatalog(report);
-    const sysOf = (k) => (locs.find((l) => l.key === k) || {}).system || 'reserve';
+    const { timeline } = this._roleTimeline(report.well_id);
+    const rolesOf = new Map(timeline.map((x) => [x.report_id, x.after]));
     const open = new Map();
-    for (const t of earlier) { if (!t.fluid_id) continue; const d = stockMoves(t, sysOf); open.set(t.fluid_id, (open.get(t.fluid_id) || 0) + d.received - d.used - d.backload - d.lost); }
+    for (const t of earlier) { if (!t.fluid_id) continue; const ro = rolesOf.get(t.report_id) || {}; const d = stockMoves(t, (k) => (k === HOLE ? HOLE : ro[k] || 'reserve')); open.set(t.fluid_id, (open.get(t.fluid_id) || 0) + d.received - d.used - d.backload - d.lost); }
     const ids = new Set(fluids.map((f) => f.id));
     for (const t of [...earlier, ...data.tx]) {
       // Fluids of earlier lines that are no longer assigned to the well stay in the stock.
@@ -376,6 +380,13 @@ const methods = {
     for (const f of fluids) f.opening = open.get(f.id) || 0;
     const res = evaluateFluids(locs, data.tx, { products, measured: data.measured, hole: { calc, fill_loc: fillLoc }, fluids });
     res.fill_loc = fillLoc;
+    for (const g of groupsOf(data.tx)) {
+      if (g.total === null) continue;
+      const diff = g.total - g.sum;
+      if (Math.abs(diff) > 1e-6) res.errors.push({ section: SECTION, message: `Line ${g.ui_ix + 1}, receipt: ${+g.sum.toFixed(3)} m³ of the ${+g.total.toFixed(3)} m³ received is put into tanks; ${diff > 0 ? `${+diff.toFixed(3)} m³ still to distribute` : `${+(-diff).toFixed(3)} m³ too much`}.` });
+    }
+    // Role changes made on this report.
+    res.role_changes = locs.filter((l) => l.kind === 'pit' && l.system !== l.system_before).map((l) => ({ key: l.key, name: l.name, from: l.system_before, to: l.system }));
     return res;
   },
 
@@ -389,7 +400,7 @@ const methods = {
     const key = String(pit.id);
     // Capacity as the 14.0 locations show it (listPits works it out from the rated or calculated capacity).
     const capOf = (id) => { const x = this.listPits(wellId).pits.find((q) => q.id === id); return x ? num(x.capacity_m3) : null; };
-    const system = ACTIVE_TYPES.includes(pit.pit_type) ? 'active' : 'reserve';
+    const system = this._roleTimeline(wellId).current[String(pit.id)] || (ACTIVE_TYPES.includes(pit.pit_type) ? 'active' : 'reserve');
     const pits = new Map(this._all('SELECT id, name FROM mud_pits WHERE well_id = ?', [wellId]).map((x) => [String(x.id), x.name]));
     const where = (k) => (k === HOLE ? 'Hole' : pits.get(k) || k || '');
     let bal = num(pit.initial_volume_m3) || 0;
@@ -426,14 +437,17 @@ const methods = {
     const tx = this._all('SELECT * FROM report_fluid_tx WHERE report_id = ? ORDER BY seq', [reportId]).map((t) => Object.fromEntries(['id', ...TX_COLS].map((k) => [k, t[k]])));
     let measured = {};
     try { measured = saved && saved.measured ? JSON.parse(saved.measured) : {}; } catch (e) { measured = {}; }
-    const data = { tx, measured, include_treatment: saved ? !!saved.include_treatment : true, fill_loc: saved ? saved.fill_loc : null };
+    const data = { tx: collapseReceipts(tx), measured, include_treatment: saved ? !!saved.include_treatment : true, fill_loc: saved ? saved.fill_loc : null,
+      roles: saved && saved.roles_json ? JSON.parse(saved.roles_json) : {} };
     const prev = this._get('SELECT report_no FROM reports WHERE well_id = ? AND (report_date < ? OR (report_date = ? AND report_no < ?)) ORDER BY report_date DESC, report_no DESC LIMIT 1', [report.well_id, report.report_date, report.report_date, report.report_no]);
     // Volumes typed on the old daily report screen, for reference.
     const legacy = saved || tx.length ? null : this._get('SELECT * FROM volumes WHERE report_id = ?', [reportId]);
     const costBefore = this._scalar(`SELECT COALESCE(SUM(ft.volume_m3 / ft.price_unit_m3 * ft.unit_price), 0) FROM report_fluid_tx ft JOIN reports r ON r.id = ft.report_id
       WHERE ${earlierSql()} AND ft.tx_type = 'receipt' AND ft.fluid_id IS NOT NULL AND ft.price_unit_m3 > 0 AND ft.unit_price IS NOT NULL`, earlierArgs(report)) || 0;
-    const check = this._fluidEval(report, data);
+    const check = this._fluidEval(report, this._cleanFluidData(report, data));
+    const R = this._rolesAt(report);
     return {
+      base_roles: R.before,
       ...data, well_id: report.well_id, fill_loc: check.fill_loc, saved: !!saved, sections: this._recapSections(report.well_id), report_section_id: report.section_id || null, prev_report_no: prev ? prev.report_no : null, legacy: legacy || null, legacy_unit: this.getSettings().volume_unit, cost_before: costBefore,
       fluids: this._fluidCatalog(report), options: { types: TYPES, whole_mud: WHOLE_MUD, from_hole: FROM_HOLE, active_types: ACTIVE_TYPES, loss_groups: LOSS_GROUPS },
       updated_at: saved ? saved.updated_at : null, updated_by: saved ? saved.updated_by : null, check,
@@ -479,10 +493,11 @@ const methods = {
       const measured = Object.fromEntries(Object.entries(all.measured).filter(([, v]) => v !== null));
       const t = res.totals;
       const holeJson = res.hole && res.hole.ok ? JSON.stringify({ ...res.hole, intervals: undefined }) : null;
-      this._run(`INSERT INTO report_fluid(report_id, include_treatment, measured, fill_loc, hole_m3, hole_fill_m3, hole_json, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'), ?)
+      const roles = Object.fromEntries((res.role_changes || []).map((x) => [x.key, x.to]));
+      this._run(`INSERT INTO report_fluid(report_id, include_treatment, measured, fill_loc, hole_m3, hole_fill_m3, hole_json, roles_json, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'), ?)
         ON CONFLICT(report_id) DO UPDATE SET include_treatment = excluded.include_treatment, measured = excluded.measured, fill_loc = excluded.fill_loc, hole_m3 = excluded.hole_m3,
-          hole_fill_m3 = excluded.hole_fill_m3, hole_json = excluded.hole_json, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-      [reportId, all.include_treatment ? 1 : 0, JSON.stringify(measured), t.fill_loc || res.fill_loc, t.hole_auto ? t.hole_m3 : null, t.hole_auto ? t.hole_fill_m3 : null, holeJson, this._user()]);
+          hole_fill_m3 = excluded.hole_fill_m3, hole_json = excluded.hole_json, roles_json = excluded.roles_json, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+      [reportId, all.include_treatment ? 1 : 0, JSON.stringify(measured), t.fill_loc || res.fill_loc, t.hole_auto ? t.hole_m3 : null, t.hole_auto ? t.hole_fill_m3 : null, holeJson, Object.keys(roles).length ? JSON.stringify(roles) : null, this._user()]);
       // Day figures for the report list and dashboard, in the volume unit of the settings (bbl or m³).
       const unit = this.getSettings().volume_unit;
       const f = unit === 'bbl' ? 1 / BBL : 1;
@@ -503,7 +518,8 @@ const methods = {
 function cleanTx(t) {
   const c = { tx_type: t.tx_type, sub_type: str(t.sub_type), from_loc: str(t.from_loc), to_loc: str(t.to_loc), volume_m3: num(t.volume_m3), reference: str(t.reference), remarks: str(t.remarks),
     fluid_id: num(t.fluid_id), fluid_label: str(t.fluid_label), unit_price: num(t.unit_price), price_unit_m3: num(t.price_unit_m3), section_id: num(t.section_id) || null,
-    inv_cat: t.tx_type === 'receipt' && ['active', 'reserve'].includes(t.inv_cat) ? t.inv_cat : null };
+    inv_cat: t.tx_type === 'receipt' && ['active', 'reserve'].includes(t.inv_cat) ? t.inv_cat : null,
+    grp: t.tx_type === 'receipt' ? str(t.grp) : null, grp_total_m3: t.tx_type === 'receipt' && str(t.grp) ? num(t.grp_total_m3) : null, ui_ix: Number.isInteger(t.ui_ix) ? t.ui_ix : undefined };
   const T = TYPES[c.tx_type];
   if (T && !T.from) c.from_loc = null;
   if (T && !T.to) c.to_loc = null;
@@ -511,12 +527,51 @@ function cleanTx(t) {
   if (!c.fluid_id) { c.fluid_label = null; }
   return c;
 }
+// A receipt is entered once with its volume and split over tanks (dist: [{ to_loc, volume_m3 }]); it is kept as one
+// line per tank, with the group and the volume received on each line. Lines without a distribution are kept as typed.
+let grpSeq = 0;
+function expandReceipts(list) {
+  const out = [];
+  list.forEach((t, i) => {
+    if (t.tx_type !== 'receipt' || !Array.isArray(t.dist)) { out.push({ ...t, ui_ix: i }); return; }
+    const grp = str(t.grp) || `g${Date.now().toString(36)}${(grpSeq++).toString(36)}`;
+    const total = num(t.volume_m3);
+    const rows = t.dist.filter((d) => d && (str(d.to_loc) || num(d.volume_m3) !== null));
+    if (!rows.length) { out.push({ ...t, dist: undefined, to_loc: null, grp, grp_total_m3: total, ui_ix: i }); return; }
+    for (const d of rows) out.push({ ...t, dist: undefined, to_loc: str(d.to_loc), volume_m3: num(d.volume_m3), grp, grp_total_m3: total, ui_ix: i });
+  });
+  return out;
+}
+// Saved lines back to one receipt per group, with its distribution.
+function collapseReceipts(tx) {
+  const out = []; const byGrp = new Map();
+  for (const t of tx) {
+    if (t.tx_type !== 'receipt') { out.push(t); continue; }
+    if (t.grp && byGrp.has(t.grp)) { const g = byGrp.get(t.grp); g.dist.push({ to_loc: t.to_loc, volume_m3: t.volume_m3, id: t.id }); continue; }
+    const r = { ...t, volume_m3: t.grp && t.grp_total_m3 !== null && t.grp_total_m3 !== undefined ? t.grp_total_m3 : t.volume_m3, dist: [{ to_loc: t.to_loc, volume_m3: t.volume_m3, id: t.id }] };
+    delete r.to_loc;
+    if (t.grp) byGrp.set(t.grp, r);
+    out.push(r);
+  }
+  return out;
+}
+// Receipts split over tanks: volume received and volume put into tanks.
+function groupsOf(tx) {
+  const m = new Map();
+  for (const t of tx) {
+    if (t.tx_type !== 'receipt' || !t.grp) continue;
+    if (!m.has(t.grp)) m.set(t.grp, { total: num(t.grp_total_m3), sum: 0, ui_ix: t.ui_ix ?? 0 });
+    if (t.to_loc) m.get(t.grp).sum += num(t.volume_m3) || 0;
+  }
+  return [...m.values()];
+}
 function cleanData(d) {
   const x = d || {};
   const measured = {};
   for (const [k, v] of Object.entries(x.measured || {})) { if (!isBlank(v)) measured[k] = num(v); }
-  return { tx: (x.tx || []).map(cleanTx), measured, include_treatment: x.include_treatment !== false && x.include_treatment !== 0, fill_loc: str(x.fill_loc) };
+  return { tx: expandReceipts(x.tx || []).map(cleanTx), measured, include_treatment: x.include_treatment !== false && x.include_treatment !== 0, fill_loc: str(x.fill_loc),
+    roles: cleanRoles(x.roles) };
 }
 
 const perms = { fluidTankLedger: 'read', getReportFluids: 'read', validateReportFluids: 'read', saveReportFluids: 'edit' };
-module.exports = { methods, perms, V11_SQL, V12_SQL, FLUID_COST_SQL, evaluateFluids, moves, stockMoves, priceUnitM3, lossGroup, SECTION, TYPES, HOLE, ACTIVE_TYPES, LOSS_GROUPS, WHOLE_MUD };
+module.exports = { collapseReceipts, expandReceipts, methods, perms, V11_SQL, V12_SQL, FLUID_COST_SQL, evaluateFluids, moves, stockMoves, priceUnitM3, lossGroup, SECTION, TYPES, HOLE, ACTIVE_TYPES, LOSS_GROUPS, WHOLE_MUD };

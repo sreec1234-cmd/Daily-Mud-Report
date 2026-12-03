@@ -99,7 +99,7 @@ function evaluate(p, ctx) {
   calc.drilling_hours = times.filter((r) => DRILLING_CATS.includes(r.category)).reduce((a, r) => a + (num(r.hours) || 0), 0);
   if (times.length && Math.abs(calc.time_hours - 24) > 0.01) errors.push({ section: '2.9', message: `Time distribution adds up to ${calc.time_hours.toFixed(2)} h, not 24 h.` });
   times.forEach((r, i) => {
-    if (num(r.hours) === null || r.hours <= 0) errors.push({ section: '2.9', message: `Time row ${i + 1}: no hours (enter from / to times or hours).` });
+    if (num(r.hours) === null || r.hours <= 0) errors.push({ section: '2.9', message: `Time row ${i + 1}: no hours.` });
     if (i > 0 && minutes(r.from_time) !== null && minutes(times[i - 1].to_time) !== null && minutes(r.from_time) !== minutes(times[i - 1].to_time) % (24 * 60) && minutes(r.from_time) !== minutes(times[i - 1].to_time)) warnings.push({ section: '2.9', message: `Time row ${i + 1} does not start when row ${i} ends.` });
   });
   if (times.length && num(p.npt_hours) !== null && Math.abs(calc.npt_from_time - p.npt_hours) > 0.01) warnings.push({ section: '2.9', message: `NPT rows add up to ${calc.npt_from_time.toFixed(2)} h; the well information says ${p.npt_hours} h.` });
