@@ -357,7 +357,9 @@ decimals of the format, in oilfield units (ft, in, bbl, ppg, psi, lb/100ft², °
   nozzles, mud checks 1 to 3 with the plan of the mud programme interval, solids analysis, product usage (13.0 used
   today and whole mud received at a price), hydraulics (16.0), drilling parameters, pumps (11.0), solids control
   (12.0), cuttings (depth drilled × bit size), engineers (personnel e-mail and phone), the inventory page (13.0 stock,
-  15.0 concentrations, 14.0 pits, 9.0 time breakdown).
+  15.0 concentrations, 14.0 pits, 9.0 time breakdown). The inventory page lists only the products with stock at the end
+  of the day or received, used or returned today, and only the pits that hold fluid or had a movement today (the
+  active pits of the DMR page too).
 - **Active volume balance:** the active pits and the hole (tank status at the start for the starting volume, at the end
   for the final volume); transfers inside the active system cancel; moves from or to reserve pits, hole fill from a
   reserve pit, tank status changes and adjustments are "Received from reserve / other" or "Transfer to reserve";
@@ -366,10 +368,12 @@ decimals of the format, in oilfield units (ft, in, bbl, ppg, psi, lb/100ft², °
 - **WBM:** excess lime = 0.26 (Pm − Fw·Pf); dissolved solids = brine % − water %. **OBM:** excess lime = 1.295 × POM;
   salt %, WPS, salt mg/L (whole mud), brine density and content from 2.10; the salt rows are named after the salt.
   K+, make-up water chlorides, fine / coarse LCM and water activity come from the additional properties of that name.
-- **Typed on the tab** (table `report_dmr`, one row per report): project ID (default the contract reference, then
-  carried from the previous report), recommended treatment and operational comments ("Fill from report" starts them
-  from the products and fluid moved, and the time breakdown), pump pressure, BHCT, engineering (5 rows) and services
-  (9 rows) charges as quantity × rate, carried to the next report.
+- **Typed in the daily report and on the tab** (table `report_dmr`, one row per report; each place saves only its own
+  fields): **17.0 User remarks** (fluid treatment remarks and daily operational remarks; "Fill from report" starts them
+  from the products and fluid moved, and the time breakdown); **18.0 Daily service charges** with two tabs, daily mud
+  engineer service (5 rows) and daily services (9 rows), as quantity × rate, carried to the next report (services
+  without the quantity); on the GENERATE DMR tab: project ID (default the contract reference, then carried from the
+  previous report), pump pressure and BHCT.
 - **Costs:** product cost = products used × price kept with the line + whole mud received at a price; section and
   cumulative product cost as the RECAP; engineering cost per day, section and well; total = product + engineering +
   services. The currency is the well's reporting currency.
@@ -377,7 +381,8 @@ decimals of the format, in oilfield units (ft, in, bbl, ppg, psi, lb/100ft², °
   printed, page x of y); mud values outside the mud programme are red and bold; the sheets are not locked.
 - Warnings list what does not fit the format (more than 3 checks, 12 active pits, 15 product lines, 50 products ...)
   and an active balance that does not close. Code: `src/stage2/dmr.js`, `src/services/xlsxfill.js` (cells of an
-  existing workbook filled without changing anything else); window: `renderer/well/views-dmr.js`.
+  existing workbook filled without changing anything else); window: `renderer/well/views-dmr.js`; 17.0 and 18.0:
+  `renderer/well/views-remarks.js`.
 
 ## Technical notes
 
@@ -432,7 +437,7 @@ Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well 
 
 ## Tests
 
-- `npm test`: 113 tests pass: the DMR workbook checked cell by cell (header, volume balance, mud checks, products,
+- `npm test`: 114 tests pass: the DMR workbook checked cell by cell (header, volume balance, mud checks, products,
   costs, inventory page) in `test/dmr.test.js`, receipts distributed over tanks, tank status changes (volumes and concentration) and non-weighted mud, WBM salt and additional properties in `test/tankroles.test.js`, hydraulics worked by hand in `test/hydraulics.test.js`, transaction history, undo and restore in `test/txhistory.test.js`, product concentration in `test/concentration.test.js`, RECAP and the interval / section link in `test/recap.test.js`, hole volume and fluid inventory in `test/reportfluids.test.js`, product inventory in `test/reportinventory.test.js`, solids control and mud cleaner screens in `test/reportsolids.test.js`, mud pumps in `test/reportpumps.test.js`, hole sections and actual survey in `test/wellpath.test.js`, mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
   design export, work string PDF, picture grid) in `test/bhaformats.test.js`; synthetic look-alike data only.
 - `node test/ui/stage2.js [screenshotDir]`: browser run of Casing Master with API sizes, Drill String Master entry

@@ -168,3 +168,25 @@ test('mud values outside the mud programme are red and bold; the sheets are not 
   await x.xlsx.load(Buffer.from(out.bytes));
   assert.equal(x.getWorksheet('DMR').getCell('P41').font.color.argb, 'FFC00000');
 });
+
+test('the inventory page lists only products and pits with stock or movements; each section saves only its own DMR fields', async () => {
+  const { db, wellId, r2 } = await buildDmrWell({ fluid: 'OBM' });
+  // A product assigned to the well that has never been received, and a pit that never held mud.
+  const idle = db.saveProductMaster({ code: 'SYN-IDLE', name: 'Idle product', category: 'Other', unit: 'sack', sg: 2, packaging: '25 kg sack', unit_price: 3 });
+  db.setWellProducts(wellId, [idle]);
+  db.savePit(wellId, { pit_code: 'P9', name: 'Empty reserve', pit_type: 'Reserve', shape: 'Rectangular', length_m: 2, width_m: 2, height_m: 2 });
+  const { I, D } = open(db.generateDmr(r2).bytes);
+  const names = Array.from({ length: 50 }, (_, i) => I(`A${14 + i}`)).filter(Boolean);
+  assert.deepEqual(names.sort(), ['Barite', 'Emulsifier', 'Lime']);
+  const pits = [...Array.from({ length: 12 }, (_, i) => I(`M${77 + i}`)), ...Array.from({ length: 11 }, (_, i) => I(`M${91 + i}`)), ...Array.from({ length: 12 }, (_, i) => D(`BA${23 + i}`))];
+  assert.ok(!pits.includes('Empty reserve'));
+
+  // 17.0 User remarks, 18.0 Daily service charges and the GENERATE DMR page each save their own fields.
+  db.saveDmr(r2, { project_id: 'P-7', pump_pressure_kpa: 1000 });
+  db.saveDmr(r2, { treatment: 'Treated with barite.', comments: 'Drilled to 1800 m.' });
+  db.saveDmr(r2, { engineering: [{ description: 'Mud Supervisor-1', qty: 1, rate: 300 }], services: [{ description: 'SCE package', qty: 1, rate: 20 }] });
+  const g = db.getDmr(r2);
+  assert.equal(g.project_id, 'P-7'); assert.equal(g.pump_pressure_kpa, 1000);
+  assert.equal(g.treatment, 'Treated with barite.'); assert.equal(g.comments, 'Drilled to 1800 m.');
+  assert.equal(g.engineering.length, 1); assert.equal(g.services.length, 1);
+});

@@ -153,9 +153,14 @@ const methods = {
     return { comments, treatment: lines.join('\n') };
   },
 
-  saveDmr(reportId, d = {}) {
+  // Saves the fields given and keeps the others: the GENERATE DMR page saves project ID, pump pressure and BHCT,
+  // 17.0 User remarks the treatment and comments, 18.0 Daily service charges the engineering and services lines.
+  saveDmr(reportId, d0 = {}) {
     const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
     if (!report) throw new Error('Report not found.');
+    const cur = this.getDmr(reportId);
+    const d = {};
+    for (const k of ['project_id', 'treatment', 'comments', 'pump_pressure_kpa', 'bhct_c', 'engineering', 'services']) d[k] = d0 && Object.prototype.hasOwnProperty.call(d0, k) ? d0[k] : cur[k];
     const pp = num(d.pump_pressure_kpa); const bhct = num(d.bhct_c);
     if (pp !== null && pp < 0) throw new Error('Pump pressure cannot be negative.');
     if (bhct !== null && (bhct < -50 || bhct > 400)) throw new Error('BHCT looks wrong (must be -50 to 400 °C).');
@@ -348,10 +353,12 @@ const methods = {
       AU30: `${b(vol.built_active)}/${b(vol.built_reserve)}`, AU31: `${b(vol.lost_active)}/${b(vol.lost_reserve)}`, AU32: `${b(vol.returned_active)}/${b(vol.returned_reserve)}`,
       AU33: b(notFluid), AU34: b(activePitVol + downhole + reserve),
     });
-    // More pits than rows: the empty ones are left out first.
-    const fit = (ls, max) => (ls.length <= max ? ls : ls.filter((l) => Math.abs(num(l.closing_m3) || 0) > 1e-9).slice(0, max));
+    // Only the pits that hold fluid at the end of the day or had a movement today are listed.
+    const pitBusy = (l) => ['closing_m3', 'opening_m3', 'mixed', 'whole_mud', 'transfer_in', 'transfer_out_int', 'fill', 'loss', 'sent_out', 'adj']
+      .some((k) => Math.abs(num(l[k]) || 0) > 1e-9);
+    const fit = (ls, max) => ls.filter(pitBusy).slice(0, max);
     const activeShown = fit(activePits, 12);
-    if (activePits.filter((l) => Math.abs(num(l.closing_m3) || 0) > 1e-9).length > 12) warnings.push(`${activePits.length} active pits hold mud; the DMR lists 12.`);
+    if (activePits.filter(pitBusy).length > 12) warnings.push(`${activePits.filter(pitBusy).length} active pits hold mud or had movements; the DMR lists 12.`);
     activeShown.forEach((l, i) => { D[`BA${23 + i}`] = l.name; D[`BN${23 + i}`] = b(l.closing_m3); });
 
     // Mud checks, with the plan from the mud programme.
@@ -569,12 +576,11 @@ const methods = {
     const cumTx = (type) => new Map(this._all(`SELECT t.product_id, SUM(t.qty) AS q FROM report_inventory_tx t JOIN reports r ON r.id = t.report_id WHERE r.well_id = ? AND t.tx_type = ?
       AND (r.report_date < ? OR (r.report_date = ? AND r.report_no <= ?)) GROUP BY t.product_id`, [report.well_id, type, report.report_date, report.report_date, report.report_no]).map((r) => [r.product_id, r.q]));
     const cumRec = cumTx('receipt'); const cumRet = cumTx('transfer_out');
-    // Products with stock or movements first, then the other products of the well, up to the 50 rows of the page.
-    const moved = (p) => [p.opening, (stock.get(p.product_id) || {}).receipt, (stock.get(p.product_id) || {}).consumption, (stock.get(p.product_id) || {}).transfer_out,
-      cumRec.get(p.product_id), cumRet.get(p.product_id), cumUsed.get(p.product_id)].some((v) => Math.abs(num(v) || 0) > 1e-9);
+    // Only the products with stock at the end of the day, or received, used or returned today, are listed.
+    const moved = (p) => { const s = stock.get(p.product_id) || {}; return [s.closing ?? p.opening, s.receipt, s.consumption, s.transfer_out].some((v) => Math.abs(num(v) || 0) > 1e-9); };
     const busy = catalog.filter(moved);
     if (busy.length > 50) warnings.push(`${busy.length} products have stock or movements; the inventory page lists 50.`);
-    [...busy, ...catalog.filter((p) => !moved(p))].slice(0, 50).forEach((p, i) => {
+    busy.slice(0, 50).forEach((p, i) => {
       const n = 14 + i; const s = stock.get(p.product_id) || {};
       const used = num(s.consumption) || 0;
       const k = conc.get(p.product_id) || {};
@@ -600,7 +606,7 @@ const methods = {
     };
     const pitRow = (l, n) => Object.assign(I, { [`M${n}`]: l.name, [`S${n}`]: b(l.closing_m3), [`U${n}`]: f(ppg(mwOf(l)), 2), [`W${n}`]: l.fluid_type || (l.system === 'active' ? mud.fluid_type || '' : '') });
     activeShown.forEach((l, i) => pitRow(l, 77 + i));
-    if (reservePits.filter((l) => Math.abs(num(l.closing_m3) || 0) > 1e-9).length > 11) warnings.push(`${reservePits.length} reserve pits hold mud; the inventory page lists 11.`);
+    if (reservePits.filter(pitBusy).length > 11) warnings.push(`${reservePits.filter(pitBusy).length} reserve pits hold mud or had movements; the inventory page lists 11.`);
     fit(reservePits, 11).forEach((l, i) => pitRow(l, 91 + i));
     // Time breakdown by activity.
     const tb = new Map();

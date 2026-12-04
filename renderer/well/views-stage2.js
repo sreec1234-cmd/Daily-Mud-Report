@@ -234,9 +234,9 @@ const S2_TABS = [
   ['2.6', '6.0', 'BHA import'], ['2.7', '7.0', 'BHA visualization'], ['2.8', '8.0', 'Drilling parameters'], ['2.9', '9.0', 'Time distribution'],
   ['2.10', '10.0', 'Mud properties'], ['2.11', '11.0', 'Mud pumps'], ['2.12', '12.0', 'Solids control equipment'],
   ['2.13', '13.0', 'Product inventory'], ['2.14', '14.0', 'Fluid inventory'], ['2.15', '15.0', 'Product concentration'], ['inv', '∑', 'Active inventory'],
-  ['2.16', '16.0', 'Hydraulics'],
+  ['2.16', '16.0', 'Hydraulics'], ['ur', '17.0', 'User remarks'], ['sc', '18.0', 'Daily service charges'],
 ];
-const S2_GROUPS = [['Well and hole', ['2.1', '2.2', '2.3', 'wp', '2.4']], ['Drill string and BHA', ['2.5', '2.6', '2.7']], ['Operations', ['2.8', '2.9']], ['Fluids and circulation', ['2.10', '2.11']], ['Solids control', ['2.12']], ['Inventory', ['2.13', '2.14', '2.15', 'inv']], ['Hydraulics', ['2.16']]];
+const S2_GROUPS = [['Well and hole', ['2.1', '2.2', '2.3', 'wp', '2.4']], ['Drill string and BHA', ['2.5', '2.6', '2.7']], ['Operations', ['2.8', '2.9']], ['Fluids and circulation', ['2.10', '2.11']], ['Solids control', ['2.12']], ['Inventory', ['2.13', '2.14', '2.15', 'inv']], ['Hydraulics', ['2.16']], ['Remarks and charges', ['ur', 'sc']]];
 const secNo = (k) => (S2_TABS.find((t) => t[0] === k) || [k, k])[1];
 const secName = (k) => { const t = S2_TABS.find((x) => x[0] === k); return t ? `${t[1]} ${t[2]}` : k; };
 const secHead = (k, extra = '') => { const t = S2_TABS.find((x) => x[0] === k); return `<div class="sec-head"><span class="sec-no">${esc(t[1])}</span><h2>${esc(t[2])}</h2>${extra}</div>`; };
@@ -247,7 +247,7 @@ s1view('s2-report', async (o = {}) => { if (o.id) go('report', { id: o.id, tab: 
 // Sections 1.0 to 11.0 of a saved daily report, drawn inside the Daily report window (host).
 // o: { id, tab, onDirty }. Returns { save(strict), validate(), tab(), dirty() }.
 async function mountReportSections(host, o) {
-  const [data, mud0, pu0, so0, in0, fl0] = await Promise.all([call('getReportS2', o.id), call('getReportMud', o.id), call('getReportPumps', o.id), call('getReportSolids', o.id), call('getReportInventory', o.id), call('getReportFluids', o.id)]);
+  const [data, mud0, pu0, so0, in0, fl0, dm0] = await Promise.all([call('getReportS2', o.id), call('getReportMud', o.id), call('getReportPumps', o.id), call('getReportSolids', o.id), call('getReportInventory', o.id), call('getReportFluids', o.id), call('getDmr', o.id)]);
   await loadUnits(data.report.well_id);
   const L = data.lookups;
   // Working copy of every section.
@@ -287,6 +287,21 @@ async function mountReportSections(host, o) {
   const volOut = () => { if (o.onVolume) o.onVolume(`${dv(flCheck.totals.circulating_m3, 'volume', 1) || '0'} ${ul('volume')}`); };
   let dirty = false;
   let hydCheck = { errors: [], warnings: [] }; // 16.0 Hydraulics
+  // 17.0 User remarks and 18.0 Daily service charges (saved with saveDmr, used by GENERATE DMR).
+  const dm = { treatment: dm0.treatment || '', comments: dm0.comments || '', engineering: dm0.engineering.map((l) => ({ ...l })), services: dm0.services.map((l) => ({ ...l })),
+    suggest: dm0.suggest, currency: dm0.currency, carried: dm0.carried, sub: 'engineering', dirty: false };
+  const dmLines = (k) => dm[k].filter((l) => String(l.description || '').trim() || (l.qty !== null && l.qty !== undefined) || (l.rate !== null && l.rate !== undefined));
+  const dmCheck = () => {
+    const errors = [];
+    for (const k of ['engineering', 'services']) {
+      const nm = k === 'engineering' ? 'Mud engineer service' : 'Daily services';
+      dmLines(k).forEach((l, i) => {
+        if (!String(l.description || '').trim()) errors.push({ section: 'sc', message: `${nm}, line ${i + 1}: a description is needed.` });
+        if ((l.qty !== null && l.qty < 0) || (l.rate !== null && l.rate < 0)) errors.push({ section: 'sc', message: `${nm}, line ${i + 1}: quantity and rate cannot be negative.` });
+      });
+    }
+    return errors;
+  };
   const payload = () => ({ ...st.s2, casing: st.casing, openhole: st.openhole, bit: st.bit, well_fluids: st.well_fluids, time: st.time.filter((t) => t.hours || t.category || t.description).map((t) => ({ ...t, from_time: null, to_time: null })) });
   const mudPayload = () => ({ ...md, checks: md.checks, interval_id: st.s2.interval_id, md_m: st.s2.md_m });
   const pumpPayload = () => pu.pumps.map((p) => ({ pump_id: p.pump_id, spm: p.spm }));
@@ -302,7 +317,7 @@ async function mountReportSections(host, o) {
       <div class="secmain"><div id="s2body"></div><h3>Checks</h3><div id="s2check"></div></div>
     </div>`;
   const markDirty = () => { dirty = true; if (o.onDirty) o.onDirty(); };
-  const allChecks = () => ({ errors: [...check.errors, ...mudCheck.errors, ...pumpCheck.errors, ...solidsCheck.errors, ...invCheck.errors, ...flCheck.errors, ...hydCheck.errors], warnings: [...check.warnings, ...mudCheck.warnings, ...pumpCheck.warnings, ...solidsCheck.warnings, ...invCheck.warnings, ...flCheck.warnings] });
+  const allChecks = () => ({ errors: [...check.errors, ...mudCheck.errors, ...pumpCheck.errors, ...solidsCheck.errors, ...invCheck.errors, ...flCheck.errors, ...hydCheck.errors, ...dmCheck()], warnings: [...check.warnings, ...mudCheck.warnings, ...pumpCheck.warnings, ...solidsCheck.warnings, ...invCheck.warnings, ...flCheck.warnings] });
   const showCheck = () => {
     const a = allChecks();
     const items = [...a.errors.map((e) => ({ severity: 'error', message: `[${secName(e.section)}] ${e.message}` })), ...a.warnings.map((e) => ({ severity: 'warning', message: `[${secName(e.section)}] ${e.message}` }))];
@@ -704,6 +719,9 @@ async function mountReportSections(host, o) {
       if (tab === '2.16') hydTab(body, d, hy, { changed: async () => { markDirty(); await tabs['2.16'](); showCheck(); } });
     } catch (err) { body.innerHTML = `<div class="notice">${esc(err.message)}</div>`; }
   };
+  const dmChanged = () => { dm.dirty = true; markDirty(); showCheck(); };
+  tabs.ur = () => { renderCalc = () => {}; remarksTab(body, dm, { changed: dmChanged }); };
+  tabs.sc = () => { renderCalc = () => {}; chargesTab(body, dm, { changed: dmChanged }); };
   tabs.inv = () => {
     renderCalc = () => {};
     activeInventoryTab(body, iv, invCheck, fl, flCheck, { open: (k) => openTab(k), back: () => openTab(backTab), backName: secName(backTab) });
@@ -740,6 +758,11 @@ async function mountReportSections(host, o) {
     // 16.0 Hydraulics: the inputs and the results, with the sections as saved above.
     const hs = await call('saveReportHydraulics', o.id, await hydData(), hydLive());
     hydCheck = { errors: hs.errors, warnings: [] };
+    // 17.0 and 18.0, when changed.
+    if (dm.dirty) {
+      await call('saveDmr', o.id, { treatment: dm.treatment, comments: dm.comments, engineering: dmLines('engineering'), services: dmLines('services') });
+      dm.dirty = false; dm.carried = false;
+    }
     check = r; mudCheck = m; pumpCheck = p; solidsCheck = sv; invCheck = ivs; flCheck = fls; fl.check = fls; dirty = false; showCheck(); volOut();
   };
   await openTab(tab);
