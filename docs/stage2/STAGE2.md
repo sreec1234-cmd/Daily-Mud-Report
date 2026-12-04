@@ -274,6 +274,25 @@ active, circulating and reserve totals, the fluid stock and the tank transaction
 report. In 15.0 a tank put into the Active system mixes its products into the active pool at the start of the day;
 a tank put into Reserve keeps the active mud it holds, at the concentration of the active system.
 
+Capacity: a tank cannot take more than its total capacity. On screen, a volume typed into a tank (or a split) that is
+more than the capacity of the tank, or that would leave it holding more than its capacity at the end of the day (what
+it holds without today's receipts, from the last check, plus the receipt volumes into it), is refused with a message
+and the earlier value is kept. Validation refuses a receipt line into a tank that is more than its capacity.
+
+**Equalized tanks** (`src/stage2/equalize.js`): under "Equalized tanks", "+ Equalize tanks" takes two or more tanks of one
+system (Active or Reserve, not already equalized) and a name. From that report on they are one tank everywhere (14.0
+lines, tank status, measured volume, schematic, 13.0 split, Active inventory, DMR pit list) with the volumes and
+capacity of its tanks added up; a line into the equalized tank is stored against its first tank. At the end of each
+report the program levels and mixes the tanks: internal transfers (stored with the report, group `eq:<id>`, not
+shown as lines of the day, not counted as transfers, not in the transaction history) bring all of it into the first
+tank and give each tank its share by capacity, so each holds the same mud at the same level and concentration (15.0).
+"Unequalize" (from that report on) gives the tanks their own names back, each with its share; nothing moves. The
+change is kept with its report (`report_fluid.equal_json`: added groups and removed group ids). Validation: at least
+two tanks of this well, one system, a name, a tank in one equalized tank only.
+
+Delete: every × (remove a line, a tank of a split, a row) asks "Delete / Remove …? OK deletes it. Cancel keeps it."
+before anything is taken off (`renderer/well/core.js`).
+
 "Tank transaction history" lists every movement of one tank over the saved reports (initial volume, receipts,
 transfers, losses, transfers out, adjustments, products from 13.0, hole fill) with the running balance (`fluidTankLedger`).
 
@@ -432,7 +451,7 @@ the top right corner of the DMR page and of the inventory page, centred and scal
 (well, kind, file name, type, width, height, picture); `src/stage2/logos.js` (`getWellLogos`, `saveWellLogo`,
 `deleteWellLogo`).
 
-## Database (version 20)
+## Database (version 21)
 
 `casing_master`, `drillstring_master`, `bha` (well_id NULL = BHA Master; status Draft/Approved; source, source file,
 copied_from, import batch), `bha_components` (seq 1 = bit), `report_s2` (one row per report), `report_casing`,
@@ -455,7 +474,7 @@ cuttings density and the results as JSON) and the velocity, jet velocity, power 
 other than mud and the receipt concentrations; version 19 adds `report_dmr` (GENERATE DMR: project ID, treatment,
 comments, pump pressure, BHCT, engineering and services lines as JSON); version 20 adds `grp` and `system` (consumption
 into the Active or Reserve system, shared over its tanks) on `report_inventory_tx` and `well_logos` (company and
-customer logo of a well).
+customer logo of a well); version 21 adds `equal_json` (equalized tanks) on `report_fluid`.
 
 ## API
 
@@ -469,7 +488,8 @@ Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well 
 
 ## Tests
 
-- `npm test`: 119 tests pass: consumption into a system shared over its tanks (stock, cost, volume and mass per tank,
+- `npm test`: 121 tests pass: equalized tanks (one tank, levelled and mixed, carried to the next report, unequalized
+  with each share, the checks) and the tank capacity on a receipt in `test/equalize.test.js`; consumption into a system shared over its tanks (stock, cost, volume and mass per tank,
   concentration, errors, undo), a receipt into the Reserve system and the DMR logos in `test/sysdist.test.js`; the DMR workbook checked cell by cell (header, volume balance, mud checks, products,
   costs, inventory page) in `test/dmr.test.js`, receipts distributed over tanks, tank status changes (volumes and concentration) and non-weighted mud, WBM salt and additional properties in `test/tankroles.test.js`, hydraulics worked by hand in `test/hydraulics.test.js`, transaction history, undo and restore in `test/txhistory.test.js`, product concentration in `test/concentration.test.js`, RECAP and the interval / section link in `test/recap.test.js`, hole volume and fluid inventory in `test/reportfluids.test.js`, product inventory in `test/reportinventory.test.js`, solids control and mud cleaner screens in `test/reportsolids.test.js`, mud pumps in `test/reportpumps.test.js`, hole sections and actual survey in `test/wellpath.test.js`, mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
   design export, work string PDF, picture grid) in `test/bhaformats.test.js`; synthetic look-alike data only.

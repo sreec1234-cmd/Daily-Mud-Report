@@ -22,6 +22,7 @@ const { addedBy, expandInvTx } = require('./reportinventory');
 const { holeVolume, cementBehindCasing } = require('../services/holevolume');
 const { cleanConc } = require('./wellprofile');
 const { cleanRoles } = require('./tankroles');
+const { isEq, cleanEqual, equalizeLines, mergeView, emptyEqual } = require('./equalize');
 
 const SECTION = '2.14';
 const HOLE = 'hole';
@@ -196,7 +197,7 @@ function evaluateFluids(locs, tx, o = {}) {
       else { s.built += v; totals.built_m3 += v; }
       totals.received_m3 += v; if (t.sub_type in totals.receipts) totals.receipts[t.sub_type] += v;
     }
-    if (t.tx_type === 'transfer' && ok(t.from_loc) && ok(t.to_loc) && t.from_loc !== t.to_loc) { sums.get(t.from_loc).transfer_out_int += v; sums.get(t.to_loc).transfer_in += v; totals.transfer_m3 += v; }
+    if (t.tx_type === 'transfer' && ok(t.from_loc) && ok(t.to_loc) && t.from_loc !== t.to_loc) { sums.get(t.from_loc).transfer_out_int += v; sums.get(t.to_loc).transfer_in += v; if (!isEq(t)) totals.transfer_m3 += v; }
     if (t.tx_type === 'loss' && ok(t.from_loc)) { sums.get(t.from_loc).loss += v; totals.loss_m3 += v; if (t.sub_type in totals.losses) totals.losses[t.sub_type] += v; totals.loss_groups[lossGroup(t.sub_type)] += v; }
     if (t.tx_type === 'transfer_out' && ok(t.from_loc)) { sums.get(t.from_loc).sent_out += v; totals.sent_out_m3 += v; if (t.sub_type in totals.sent) totals.sent[t.sub_type] += v; if (t.sub_type === 'Backload to mud plant') totals.backload_m3 += v; }
     if (t.tx_type === 'adjustment' && ok(t.to_loc)) { const a = adjVol(t); sums.get(t.to_loc).adj += a; totals.adjust_m3 += a; }
@@ -392,7 +393,32 @@ const methods = {
       if (t.fluid_id && !ids.has(Number(t.fluid_id))) { ids.add(Number(t.fluid_id)); fluids.push({ id: Number(t.fluid_id), code: '', name: t.fluid_label || `Fluid ${t.fluid_id}`, label: t.fluid_label || `Fluid ${t.fluid_id}`, unit_price: num(t.unit_price), price_unit_m3: num(t.price_unit_m3), mw_kgm3: null, removed: true }); }
     }
     for (const f of fluids) f.opening = open.get(f.id) || 0;
-    const res = evaluateFluids(locs, data.tx, { products, measured: data.measured, hole: { calc, fill_loc: fillLoc }, fluids });
+    // Equalized tanks in force on this report: their pits are equalized again at the end of the day (equalize.js).
+    const EQ = data.equal !== undefined ? this._equalChecks(report, data.equal, locs) : { errors: [], warnings: [], E: this._equalAt(report) };
+    const groups = EQ.E.after.map((g) => ({ ...g, keys: g.pits.map(String).filter((k) => locs.some((l) => l.key === k)) })).filter((g) => g.keys.length >= 2);
+    const grouped = new Set(groups.flatMap((g) => g.keys));
+    const measured = Object.fromEntries(Object.entries(data.measured || {}).filter(([k]) => !grouped.has(k)));
+    const opts = { products, measured, hole: { calc, fill_loc: fillLoc }, fluids };
+    let res = evaluateFluids(locs, data.tx, opts);
+    const eqTx = groups.length ? equalizeLines(res.locations, groups) : [];
+    if (eqTx.length) { res = evaluateFluids(locs, [...data.tx, ...eqTx], opts); res.rows = res.rows.slice(0, data.tx.length); }
+    res.eq_tx = eqTx;
+    res.errors.push(...EQ.errors); res.warnings.push(...EQ.warnings);
+    res.tanks = mergeView(res.locations, groups, eqTx, data.measured || {});
+    const lab = (g) => ({ id: g.id, name: g.name, pits: g.pits, keys: g.pits.map(String), from_report_id: g.from_report_id || null });
+    res.equal = { before: EQ.E.before.map(lab), after: groups.map(lab), changes: EQ.E.changes };
+    for (const v of res.tanks) {
+      if (!v.equalized) continue;
+      if (v.capacity_m3 > 0 && v.closing_m3 > v.capacity_m3 + EPS) res.warnings.push({ section: SECTION, message: `${v.name}: closing volume ${+v.closing_m3.toFixed(2)} m³ is more than its capacity of ${+v.capacity_m3.toFixed(2)} m³.` });
+      if (v.diff_m3 !== null && Math.abs(v.diff_m3) > 0.0005) res.warnings.push({ section: SECTION, message: `${v.name}: measured ${+v.measured_m3.toFixed(2)} m³ differs from the calculated ${+v.closing_m3.toFixed(2)} m³ by ${v.diff_m3 > 0 ? '+' : ''}${+v.diff_m3.toFixed(2)} m³ (add a correction to book it).` });
+    }
+    // A tank cannot take more than its total capacity in one receipt (an equalized tank: the capacity of its pits).
+    const tankOf = new Map(); for (const v of res.tanks) { tankOf.set(v.key, v); for (const m of v.members || []) tankOf.set(m.key, v); }
+    for (const t of data.tx) {
+      if (t.tx_type !== 'receipt' || !t.to_loc) continue;
+      const v = tankOf.get(t.to_loc); const q = num(t.volume_m3);
+      if (v && v.kind === 'pit' && v.capacity_m3 > 0 && q > v.capacity_m3 + EPS) res.errors.push({ section: SECTION, message: `Line ${(t.ui_ix ?? 0) + 1}, receipt: ${+q.toFixed(3)} m³ into ${v.name} is more than the total capacity of the tank (${+v.capacity_m3.toFixed(3)} m³).` });
+    }
     res.fill_loc = fillLoc;
     for (const g of groupsOf(data.tx)) {
       if (g.total === null) continue;
@@ -409,7 +435,7 @@ const methods = {
     const plugM3 = plugs.reduce((a, f) => a + f.volume_m3, 0);
     res.other = { fluids: plugs, cement: cement.rows, fluids_m3: plugM3, cement_m3: cement.volume_m3, cement_open_m3: cement.open_m3, cement_cased_m3: cement.cased_m3, total_m3: plugM3 + cement.volume_m3 };
     Object.assign(res.totals, { other_fluids_m3: plugM3, cement_m3: cement.volume_m3, non_mud_m3: plugM3 + cement.volume_m3, in_well_m3: (res.totals.hole_m3 || 0) + plugM3 + cement.volume_m3 });
-    res.balance = volumeBalance(res, data.tx);
+    res.balance = volumeBalance(res, [...data.tx, ...eqTx]);
     return res;
   },
 
@@ -457,12 +483,12 @@ const methods = {
     const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
     if (!report) throw new Error('Report not found.');
     const saved = this._get('SELECT * FROM report_fluid WHERE report_id = ?', [reportId]);
-    const tx = this._all('SELECT * FROM report_fluid_tx WHERE report_id = ? ORDER BY seq', [reportId]).map((t) => Object.fromEntries(['id', ...TX_COLS].map((k) => [k, t[k]])))
+    const tx = this._all('SELECT * FROM report_fluid_tx WHERE report_id = ? ORDER BY seq', [reportId]).filter((t) => !isEq(t)).map((t) => Object.fromEntries(['id', ...TX_COLS].map((k) => [k, t[k]])))
       .map((t) => ({ ...t, conc: cleanConc(t.conc_json) }));
     let measured = {};
     try { measured = saved && saved.measured ? JSON.parse(saved.measured) : {}; } catch (e) { measured = {}; }
     const data = { tx: collapseReceipts(tx), measured, include_treatment: saved ? !!saved.include_treatment : true, fill_loc: saved ? saved.fill_loc : null,
-      roles: saved && saved.roles_json ? JSON.parse(saved.roles_json) : {} };
+      roles: saved && saved.roles_json ? JSON.parse(saved.roles_json) : {}, equal: cleanEqual(saved && saved.equal_json ? JSON.parse(saved.equal_json) : {}) };
     const prev = this._get('SELECT report_no FROM reports WHERE well_id = ? AND (report_date < ? OR (report_date = ? AND report_no < ?)) ORDER BY report_date DESC, report_no DESC LIMIT 1', [report.well_id, report.report_date, report.report_date, report.report_no]);
     // Volumes typed on the old daily report screen, for reference.
     const legacy = saved || tx.length ? null : this._get('SELECT * FROM volumes WHERE report_id = ?', [reportId]);
@@ -525,9 +551,11 @@ const methods = {
     if (!report) throw new Error('Report not found.');
     // Incomplete lines are checked by Validate & save; a plain save keeps the complete ones.
     const all = this._cleanFluidData(report, dataIn);
-    const tx = all.tx.filter(complete);
-    const skipped = all.tx.length - tx.length;
-    const res = this._fluidEval(report, strict ? all : { ...all, tx });
+    const typed = all.tx.filter(complete);
+    const skipped = all.tx.length - typed.length;
+    const res = this._fluidEval(report, strict ? all : { ...all, tx: typed });
+    // Equalization lines worked out from the lines kept.
+    const tx = [...typed, ...(strict && typed.length !== all.tx.length ? this._fluidEval(report, { ...all, tx: typed }).eq_tx : res.eq_tx)];
     if (strict && res.errors.length) throw new Error(`Correct these before saving: ${res.errors.map((e) => `[${sectionName(e.section)}] ${e.message}`).join(' ')}`);
     return this._tx(() => {
       this._run('DELETE FROM report_fluid_tx WHERE report_id = ?', [reportId]);
@@ -538,10 +566,10 @@ const methods = {
       const t = res.totals;
       const holeJson = res.hole && res.hole.ok ? JSON.stringify({ ...res.hole, intervals: undefined }) : null;
       const roles = Object.fromEntries((res.role_changes || []).map((x) => [x.key, x.to]));
-      this._run(`INSERT INTO report_fluid(report_id, include_treatment, measured, fill_loc, hole_m3, hole_fill_m3, hole_json, roles_json, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'), ?)
+      this._run(`INSERT INTO report_fluid(report_id, include_treatment, measured, fill_loc, hole_m3, hole_fill_m3, hole_json, roles_json, equal_json, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'), ?)
         ON CONFLICT(report_id) DO UPDATE SET include_treatment = excluded.include_treatment, measured = excluded.measured, fill_loc = excluded.fill_loc, hole_m3 = excluded.hole_m3,
-          hole_fill_m3 = excluded.hole_fill_m3, hole_json = excluded.hole_json, roles_json = excluded.roles_json, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-      [reportId, all.include_treatment ? 1 : 0, JSON.stringify(measured), t.fill_loc || res.fill_loc, t.hole_auto ? t.hole_m3 : null, t.hole_auto ? t.hole_fill_m3 : null, holeJson, Object.keys(roles).length ? JSON.stringify(roles) : null, this._user()]);
+          hole_fill_m3 = excluded.hole_fill_m3, hole_json = excluded.hole_json, roles_json = excluded.roles_json, equal_json = excluded.equal_json, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+      [reportId, all.include_treatment ? 1 : 0, JSON.stringify(measured), t.fill_loc || res.fill_loc, t.hole_auto ? t.hole_m3 : null, t.hole_auto ? t.hole_fill_m3 : null, holeJson, Object.keys(roles).length ? JSON.stringify(roles) : null, all.equal === undefined ? ((this._get('SELECT equal_json FROM report_fluid WHERE report_id = ?', [reportId]) || {}).equal_json || null) : !emptyEqual(all.equal) ? JSON.stringify(all.equal) : null, this._user()]);
       // Day figures for the report list and dashboard, in the volume unit of the settings (bbl or m³).
       const unit = this.getSettings().volume_unit;
       const f = unit === 'bbl' ? 1 / BBL : 1;
@@ -553,7 +581,7 @@ const methods = {
         [reportId, r(t.active_m3), r(t.reserve_m3), r(t.hole_m3), r(t.mixed_m3), r(t.whole_mud_m3), r(G.dumped), r(G.downhole), r(G.surface), r(G.sce), old ? old.remarks : null]);
       this._run("UPDATE reports SET updated_at = datetime('now','localtime') WHERE id = ?", [reportId]);
       this._audit({ well_id: report.well_id, module: 'dmr', action: strict ? 'validate-save-fluids' : 'save-fluids', entity: 'reports', entity_id: reportId,
-        details: { transactions: tx.length, closing_m3: +t.closing_m3.toFixed(3), fluid_cost: +t.fluid_cost.toFixed(2), errors: res.errors.length } });
+        details: { transactions: typed.length, closing_m3: +t.closing_m3.toFixed(3), fluid_cost: +t.fluid_cost.toFixed(2), errors: res.errors.length } });
       return { saved: true, skipped, ...res };
     });
   },
@@ -563,7 +591,7 @@ function cleanTx(t) {
   const c = { tx_type: t.tx_type, sub_type: str(t.sub_type), from_loc: str(t.from_loc), to_loc: str(t.to_loc), volume_m3: num(t.volume_m3), reference: str(t.reference), remarks: str(t.remarks),
     fluid_id: num(t.fluid_id), fluid_label: str(t.fluid_label), unit_price: num(t.unit_price), price_unit_m3: num(t.price_unit_m3), section_id: num(t.section_id) || null,
     inv_cat: t.tx_type === 'receipt' && ['active', 'reserve'].includes(t.inv_cat) ? t.inv_cat : null,
-    grp: t.tx_type === 'receipt' ? str(t.grp) : null, grp_total_m3: t.tx_type === 'receipt' && str(t.grp) ? num(t.grp_total_m3) : null, ui_ix: Number.isInteger(t.ui_ix) ? t.ui_ix : undefined };
+    grp: t.tx_type === 'receipt' || isEq(t) ? str(t.grp) : null, grp_total_m3: t.tx_type === 'receipt' && str(t.grp) ? num(t.grp_total_m3) : null, ui_ix: Number.isInteger(t.ui_ix) ? t.ui_ix : undefined };
   // Product concentrations of whole mud received, as typed on the receipt (none typed: the fluid master formulation).
   const conc = c.tx_type === 'receipt' && isWholeMud(c.sub_type) ? cleanConc(t.conc !== undefined ? t.conc : t.conc_json) : null;
   c.conc = conc && conc.length ? conc : null;
@@ -669,8 +697,8 @@ function cleanData(d) {
   const x = d || {};
   const measured = {};
   for (const [k, v] of Object.entries(x.measured || {})) { if (!isBlank(v)) measured[k] = num(v); }
-  return { tx: expandReceipts(x.tx || []).map(cleanTx), measured, include_treatment: x.include_treatment !== false && x.include_treatment !== 0, fill_loc: str(x.fill_loc),
-    roles: cleanRoles(x.roles) };
+  return { tx: expandReceipts((x.tx || []).filter((t) => !isEq(t))).map(cleanTx), measured, include_treatment: x.include_treatment !== false && x.include_treatment !== 0, fill_loc: str(x.fill_loc),
+    roles: cleanRoles(x.roles), equal: x.equal === undefined ? undefined : cleanEqual(x.equal) };
 }
 
 const perms = { fluidTankLedger: 'read', getReportFluids: 'read', validateReportFluids: 'read', saveReportFluids: 'edit', fluidConcProducts: 'read' };

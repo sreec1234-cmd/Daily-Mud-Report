@@ -618,7 +618,7 @@ async function viewProducts() {
       <td class="num" style="width:70px"><input data-f="sg" type="number" step="any" value="${esc(p.sg)}"></td>
       <td><input data-f="supplier" value="${esc(p.supplier)}"></td>
       <td style="width:50px;text-align:center"><input data-f="active" type="checkbox" style="width:auto" ${p.active === 0 ? '' : 'checked'}></td>
-      <td style="white-space:nowrap"><button class="btn" data-save>Save</button> <button class="x" data-del title="Delete">×</button></td></tr>`;
+      <td style="white-space:nowrap"><button class="btn" data-save>Save</button> <button class="x" data-del data-noask title="Delete">×</button></td></tr>`;
   }
   const tbody = $('#pt tbody');
   tbody.addEventListener('click', async (e) => {

@@ -44,7 +44,8 @@ function tankSchematic(el, c, d, err) {
     const pct = l.fill_pct;
     const lvl = pct === null || pct === undefined ? '' : pct > 100.0001 ? 'over' : pct >= 90 ? 'high' : pct < 20 ? 'low' : 'ok';
     const delta = (Number(l.closing_m3) || 0) - (Number(l.opening_m3) || 0);
-    const x = concOf.get(l.key);
+    // An equalized tank: the product mass and volume of its pits added up.
+    const x = l.members ? l.members.map((mm) => concOf.get(mm.key)).filter(Boolean).reduce((a, y) => { a.volume_m3 += y.volume_m3 || 0; for (const [p, m] of Object.entries(y.mass || {})) a.mass[p] = (a.mass[p] || 0) + m; return a; }, { volume_m3: 0, mass: {} }) : concOf.get(l.key);
     const conc = !d ? `<div class="muted small">${esc(err || 'Working out the concentrations…')}</div>`
       : !shown.length ? '<div class="muted small">No products in the well yet.</div>'
         : `<table class="tk-conc">${shown.map((p) => {
@@ -55,7 +56,7 @@ function tankSchematic(el, c, d, err) {
           return `<tr><td>${esc(p.name)}</td><td class="num" title="${esc(f.title)}">${esc(f.text)}</td><td class="muted">${esc(concUnitLabel(p.conc_unit))}</td></tr>`;
         }).join('') || '<tr><td class="muted">No product</td></tr>'}</table>`;
     return `<div class="tk-card ${role}${l.status === 'Out of service' ? ' oos' : ''}" data-tank="${esc(l.key)}">
-      <div class="tk-head"><b>${esc(l.name)}</b>${l.code && l.kind !== 'hole' ? ` <span class="muted small">${esc(l.code)}</span>` : ''}</div>
+      <div class="tk-head"><b>${esc(l.name)}</b>${l.code && l.kind !== 'hole' ? ` <span class="muted small">${esc(l.code)}</span>` : ''}${l.equalized ? ` <span class="tag" title="${esc(l.members.map((m) => m.name).join(' + '))}">equalized</span>` : ''}</div>
       <div class="tk-sub"><span class="tk-badge ${role}">${role === 'hole' ? 'Hole' : role === 'active' ? 'Active' : 'Reserve'}</span>${changed ? `<span class="tag" title="Status changed on this report">was ${l.system_before === 'active' ? 'Active' : 'Reserve'}</span>` : ''}${l.pit_type ? ` <span class="muted small">${esc(l.pit_type)} pit</span>` : ''}${l.status === 'Out of service' ? ' <span class="tag">out of service</span>' : ''}</div>
       <div class="tk-body">${tankSvg(l, role)}<div class="tk-fig">
         <div class="tk-v">${esc(vol(l.closing_m3))}</div>
@@ -65,7 +66,7 @@ function tankSchematic(el, c, d, err) {
       </div></div>
       <div class="tk-cbox">${conc}</div></div>`;
   };
-  const locs = c.locations;
+  const locs = c.tanks || c.locations;
   const act = locs.filter((l) => l.kind !== 'hole' && l.system !== 'reserve');
   const hole = locs.filter((l) => l.kind === 'hole');
   const res = locs.filter((l) => l.kind !== 'hole' && l.system === 'reserve');

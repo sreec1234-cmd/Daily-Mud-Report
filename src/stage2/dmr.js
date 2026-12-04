@@ -349,7 +349,7 @@ const methods = {
 
     // Volume summary.
     const hole = vol.check.hole || {}; const tot = vol.check.totals || {};
-    const pits = (vol.check.locations || []).filter((l) => l.kind === 'pit');
+    const pits = (vol.check.tanks || vol.check.locations || []).filter((l) => l.kind === 'pit');
     const activePits = pits.filter((l) => l.system === 'active');
     const reservePits = pits.filter((l) => l.system === 'reserve');
     const activePitVol = sum(activePits.map((l) => l.closing_m3));

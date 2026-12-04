@@ -60,7 +60,7 @@ const methods = {
     for (const r of reports) {
       for (const k of kinds) {
         const table = k === 'fluid' ? 'report_fluid_tx' : 'report_inventory_tx';
-        for (const t of this._all(`SELECT * FROM ${table} WHERE report_id = ? ORDER BY seq`, [r.id])) rows.push(this._txRow(k, t, r, names));
+        for (const t of this._all(`SELECT * FROM ${table} WHERE report_id = ? ORDER BY seq`, [r.id])) { if (k === 'fluid' && typeof t.grp === 'string' && t.grp.startsWith('eq:')) continue; rows.push(this._txRow(k, t, r, names)); }
       }
     }
     const undone = this._all(`SELECT u.*, r.report_no, r.report_date FROM tx_undo_log u JOIN reports r ON r.id = u.report_id
@@ -78,7 +78,7 @@ const methods = {
   _txResave(kind, reportId, lines) {
     if (kind === 'fluid') {
       const d = this.getReportFluids(reportId);
-      return this.saveReportFluids(reportId, { tx: lines, measured: d.measured, include_treatment: d.include_treatment, fill_loc: d.fill_loc, roles: d.roles || {} });
+      return this.saveReportFluids(reportId, { tx: lines, measured: d.measured, include_treatment: d.include_treatment, fill_loc: d.fill_loc, roles: d.roles || {}, equal: d.equal });
     }
     return this.saveReportInventory(reportId, lines);
   },
