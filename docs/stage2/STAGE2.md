@@ -344,6 +344,39 @@ A tab of the daily report after the Casing Master, for the well of the report. E
   its unit rate (default the master price) for the value of the backload; the daily cost is not credited.
 - Reports saved before 13.0 existed (product lines only) count for the hole section of their report.
 
+## GENERATE DMR
+
+A tab of the daily report after RECAP. It makes the daily report in the company's Excel format: the WBM layout for a
+water based mud, the OBM layout for oil and synthetic based mud (by the mud type of 2.10, which can be overridden). The
+templates are `src/stage2/dmr-templates/dmr-wbm.xlsx` and `dmr-obm.xlsx`, made from filled-in sample reports by
+`node build/make-dmr-templates.js <wbm sample> <obm sample>` (every data cell emptied, no text of the samples kept). The
+workbook keeps the layout, styles, logo, print setup and named ranges; the values are written as text with the
+decimals of the format, in oilfield units (ft, in, bbl, ppg, psi, lb/100ft², °F, lb/bbl, gpm, lbf).
+
+- **From the report:** header (well master, 2.1), drill string from surface (BHA), casing and open hole (2.0), bit and
+  nozzles, mud checks 1 to 3 with the plan of the mud programme interval, solids analysis, product usage (13.0 used
+  today and whole mud received at a price), hydraulics (16.0), drilling parameters, pumps (11.0), solids control
+  (12.0), cuttings (depth drilled × bit size), engineers (personnel e-mail and phone), the inventory page (13.0 stock,
+  15.0 concentrations, 14.0 pits, 9.0 time breakdown).
+- **Active volume balance:** the active pits and the hole (tank status at the start for the starting volume, at the end
+  for the final volume); transfers inside the active system cancel; moves from or to reserve pits, hole fill from a
+  reserve pit, tank status changes and adjustments are "Received from reserve / other" or "Transfer to reserve";
+  losses by type from active pits and the hole. Start + additions − transfers out − losses = final. "Cum. Int." is the
+  sum over the reports of the same hole section up to this one; the inventory page adds the whole well.
+- **WBM:** excess lime = 0.26 (Pm − Fw·Pf); dissolved solids = brine % − water %. **OBM:** excess lime = 1.295 × POM;
+  salt %, WPS, salt mg/L (whole mud), brine density and content from 2.10; the salt rows are named after the salt.
+  K+, make-up water chlorides, fine / coarse LCM and water activity come from the additional properties of that name.
+- **Typed on the tab** (table `report_dmr`, one row per report): project ID (default the contract reference, then
+  carried from the previous report), recommended treatment and operational comments ("Fill from report" starts them
+  from the products and fluid moved, and the time breakdown), pump pressure, BHCT, engineering (5 rows) and services
+  (9 rows) charges as quantity × rate, carried to the next report.
+- **Costs:** product cost = products used × price kept with the line + whole mud received at a price; section and
+  cumulative product cost as the RECAP; engineering cost per day, section and well; total = product + engineering +
+  services. The currency is the well's reporting currency.
+- Warnings list what does not fit the format (more than 3 checks, 12 active pits, 15 product lines, 50 products ...)
+  and an active balance that does not close. Code: `src/stage2/dmr.js`, `src/services/xlsxfill.js` (cells of an
+  existing workbook filled without changing anything else); window: `renderer/well/views-dmr.js`.
+
 ## Technical notes
 
 - Canonical units: mm for diameters, m for depths and lengths, kg/m, kN, m/hr, mm². New quantities in
@@ -362,7 +395,7 @@ A tab of the daily report after the Casing Master, for the well of the report. E
   program, no internet needed). Workbooks that report a million formatted rows are read up to the last row with data.
 - `src/stage2/recap.js`: the RECAP figures and the Excel workbook (ExcelJS); window: `renderer/well/views-recap.js`.
 
-## Database (version 17)
+## Database (version 19)
 
 `casing_master`, `drillstring_master`, `bha` (well_id NULL = BHA Master; status Draft/Approved; source, source file,
 copied_from, import batch), `bha_components` (seq 1 = bit), `report_s2` (one row per report), `report_casing`,
@@ -381,21 +414,24 @@ adds `section_id` (the interval / section of the line; empty = the report's hole
 `tx_undo_log` (undone 13.0 / 14.0 lines: report, kind, line number, the line as JSON, reason, undone and restored by and at); version 16 adds `report_hydraulics` (16.0: mud check, motor and tool losses,
 cuttings density and the results as JSON) and the velocity, jet velocity, power and HSI units; version 17 adds
 `roles_json` (tank status changes) on `report_fluid`, `grp` and `grp_total_m3` (receipt split over tanks) on
-`report_fluid_tx`, and `weighting` and `extra_json` (additional properties) on `report_mud`.
+`report_fluid_tx`, and `weighting` and `extra_json` (additional properties) on `report_mud`; version 18 adds cemented casing, the 3.1 fluids
+other than mud and the receipt concentrations; version 19 adds `report_dmr` (GENERATE DMR: project ID, treatment,
+comments, pump pressure, BHCT, engineering and services lines as JSON).
 
 ## API
 
 | Permission | Methods |
 |---|---|
-| read | `listCasingMaster`, `listDrillStringMaster`, `listBhas`, `getBha`, `getReportS2`, `validateReportS2`, `getReportMud`, `validateReportMud`, `getMudSpec`, `getReportPumps`, `validateReportPumps`, `getReportSolids`, `validateReportSolids`, `getReportInventory`, `validateReportInventory`, `getReportFluids`, `validateReportFluids`, `fluidTankLedger`, `concentrationReport`, `concentrationHistory`, `concentrationRig`, `transactionHistory`, `hydraulicsReport`, `validateReportHydraulics`, `recapReports`, `recapIntervalUsage`, `recapMonthlyProducts`, `recapMonthlyFluids`, `recapWorkbook` |
-| edit | `saveCasingMaster`, `setCasingStatus`, `addApiCasingSizes`, `saveDrillStringMaster`, `setDrillStringStatus`, `saveBha`, `copyBha`, `deleteBha`, `saveReportS2`, `saveReportMud`, `saveReportPumps`, `saveReportSolids`, `saveReportInventory`, `saveReportFluids`, `saveConcConfig`, `undoTransaction`, `restoreTransaction`, `saveReportHydraulics` |
+| read | `listCasingMaster`, `listDrillStringMaster`, `listBhas`, `getBha`, `getReportS2`, `validateReportS2`, `getReportMud`, `validateReportMud`, `getMudSpec`, `getReportPumps`, `validateReportPumps`, `getReportSolids`, `validateReportSolids`, `getReportInventory`, `validateReportInventory`, `getReportFluids`, `validateReportFluids`, `fluidTankLedger`, `concentrationReport`, `concentrationHistory`, `concentrationRig`, `transactionHistory`, `hydraulicsReport`, `validateReportHydraulics`, `recapReports`, `recapIntervalUsage`, `recapMonthlyProducts`, `recapMonthlyFluids`, `recapWorkbook`, `getDmr`, `generateDmr` |
+| edit | `saveCasingMaster`, `setCasingStatus`, `addApiCasingSizes`, `saveDrillStringMaster`, `setDrillStringStatus`, `saveBha`, `copyBha`, `deleteBha`, `saveReportS2`, `saveReportMud`, `saveReportPumps`, `saveReportSolids`, `saveReportInventory`, `saveReportFluids`, `saveConcConfig`, `undoTransaction`, `restoreTransaction`, `saveReportHydraulics`, `saveDmr` |
 | approve | `approveBha` |
 
 Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well scoped).
 
 ## Tests
 
-- `npm test`: 102 tests pass: receipts distributed over tanks, tank status changes (volumes and concentration) and non-weighted mud, WBM salt and additional properties in `test/tankroles.test.js`, hydraulics worked by hand in `test/hydraulics.test.js`, transaction history, undo and restore in `test/txhistory.test.js`, product concentration in `test/concentration.test.js`, RECAP and the interval / section link in `test/recap.test.js`, hole volume and fluid inventory in `test/reportfluids.test.js`, product inventory in `test/reportinventory.test.js`, solids control and mud cleaner screens in `test/reportsolids.test.js`, mud pumps in `test/reportpumps.test.js`, hole sections and actual survey in `test/wellpath.test.js`, mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
+- `npm test`: 112 tests pass: the DMR workbook checked cell by cell (header, volume balance, mud checks, products,
+  costs, inventory page) in `test/dmr.test.js`, receipts distributed over tanks, tank status changes (volumes and concentration) and non-weighted mud, WBM salt and additional properties in `test/tankroles.test.js`, hydraulics worked by hand in `test/hydraulics.test.js`, transaction history, undo and restore in `test/txhistory.test.js`, product concentration in `test/concentration.test.js`, RECAP and the interval / section link in `test/recap.test.js`, hole volume and fluid inventory in `test/reportfluids.test.js`, product inventory in `test/reportinventory.test.js`, solids control and mud cleaner screens in `test/reportsolids.test.js`, mud pumps in `test/reportpumps.test.js`, hole sections and actual survey in `test/wellpath.test.js`, mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
   design export, work string PDF, picture grid) in `test/bhaformats.test.js`; synthetic look-alike data only.
 - `node test/ui/stage2.js [screenshotDir]`: browser run of Casing Master with API sizes, Drill String Master entry
   in oilfield units, BHA tally import, BHA editor and approval, a BHA picture read by OCR, report sections 1.0 to 14.0 (numbering and groups, fluid inventory: whole mud from the fluid master with its cost, transfer, downhole loss made up from the active pit, hole volume calculated after the open hole size is entered, fluid stock, measured volume booked; active inventory; product inventory: receipts, consumption by pit, transfer out, closing stock, volume added and cost, solids control: screens, hours, shaker load and densities, mud cleaner screens in the configuration, mud checks in oilfield units, six-check limit, fluid and salt types, mud pumps: SPM above the maximum flagged, two pumps at 100 SPM = 992.9 gpm), adding casing, all six
