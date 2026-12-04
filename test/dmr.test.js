@@ -144,3 +144,27 @@ test('DMR details are checked before they are saved', async () => {
   assert.match(g.suggest.treatment, /Added 60 sack Barite to Active 1/);
   assert.match(g.suggest.treatment, /Received 40\.00 bbl SYN-OBM-11/);
 });
+
+test('mud values outside the mud programme are red and bold; the sheets are not locked and have a print footer', async () => {
+  const { db, r2 } = await buildDmrWell({ fluid: 'OBM' });
+  // Mud programme limits for the report: MW 10.5 to 11.0 ppg (check 1 is 11.2), PV at most 30 cP (check 1 is 24).
+  const orig = db._mudSpec.bind(db);
+  db._mudSpec = (...a) => ({ ...(orig(...a) || {}), limits: { mw: { min: 10.5 * 119.826427, max: 11 * 119.826427 }, pv: { min: null, max: 30 } } });
+  const out = db.generateDmr(r2);
+  assert.ok(out.warnings.some((w) => /outside the mud programme/.test(w)));
+  const { wb, D } = open(out.bytes);
+  assert.equal(D('AE41'), '10.50 - 11.00'); assert.equal(D('AE44'), '≤ 30.0');
+  const styles = wb.entries.find((e) => e.name === 'xl/styles.xml').data.toString('utf8');
+  const xfs = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(styles)[1].match(/<xf\b[^>]*\/>|<xf\b[^>]*>[\s\S]*?<\/xf>/g);
+  const fonts = /<fonts\b[^>]*>([\s\S]*?)<\/fonts>/.exec(styles)[1].match(/<font\b[^>]*\/>|<font\b[^>]*>[\s\S]*?<\/font>/g);
+  const fontOf = (ref) => fonts[Number(xfs[Number(wb.sheet('DMR').style(ref))].match(/fontId="(\d+)"/)[1])];
+  assert.match(fontOf('P41'), /<b\/>/); assert.match(fontOf('P41'), /FFC00000/);
+  assert.doesNotMatch(fontOf('P44'), /FFC00000/);
+  assert.equal(Number(/<cellXfs count="(\d+)"/.exec(styles)[1]), xfs.length);
+  assert.equal(Number(/<fonts count="(\d+)"/.exec(styles)[1]), fonts.length);
+  const sheet = wb.entries.find((e) => e.name === wb.sheetFiles.DMR).data.toString('utf8');
+  assert.doesNotMatch(sheet, /<sheetProtection/); assert.match(sheet, /<oddFooter>.*Page &amp;P of &amp;N/);
+  const x = new ExcelJS.Workbook();
+  await x.xlsx.load(Buffer.from(out.bytes));
+  assert.equal(x.getWorksheet('DMR').getCell('P41').font.color.argb, 'FFC00000');
+});

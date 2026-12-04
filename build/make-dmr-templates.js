@@ -47,6 +47,31 @@ const INV_DATA = [
   ...grid(['G'], 94, 101), ...grid(['AE'], 94, 97),
 ];
 
+// Professional look, same layout: navy section bars with white bold titles, pale blue-grey label cells, a blue accent,
+// navy outer frames and light grey inner rules; a print footer (well report, date printed, page x of y); the sheets
+// open at the top and are not locked, so the report can still be edited before it is sent.
+const NAVY = 'FF12355B'; const LABEL = 'FFE9EFF6'; const ACCENT = 'FF1F6FB2'; const RULE = 'FFA9B7C6';
+function restyle(wb) {
+  wb.edit('xl/styles.xml', (x) => x
+    .replace(/<fgColor rgb="FF008445"\/>/g, `<fgColor rgb="${NAVY}"/>`)
+    .replace(/<fgColor theme="9" tint="[^"]*"\/>/g, `<fgColor rgb="${LABEL}"/>`)
+    .replace(/<fgColor theme="4" tint="[^"]*"\/>/g, `<fgColor rgb="${ACCENT}"/>`)
+    .replace(/(<borders[\s\S]*?<\/borders>)/, (b) => b
+      .replace(/(style="(?:medium|thick)"(?:\/>|>\s*<color)[^>]*?)indexed="64"/g, `$1rgb="${NAVY}"`)
+      .replace(/(style="(?:thin|hair|dotted)"(?:\/>|>\s*<color)[^>]*?)indexed="64"/g, `$1rgb="${RULE}"`)));
+  for (const name of ['DMR', 'Inventory']) {
+    const sh = wb.sheet(name);
+    const fix = (x) => x
+      .replace(/<sheetProtection[^>]*\/>/, '')
+      .replace(/(<sheetView\b[^>]*?)\stopLeftCell="[^"]*"/, '$1')
+      .replace(/<selection\b[^>]*\/>/g, '<selection activeCell="A1" sqref="A1"/>')
+      .replace(/<pageMargins[^>]*\/>/, '<pageMargins left="0.3" right="0.25" top="0.25" bottom="0.4" header="0" footer="0.15"/>')
+      .replace(/<headerFooter[\s\S]*?<\/headerFooter>|<headerFooter[^>]*\/>/, '')
+      .replace(/(<pageSetup[^>]*\/>)/, '$1<headerFooter><oddFooter>&amp;L&amp;"Arial,Regular"&amp;8Daily Drilling Fluids Report · &amp;A&amp;C&amp;"Arial,Regular"&amp;8Printed &amp;D &amp;T&amp;R&amp;"Arial,Regular"&amp;8Page &amp;P of &amp;N</oddFooter></headerFooter>');
+    sh.head = fix(sh.head); sh.tail = fix(sh.tail);
+  }
+}
+
 function rawSi(xml) { return [...xml.matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => m[1]); }
 
 function clean(src, out) {
@@ -79,6 +104,7 @@ function clean(src, out) {
   wb.edit('docProps/core.xml', (x) => x.replace(/<dc:creator>[^<]*<\/dc:creator>/, '<dc:creator>Daily Mud Report</dc:creator>')
     .replace(/<cp:lastModifiedBy>[^<]*<\/cp:lastModifiedBy>/, '<cp:lastModifiedBy>Daily Mud Report</cp:lastModifiedBy>'));
   wb.edit('docProps/app.xml', (x) => x.replace(/<Company>[^<]*<\/Company>/, '<Company></Company>').replace(/<Manager>[^<]*<\/Manager>/, ''));
+  restyle(wb);
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, wb.toBuffer());
   console.log('wrote', out);

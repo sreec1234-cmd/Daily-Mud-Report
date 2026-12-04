@@ -373,6 +373,8 @@ decimals of the format, in oilfield units (ft, in, bbl, ppg, psi, lb/100ft², °
 - **Costs:** product cost = products used × price kept with the line + whole mud received at a price; section and
   cumulative product cost as the RECAP; engineering cost per day, section and well; total = product + engineering +
   services. The currency is the well's reporting currency.
+- **Look:** navy section bars, pale label cells, navy frames and light grey rules, a print footer (sheet, date
+  printed, page x of y); mud values outside the mud programme are red and bold; the sheets are not locked.
 - Warnings list what does not fit the format (more than 3 checks, 12 active pits, 15 product lines, 50 products ...)
   and an active balance that does not close. Code: `src/stage2/dmr.js`, `src/services/xlsxfill.js` (cells of an
   existing workbook filled without changing anything else); window: `renderer/well/views-dmr.js`.
@@ -430,7 +432,7 @@ Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well 
 
 ## Tests
 
-- `npm test`: 112 tests pass: the DMR workbook checked cell by cell (header, volume balance, mud checks, products,
+- `npm test`: 113 tests pass: the DMR workbook checked cell by cell (header, volume balance, mud checks, products,
   costs, inventory page) in `test/dmr.test.js`, receipts distributed over tanks, tank status changes (volumes and concentration) and non-weighted mud, WBM salt and additional properties in `test/tankroles.test.js`, hydraulics worked by hand in `test/hydraulics.test.js`, transaction history, undo and restore in `test/txhistory.test.js`, product concentration in `test/concentration.test.js`, RECAP and the interval / section link in `test/recap.test.js`, hole volume and fluid inventory in `test/reportfluids.test.js`, product inventory in `test/reportinventory.test.js`, solids control and mud cleaner screens in `test/reportsolids.test.js`, mud pumps in `test/reportpumps.test.js`, hole sections and actual survey in `test/wellpath.test.js`, mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
   design export, work string PDF, picture grid) in `test/bhaformats.test.js`; synthetic look-alike data only.
 - `node test/ui/stage2.js [screenshotDir]`: browser run of Casing Master with API sizes, Drill String Master entry

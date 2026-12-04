@@ -139,6 +139,13 @@ class Sheet {
     void col;
   }
 
+  // Give a cell another style index (the cell must exist).
+  setStyle(ref, s) {
+    const c = this.cell(ref);
+    if (!c || s === null || s === undefined) return;
+    c.attrs = /\bs="\d+"/.test(c.attrs) ? c.attrs.replace(/\bs="\d+"/, `s="${s}"`) : c.attrs.replace(/(\br="[A-Z]+\d+")/, `$1 s="${s}"`);
+  }
+
   toXml() {
     const rows = [...this.rows.entries()].sort((a, b) => a[0] - b[0]).map(([, r]) => {
       // The row's "spans" hint may no longer cover a new cell: Excel recomputes it when it is left out.
@@ -176,6 +183,37 @@ class Workbook {
       this.sheets[name] = new Sheet(e.data.toString('utf8'));
     }
     return this.sheets[name];
+  }
+
+  // A copy of cell style s with its font in another colour (and bold): the index of the new style. Used to mark values.
+  styleVariant(s, { color = 'FFC00000', bold = true } = {}) {
+    const key = `${s}|${color}|${bold}`;
+    this._variants = this._variants || new Map();
+    if (this._variants.has(key)) return this._variants.get(key);
+    let out = null;
+    this.edit('xl/styles.xml', (x) => {
+      const fontsM = /<fonts\b[^>]*>([\s\S]*?)<\/fonts>/.exec(x);
+      const xfsM = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(x);
+      if (!fontsM || !xfsM) return x;
+      const fonts = fontsM[1].match(/<font\b[^>]*\/>|<font\b[^>]*>[\s\S]*?<\/font>/g) || [];
+      const xfs = xfsM[1].match(/<xf\b[^>]*\/>|<xf\b[^>]*>[\s\S]*?<\/xf>/g) || [];
+      const xf = xfs[Number(s) || 0];
+      if (!xf) return x;
+      const fontId = Number((xf.match(/\bfontId="(\d+)"/) || [])[1] || 0);
+      let font = (fonts[fontId] || '<font><sz val="11"/><name val="Arial"/></font>').replace(/<font\b[^>]*\/>/, '<font></font>');
+      font = font.replace(/<color\b[^>]*\/>/g, '').replace(/<b\/>/g, '').replace(/<font\b([^>]*)>/, `<font$1>${bold ? '<b/>' : ''}`).replace(/<\/font>$/, '')
+        .replace(/(<sz\b[^>]*\/>)/, `$1<color rgb="${color}"/>`);
+      if (!/<color /.test(font)) font += `<color rgb="${color}"/>`;
+      font += '</font>';
+      const newFontId = fonts.length;
+      const newXf = xf.replace(/\bfontId="\d+"/, `fontId="${newFontId}"`).replace(/<xf\b(?![^>]*applyFont)/, '<xf applyFont="1"');
+      out = xfs.length;
+      return x
+        .replace(fontsM[0], fontsM[0].replace(/<fonts\b[^>]*>/, (t) => t.replace(/count="\d+"/, `count="${fonts.length + 1}"`)).replace('</fonts>', `${font}</fonts>`))
+        .replace(xfsM[0], xfsM[0].replace(/<cellXfs\b[^>]*>/, (t) => t.replace(/count="\d+"/, `count="${xfs.length + 1}"`)).replace('</cellXfs>', `${newXf}</cellXfs>`));
+    });
+    this._variants.set(key, out);
+    return out;
   }
 
   // Replace a part's text (for example the workbook XML) through a function.

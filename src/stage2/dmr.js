@@ -10,6 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const { num, str } = require('../stage1/core');
 const { Workbook } = require('../services/xlsxfill');
+const MudCalc = require('../services/mudcalc');
 
 const V19_SQL = `
 CREATE TABLE report_dmr (
@@ -74,6 +75,11 @@ const LOSS_ROWS = [
   [24, ['Shakers / hydroclones']], [25, ['Cuttings retention']], [26, ['Centrifuge', 'Solids control']], [27, ['Evaporation']],
   [28, ['Dumped']], [29, ['Formation (downhole)', 'Downhole']], [30, ['Pit cleaning']], [31, ['Tripping']],
 ];
+// Rows of the mud properties checked against the mud programme, per layout (outside = red bold).
+const SPEC_ROWS = {
+  OBM: { mw: 41, fv: 42, pv: 44, yp: 45, gel10s: 49, gel10m: 49, hthp_fl: 51, total_solids: 53, ratio: 56, lime: 58, cl: 59, es: 67, lgs_vol: 75 },
+  WBM: { mw: 41, fv: 42, pv: 44, yp: 45, gel10s: 49, gel10m: 49, api_fl: 50, hthp_fl: 53, total_solids: 55, mbt: 59, ph: 60, ca: 64, cl: 65, lgs_vol: 76 },
+};
 const DOWNHOLE = new Set(['Formation (downhole)', 'Downhole', 'Left in hole', 'Left behind casing']);
 
 // ---------- saved DMR data ----------
@@ -384,6 +390,17 @@ const methods = {
       };
     };
     checks.forEach((c, i) => { const r = rowsMud(c, calc[i] || {}, i); for (const [n, v] of Object.entries(r)) D[`${CHECK_COLS[i]}${n}`] = v; });
+    // Values outside the mud programme are marked.
+    const marks = [];
+    let offSpec = 0;
+    checks.forEach((c, i) => {
+      const st = MudCalc.specStatus(c, calc[i] || {}, (mud.spec && mud.spec.limits) || null);
+      for (const [k, v] of Object.entries(st)) {
+        const row = SPEC_ROWS[fmt][k];
+        if (row && v.status !== 'ok') { marks.push(`${CHECK_COLS[i]}${row}`); offSpec++; }
+      }
+    });
+    if (offSpec) warnings.push(`${offSpec} mud value(s) outside the mud programme are shown in red.`);
     const L = (k, conv, dp) => (lim[k] ? range(conv(lim[k].min), conv(lim[k].max), dp) : '');
     const id = (v) => num(v);
     const plan = {
@@ -590,7 +607,7 @@ const methods = {
     for (const t of s2r.time || []) { const k = t.category || t.description || 'Other'; tb.set(k, (tb.get(k) || 0) + (num(t.hours) || 0)); }
     [...tb].slice(0, 18).forEach(([k, h], i) => { I[`AA${75 + i}`] = k; I[`AE${75 + i}`] = f(h, 2); });
 
-    return { format: fmt, cells: { DMR: D, Inventory: I }, warnings, report, header: hdr };
+    return { format: fmt, cells: { DMR: D, Inventory: I }, marks: { DMR: [...new Set(marks)] }, warnings, report, header: hdr };
   },
 
   // The DMR as an Excel workbook: { bytes, filename, format, warnings }.
@@ -601,6 +618,10 @@ const methods = {
     for (const [sheet, cells] of Object.entries(data.cells)) {
       const sh = wb.sheet(sheet);
       for (const [ref, v] of Object.entries(cells)) sh.set(ref, v === null || v === undefined ? '' : String(v));
+    }
+    for (const [sheet, refs] of Object.entries(data.marks || {})) {
+      const sh = wb.sheet(sheet);
+      for (const ref of refs) { const st = sh.style(ref); if (st !== null) sh.setStyle(ref, wb.styleVariant(st, { color: 'FFC00000', bold: true })); }
     }
     const safe = (s) => String(s || '').replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim();
     const h = data.header;
