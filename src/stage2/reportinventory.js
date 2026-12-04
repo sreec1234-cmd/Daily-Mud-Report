@@ -53,6 +53,51 @@ CREATE TABLE report_inventory (
 );
 `;
 
+// Version 20: a consumption goes into the Active or the Reserve system (system) and its quantity is split over tanks
+// of that system; it is kept as one line per tank, with the group (grp) on each line.
+const V20_SQL = `
+ALTER TABLE report_inventory_tx ADD COLUMN grp TEXT;
+ALTER TABLE report_inventory_tx ADD COLUMN system TEXT;
+`;
+const SYSTEMS = ['active', 'reserve'];
+const EPS_Q = 1e-6;
+
+// A consumption is entered once with its quantity and the system, then split over tanks (dist: [{ pit_id, qty }]).
+// Lines out: one per tank, with the group and the line of the window (ui_ix). What is not put into a tank stays as a
+// line without a tank, so the stock always uses the whole quantity. Other lines are passed through.
+let grpSeq = 0;
+const newGrp = () => `c${Date.now().toString(36)}${(grpSeq++).toString(36)}`;
+function expandInvTx(list) {
+  const out = [];
+  (list || []).forEach((t, i) => {
+    if (!t || t.tx_type !== 'consumption' || !Array.isArray(t.dist)) { out.push({ ...t, ui_ix: i }); return; }
+    const grp = str(t.grp) || newGrp();
+    const base = { ...t, dist: undefined, grp, system: SYSTEMS.includes(t.system) ? t.system : null, ui_ix: i };
+    const total = num(t.qty);
+    const rows = t.dist.filter((d) => d && (num(d.pit_id) || (num(d.qty) || 0) !== 0)).map((d) => ({ pit_id: num(d.pit_id), qty: num(d.qty) || 0 }));
+    if (!rows.length) { out.push({ ...base, pit_id: null, pit_label: null, qty: total }); return; }
+    let put = 0;
+    for (const d of rows) { out.push({ ...base, pit_id: d.pit_id, pit_label: null, qty: d.qty }); put += d.qty; }
+    if (total !== null && total - put > EPS_Q) out.push({ ...base, pit_id: null, pit_label: null, qty: total - put });
+  });
+  return out;
+}
+// Saved lines back to one consumption per group, with its split over the tanks.
+function collapseInvTx(tx) {
+  const out = []; const byGrp = new Map();
+  for (const t of tx) {
+    if (t.tx_type !== 'consumption') { out.push(t); continue; }
+    const d = { pit_id: t.pit_id, qty: t.qty };
+    if (t.grp && byGrp.has(t.grp)) { const g = byGrp.get(t.grp); g.qty = (num(g.qty) || 0) + (num(t.qty) || 0); if (t.pit_id) g.dist.push(d); continue; }
+    const r = { ...t, dist: t.pit_id ? [d] : [] };
+    delete r.pit_id; delete r.pit_label;
+    if (t.grp) byGrp.set(t.grp, r);
+    out.push(r);
+  }
+  for (const r of out) if (r.tx_type === 'consumption') r.qty = num(r.qty) === null ? null : +Number(r.qty).toFixed(9);
+  return out;
+}
+
 // "25 kg sack", "50 lb", "55 gal drum", "1 MT big bag", "208 L" → { size, unit, kind, si } (si: kg or m3 per pack).
 function parsePack(text) {
   if (isBlank(text)) return null;
@@ -118,8 +163,27 @@ function evaluateInventory(catalog, tx, pits = []) {
     if (t.tx_type === 'adjustment') { const a = adjQty(t); if (a > 0) s.adj_plus += a; else s.adj_minus += -a; }
     if (t.tx_type === 'consumption') {
       if (!t.sub_type) errors.push({ section: SECTION, message: `${label}: choose fresh mix or treatment.` });
-      if (!t.pit_id && isBlank(t.pit_label)) warnings.push({ section: SECTION, message: `${label}: no pit chosen.` });
-      if (t.pit_id && pits.length && !pits.some((x) => x.id === Number(t.pit_id))) errors.push({ section: SECTION, message: `${label}: the pit is not on this well.` });
+      if (Array.isArray(t.dist)) {
+        // Split over the tanks of the system chosen: the quantities put into the tanks add up to the quantity used.
+        if (!SYSTEMS.includes(t.system)) errors.push({ section: SECTION, message: `${label}: choose the Active or the Reserve system.` });
+        const ds = t.dist.filter((d) => d && (num(d.pit_id) || (num(d.qty) || 0) !== 0));
+        const put = ds.reduce((a, d) => a + (num(d.qty) || 0), 0);
+        if (!ds.length) warnings.push({ section: SECTION, message: `${label}: not put into any tank yet.` });
+        else if (qty !== null && Math.abs(qty - put) > EPS_Q * Math.max(1, Math.abs(qty))) {
+          errors.push({ section: SECTION, message: `${label}: ${+put.toFixed(4)} of the ${+qty.toFixed(4)} ${p.unit || ''} used ${qty > put ? `is put into tanks; ${+(qty - put).toFixed(4)} still to distribute` : `is put into tanks; ${+(put - qty).toFixed(4)} too much`}.`.replace(/\s+/g, ' ') });
+        }
+        const seen = new Set();
+        for (const d of ds) {
+          if (!num(d.pit_id)) errors.push({ section: SECTION, message: `${label}: choose the tank for each part of the volume.` });
+          else if (pits.length && !pits.some((x) => x.id === Number(d.pit_id))) errors.push({ section: SECTION, message: `${label}: a tank is not on this well.` });
+          else if (seen.has(Number(d.pit_id))) errors.push({ section: SECTION, message: `${label}: the same tank is chosen twice.` });
+          if ((num(d.qty) || 0) < 0) errors.push({ section: SECTION, message: `${label}: a tank cannot take a negative quantity.` });
+          if (num(d.pit_id)) seen.add(Number(d.pit_id));
+        }
+      } else {
+        if (!t.pit_id && isBlank(t.pit_label)) warnings.push({ section: SECTION, message: `${label}: no pit chosen.` });
+        if (t.pit_id && pits.length && !pits.some((x) => x.id === Number(t.pit_id))) errors.push({ section: SECTION, message: `${label}: the pit is not on this well.` });
+      }
       s.consumption += qty;
       const price = num(t.unit_price) ?? p.price;
       out.cost = price === null ? null : qty * price;
@@ -143,16 +207,19 @@ function evaluateInventory(catalog, tx, pits = []) {
   }).sort((a, b) => String(a.category || '').localeCompare(String(b.category || '')) || a.name.localeCompare(b.name));
   // Volume added by pit and use.
   const pitName = (t) => { const x = pits.find((q) => q.id === Number(t.pit_id)); return x ? `${x.name}${x.pit_type ? ` (${x.pit_type})` : ''}` : (t.pit_label || 'No pit chosen'); };
+  // Per tank: each part of a consumption split over tanks, in proportion to its quantity.
   const byPit = new Map();
-  tx.forEach((t, i) => {
-    if (t.tx_type !== 'consumption' || !rows[i] || num(t.qty) === null) return;
+  expandInvTx(tx).forEach((t) => {
+    const i = t.ui_ix; const u = tx[i];
+    if (t.tx_type !== 'consumption' || !rows[i] || num(t.qty) === null || num(u.qty) === null) return;
+    const f = num(u.qty) ? num(t.qty) / num(u.qty) : 0;
     const k = `${t.sub_type || ''}|${pitName(t)}`;
-    if (!byPit.has(k)) byPit.set(k, { use: t.sub_type || '', pit: pitName(t), pit_type: (pits.find((q) => q.id === Number(t.pit_id)) || {}).pit_type || null, volume_m3: 0, mass_kg: 0, products: 0, unknown: 0, cost: 0 });
+    if (!byPit.has(k)) byPit.set(k, { use: t.sub_type || '', pit: pitName(t), pit_id: num(t.pit_id), pit_type: (pits.find((q) => q.id === Number(t.pit_id)) || {}).pit_type || null, volume_m3: 0, mass_kg: 0, products: 0, unknown: 0, cost: 0 });
     const g = byPit.get(k);
     g.products += 1;
-    if (rows[i].volume_m3 === null) g.unknown += 1; else g.volume_m3 += rows[i].volume_m3;
-    if (rows[i].mass_kg !== null) g.mass_kg += rows[i].mass_kg;
-    if (rows[i].cost !== null) g.cost += rows[i].cost;
+    if (rows[i].volume_m3 === null) g.unknown += 1; else g.volume_m3 += rows[i].volume_m3 * f;
+    if (rows[i].mass_kg !== null) g.mass_kg += rows[i].mass_kg * f;
+    if (rows[i].cost !== null) g.cost += rows[i].cost * f;
   });
   const pitRows = [...byPit.values()];
   const tot = (k, use) => pitRows.filter((g) => !use || g.use === use).reduce((a, g) => a + g[k], 0);
@@ -172,7 +239,7 @@ function evaluateInventory(catalog, tx, pits = []) {
   };
 }
 
-const TX_COLS = ['tx_type', 'sub_type', 'product_id', 'qty', 'pit_id', 'pit_label', 'reference', 'unit_price', 'remarks', 'section_id'];
+const TX_COLS = ['tx_type', 'sub_type', 'product_id', 'qty', 'pit_id', 'pit_label', 'reference', 'unit_price', 'remarks', 'section_id', 'grp', 'system'];
 
 const methods = {
   // Products of the well (assigned ones, and any with stock or a transaction), with the opening stock before this report.
@@ -204,7 +271,7 @@ const methods = {
     const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
     if (!report) throw new Error('Report not found.');
     const saved = this._get('SELECT * FROM report_inventory WHERE report_id = ?', [reportId]);
-    let tx = this._all('SELECT * FROM report_inventory_tx WHERE report_id = ? ORDER BY seq', [reportId]).map((t) => Object.fromEntries(['id', ...TX_COLS].map((k) => [k, t[k]])));
+    let tx = collapseInvTx(this._all('SELECT * FROM report_inventory_tx WHERE report_id = ? ORDER BY seq', [reportId]).map((t) => Object.fromEntries(['id', ...TX_COLS].map((k) => [k, t[k]]))));
     let legacy = false;
     if (!saved && !tx.length) {
       // Product lines entered on the old daily report screen, shown as transactions.
@@ -239,11 +306,13 @@ const methods = {
     if (!report) throw new Error('Report not found.');
     // Incomplete lines (no product or quantity) are checked by Validate & save; a plain save keeps the complete ones.
     const all = (txIn || []).map(cleanTx);
-    const tx = all.filter(complete);
+    const typed = all.filter(complete);
+    // A consumption split over tanks is kept as one line per tank.
+    const tx = expandInvTx(typed).filter((t) => t.tx_type !== 'consumption' || (num(t.qty) || 0) !== 0);
     const skipped = all.length - tx.length;
     const catalog = this._inventoryCatalog(report);
     const pits = this._inventoryPits(report.well_id);
-    const res = evaluateInventory(catalog, strict ? all : tx, pits);
+    const res = evaluateInventory(catalog, strict ? all : typed, pits);
     if (strict && res.errors.length) throw new Error(`Correct these before saving: ${res.errors.map((e) => `[${sectionName(e.section)}] ${e.message}`).join(' ')}`);
     return this._tx(() => {
       this._run('DELETE FROM report_inventory_tx WHERE report_id = ?', [reportId]);
@@ -256,7 +325,8 @@ const methods = {
         const price = t.tx_type === 'consumption' ? (t.unit_price ?? priceOf.get(t.product_id) ?? null) : t.unit_price;
         const pit = pits.find((x) => x.id === t.pit_id);
         this._run(`INSERT INTO report_inventory_tx(report_id, seq, ${TX_COLS.join(', ')}) VALUES (?, ?, ${TX_COLS.map(() => '?').join(', ')})`,
-          [reportId, i + 1, t.tx_type, t.sub_type, t.product_id, t.qty, pit ? pit.id : null, pit ? `${pit.name}${pit.pit_type ? ` (${pit.pit_type})` : ''}` : t.pit_label, t.reference, price, t.remarks, secOk(t.section_id)]);
+          [reportId, i + 1, t.tx_type, t.sub_type, t.product_id, t.qty, pit ? pit.id : null, pit ? `${pit.name}${pit.pit_type ? ` (${pit.pit_type})` : ''}` : t.pit_label, t.reference, price, t.remarks, secOk(t.section_id),
+            t.tx_type === 'consumption' ? t.grp || null : null, t.tx_type === 'consumption' && SYSTEMS.includes(t.system) ? t.system : null]);
       });
       // Day totals per product for the report list, dashboard and costs (one line per product).
       this._run('DELETE FROM product_usage WHERE report_id = ?', [reportId]);
@@ -291,8 +361,10 @@ function cleanTx(t) {
     tx_type: t.tx_type, sub_type: str(t.sub_type), product_id: num(t.product_id), qty: num(t.qty), pit_id: num(t.pit_id), pit_label: str(t.pit_label),
     reference: str(t.reference), unit_price: num(t.unit_price), remarks: str(t.remarks),
     section_id: t.tx_type === 'consumption' ? num(t.section_id) || null : null,
+    ...(t.tx_type === 'consumption' ? { grp: str(t.grp), system: SYSTEMS.includes(t.system) ? t.system : null } : {}),
+    ...(t.tx_type === 'consumption' && Array.isArray(t.dist) ? { dist: t.dist.map((d) => ({ pit_id: num(d && d.pit_id), qty: num(d && d.qty) })) } : {}),
   };
 }
 
 const perms = { getReportInventory: 'read', validateReportInventory: 'read', saveReportInventory: 'edit' };
-module.exports = { methods, perms, V10_SQL, evaluateInventory, parsePack, packOf, productPack, addedBy, SECTION, TYPES, PACK_UNITS };
+module.exports = { methods, perms, V10_SQL, V20_SQL, expandInvTx, collapseInvTx, SYSTEMS, evaluateInventory, parsePack, packOf, productPack, addedBy, SECTION, TYPES, PACK_UNITS };

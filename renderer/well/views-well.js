@@ -31,10 +31,48 @@ s1view('s1-config', async () => {
         <div class="issues">${m.not_applicable ? `Not applicable: ${esc(m.na_reason || '')}` : m.errors ? `${m.errors} to fix${m.warnings ? `, ${m.warnings} warnings` : ''}: ${esc(m.issues[0].message)}` : m.warnings ? `${m.warnings} warnings` : m.status === 'Not Started' ? 'No data yet' : 'All checks pass'}</div>
       </div>`).join('')}</div>`;
   $$('[data-mod]', h.body).forEach((c) => { c.onclick = () => go(MODULE_VIEW[c.dataset.mod]); });
+  h.body.insertAdjacentHTML('beforeend', '<div class="panel" id="logoPanel"></div>');
+  logoPanel($('#logoPanel', h.body), S1.wellId);
   $('#toVal').onclick = () => go('s1-validate');
   $('#runVal').disabled = !can('edit');
   $('#runVal').onclick = async () => { await call('runWellValidation', S1.wellId); toast('Validation recorded'); go('s1-config'); };
 }, 's1-config');
+
+// ---------- Report logos (Company logo and Customer logo tabs): shown in the header of GENERATE DMR ----------
+const LOGO_TABS = [['company', 'Company logo', 'Your company: on the left of the DMR header.'], ['customer', 'Customer logo', 'The operator / client: on the right of the DMR header, in place of the logo of the format.']];
+async function logoPanel(el, wellId, tab = 'company') {
+  const logos = await call('getWellLogos', wellId);
+  const ro = !can('edit');
+  const [k, label, where] = LOGO_TABS.find((x) => x[0] === tab);
+  const L = logos[k];
+  if (el._url) { URL.revokeObjectURL(el._url); el._url = null; }
+  if (L) el._url = URL.createObjectURL(new Blob([L.bytes], { type: L.mime }));
+  el.innerHTML = `<div class="toolbar"><h2 style="margin:0">Report logos</h2><span class="muted small" style="margin-left:10px">Shown in the header of GENERATE DMR (both sheets).</span></div>
+    <div class="seg" style="margin:8px 0">${LOGO_TABS.map(([t, l]) => `<button data-lt="${t}" class="${t === tab ? 'on' : ''}">${esc(l)} ${logos[t] ? '<span class="cnt">✓</span>' : ''}</button>`).join('')}</div>
+    <div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap">
+      <div style="width:260px;height:130px;border:1px dashed var(--line);border-radius:8px;display:flex;align-items:center;justify-content:center;background:#fff">
+        ${L ? `<img src="${el._url}" alt="${esc(label)}" style="max-width:240px;max-height:110px">` : `<span class="muted">No ${esc(label.toLowerCase())}</span>`}</div>
+      <div><div><b>${esc(label)}</b></div><div class="muted">${esc(where)}</div>
+        ${L ? `<div class="muted small">${esc(L.file_name || '')} · ${L.width} × ${L.height} px · ${esc(L.updated_by || '')} ${esc((L.updated_at || '').slice(0, 16))}</div>` : ''}
+        <div class="muted small">PNG or JPEG, up to 2 MB. A wide logo with a transparent or white background prints best.</div>
+        ${ro ? '' : `<div class="toolbar" style="margin-top:8px"><button class="btn primary sm" id="lgUp">${L ? 'Replace' : 'Upload'} ${esc(label.toLowerCase())}</button>${L ? '<button class="btn sm danger" id="lgDel">Remove</button>' : ''}
+          <input type="file" id="lgFile" accept=".png,.jpg,.jpeg,image/png,image/jpeg" class="hidden"></div>`}</div></div>`;
+  $$('[data-lt]', el).forEach((b) => { b.onclick = () => logoPanel(el, wellId, b.dataset.lt); });
+  if (ro) return;
+  $('#lgUp', el).onclick = () => $('#lgFile', el).click();
+  $('#lgFile', el).onchange = async (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    try {
+      await call('saveWellLogo', wellId, k, { bytes: new Uint8Array(await file.arrayBuffer()), name: file.name });
+      toast(`${label} saved`);
+    } catch (err) { /* shown by call */ }
+    logoPanel(el, wellId, k);
+  };
+  if ($('#lgDel', el)) $('#lgDel', el).onclick = async () => {
+    if (!window.confirm(`Remove the ${label.toLowerCase()} of this well?`)) return;
+    await call('deleteWellLogo', wellId, k); toast(`${label} removed`); logoPanel(el, wellId, k);
+  };
+}
 
 // ---------- New Well / edit ----------
 function wellFormFields(lk) {

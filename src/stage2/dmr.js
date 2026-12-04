@@ -10,6 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const { num, str } = require('../stage1/core');
 const { Workbook } = require('../services/xlsxfill');
+const { placePictures } = require('../services/xlsxlogo');
 const MudCalc = require('../services/mudcalc');
 
 const V19_SQL = `
@@ -139,11 +140,19 @@ const methods = {
     const comments = time.map((t) => `- ${num(t.hours) !== null ? `${f(t.hours, 1)} h ` : ''}${[t.category, t.description].filter(Boolean).join(': ')}`).join('\n');
     const lines = [];
     const prods = new Map(this._all('SELECT id, name, unit FROM products').map((p) => [p.id, p]));
-    const cons = this._all(`SELECT t.product_id, t.qty, t.pit_id, COALESCE(p.name, t.pit_label) AS pit FROM report_inventory_tx t LEFT JOIN mud_pits p ON p.id = t.pit_id
+    const cons = this._all(`SELECT t.product_id, t.qty, t.pit_id, t.grp, t.system, COALESCE(p.name, t.pit_label) AS pit FROM report_inventory_tx t LEFT JOIN mud_pits p ON p.id = t.pit_id
       WHERE t.report_id = ? AND t.tx_type = 'consumption' ORDER BY t.seq`, [report.id]);
+    // A consumption split over tanks is one line: "Added 60 sack Barite to the active system (Active 1, Suction 1)".
+    const groups = [];
     for (const c of cons) {
+      const g = c.grp && groups.find((x) => x.grp === c.grp);
+      if (g) { g.qty += num(c.qty) || 0; if (c.pit) g.pits.push(c.pit); } else groups.push({ ...c, qty: num(c.qty) || 0, pits: c.pit ? [c.pit] : [] });
+    }
+    const q = (v) => f(v, Math.abs(v % 1) > 1e-9 ? 2 : 0);
+    for (const c of groups) {
       const p = prods.get(c.product_id); if (!p) continue;
-      lines.push(`- Added ${f(c.qty, num(c.qty) % 1 ? 2 : 0)} ${p.unit || ''} ${p.name}${c.pit ? ` to ${c.pit}` : ''}`.replace(/\s+/g, ' '));
+      const where = c.system && c.pits.length > 1 ? ` to the ${c.system} system (${c.pits.join(', ')})` : c.pits.length ? ` to ${c.pits.join(', ')}` : c.system ? ` to the ${c.system} system` : '';
+      lines.push(`- Added ${q(c.qty)} ${p.unit || ''} ${p.name}${where}`.replace(/\s+/g, ' '));
     }
     const fx = this._all("SELECT * FROM report_fluid_tx WHERE report_id = ? AND tx_type IN ('receipt','transfer_out') ORDER BY seq", [report.id]);
     for (const t of fx) {
@@ -629,6 +638,16 @@ const methods = {
       const sh = wb.sheet(sheet);
       for (const ref of refs) { const st = sh.style(ref); if (st !== null) sh.setStyle(ref, wb.styleVariant(st, { color: 'FFC00000', bold: true })); }
     }
+    // Logos of the well (Well configuration): the company logo on the left of the header, the customer logo on the right
+    // in place of the template's picture.
+    const company = this._wellLogo(data.report.well_id, 'company');
+    const customer = this._wellLogo(data.report.well_id, 'customer');
+    placePictures(wb, [
+      company && { sheet: 'DMR', range: 'A1:M6', image: company, name: 'Company logo', replace: true },
+      customer && { sheet: 'DMR', range: 'BG1:BS6', image: customer, name: 'Customer logo', replace: true },
+      company && { sheet: 'Inventory', range: 'A1:H6', image: company, name: 'Company logo', replace: true },
+      customer && { sheet: 'Inventory', range: 'X1:AF6', image: customer, name: 'Customer logo', replace: true },
+    ]);
     const safe = (s) => String(s || '').replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim();
     const h = data.header;
     const filename = `${[safe(h.well_name), safe(h.rig_name), data.report.report_date].filter(Boolean).join('_')}.xlsx`;

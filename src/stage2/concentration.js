@@ -6,7 +6,7 @@
 // on screen for the report being edited), with the report and line each mass comes from.
 const { num, str } = require('../stage1/core');
 const C = require('../services/concentration');
-const { addedBy, productPack } = require('./reportinventory');
+const { addedBy, productPack, expandInvTx } = require('./reportinventory');
 const { HOLE, ACTIVE_TYPES } = require('./reportfluids');
 const { cleanConc } = require('./wellprofile');
 
@@ -87,7 +87,7 @@ const methods = {
       let fillLoc = f ? f.fill_loc : null; let fill = f ? num(f.hole_fill_m3) : null; let hole = f ? num(f.hole_m3) : null;
       if (live && live.reportId === r.id) {
         if (Array.isArray(live.inventoryTx)) {
-          lines = live.inventoryTx.map((t, i) => ({ ...t, seq: i + 1 })).filter((t) => t.tx_type === 'consumption' && num(t.product_id) && num(t.qty) > 0)
+          lines = expandInvTx(live.inventoryTx).map((t, i) => ({ ...t, seq: i + 1 })).filter((t) => t.tx_type === 'consumption' && num(t.product_id) && num(t.qty) > 0)
             .map((t) => ({ seq: t.seq, sub_type: t.sub_type, product_id: num(t.product_id), qty: num(t.qty), pit_id: num(t.pit_id), section_id: num(t.section_id) }));
         }
         if (live.fluidData) {

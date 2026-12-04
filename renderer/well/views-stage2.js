@@ -653,6 +653,8 @@ async function mountReportSections(host, o) {
     renderCalc = () => {};
     inventoryTab(body, iv, {
       getCheck: () => invCheck,
+      // Tanks of the well with their status (Active or Reserve system) on this report, from 14.0 as on screen.
+      tanks: () => ((flCheck && flCheck.locations) || []).filter((l) => l.kind === 'pit').map((l) => ({ id: l.id, key: l.key, name: l.name, code: l.code, pit_type: l.pit_type, status: l.status, system: l.system, opening_m3: l.opening_m3 })),
       changed: async (full) => { markDirty(); if (full) tabs['2.13'](); await revalInv(); inventoryRefresh(body, iv, invCheck); },
     });
     const h = $('.sec-head', body);
@@ -948,26 +950,68 @@ function inventoryTab(body, iv, cb) {
   const lines = (type) => iv.tx.map((t, i) => [t, i]).filter(([t]) => t.tx_type === type);
   const head = {
     receipt: `<th>Product</th><th>Source</th><th class="num">Quantity</th><th>Reference (waybill, ticket)</th><th>Remarks</th><th></th>`,
-    consumption: `<th>Product</th><th>Used for</th><th>Pit</th><th>Interval / section</th><th class="num">Quantity</th><th class="num">${uh('Volume added', 'volume')}</th><th class="num">Cost</th><th>Remarks</th><th></th>`,
+    consumption: `<th>Product</th><th>Used for</th><th>Added to</th><th>Interval / section</th><th class="num">Quantity</th><th class="num">${uh('Volume added', 'volume')}</th><th class="num">Cost</th><th>Remarks</th><th></th>`,
     transfer_out: `<th>Product</th><th>To</th><th class="num">Quantity</th><th>Reference (destination, ticket)</th><th>Remarks</th><th></th>`,
     adjustment: `<th>Product</th><th>Reason</th><th class="num">Quantity</th><th>Remarks</th><th></th>`,
   };
   const row = {
     receipt: (t, i) => `<td>${prodSel(i, t.product_id)}</td><td>${subSel(i, t)}</td><td class="num">${qty(i, t)}</td><td>${txt(i, 'reference', t.reference)}</td><td>${txt(i, 'remarks', t.remarks)}</td><td>${rm(i)}</td>`,
-    consumption: (t, i) => `<td>${prodSel(i, t.product_id)}</td><td>${subSel(i, t)}</td><td>${pitSel(i, t)}</td><td>${secLinkSel('data-ik', 'data-ix', i, t.section_id, iv, ro)}</td><td class="num">${qty(i, t)}</td><td class="num calc" data-iv="${i}"></td><td class="num calc" data-ic="${i}"></td><td>${txt(i, 'remarks', t.remarks)}</td><td>${rm(i)}</td>`,
+    consumption: (t, i) => `<td>${prodSel(i, t.product_id)}</td><td>${subSel(i, t)}</td><td>${sysSel(i, t)}</td><td>${secLinkSel('data-ik', 'data-ix', i, t.section_id, iv, ro)}</td><td class="num">${qty(i, t)}</td><td class="num calc" data-iv="${i}"></td><td class="num calc" data-ic="${i}"></td><td>${txt(i, 'remarks', t.remarks)}</td><td>${rm(i)}</td>`,
     transfer_out: (t, i) => `<td>${prodSel(i, t.product_id)}</td><td>${subSel(i, t)}</td><td class="num">${qty(i, t)}</td><td>${txt(i, 'reference', t.reference)}</td><td>${txt(i, 'remarks', t.remarks)}</td><td>${rm(i)}</td>`,
     adjustment: (t, i) => `<td>${prodSel(i, t.product_id)}</td><td>${subSel(i, t)}</td><td class="num">${qty(i, t)}</td><td>${txt(i, 'remarks', t.remarks)}</td><td>${rm(i)}</td>`,
+  };
+  // Consumption into the Active or the Reserve system, its volume split over the tanks of that system (14.0 tank status
+  // on this report). The split is kept as the quantity put into each tank; it is typed as volume when the product's
+  // pack size and density give its volume, else as quantity.
+  const tanks = cb.tanks ? cb.tanks() : [];
+  const tankOf = (id) => tanks.find((x) => x.id === Number(id));
+  const tanksIn = (sys) => tanks.filter((x) => x.system === sys);
+  const SYS = [['active', 'Active system'], ['reserve', 'Reserve system']];
+  const unitVol = (p) => { if (!p || !p.pack) return null; if (p.pack.kind === 'volume') return p.pack.si; return p.density ? p.pack.si / p.density : null; };
+  for (const t of iv.tx) {
+    if (t.tx_type !== 'consumption') continue;
+    if (!Array.isArray(t.dist)) t.dist = t.pit_id ? [{ pit_id: t.pit_id, qty: t.qty }] : [];
+    if (!t.system) { const k = t.dist.map((d) => tankOf(d.pit_id)).find(Boolean); t.system = k ? k.system : 'active'; }
+  }
+  const sysSel = (i, t) => `<select data-isys="${i}" class="fl-role ${esc(t.system || '')}" ${ro ? 'disabled' : ''}>${SYS.map(([v, l]) => `<option value="${v}" ${t.system === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+  const vIn = (m3) => { const v = dn(m3, 'volume'); return v === '' || v === null || v === undefined ? '' : String(+Number(v).toFixed(4)); };
+  const q4 = (v) => (v === null || v === undefined || Number.isNaN(v) ? '' : String(+Number(v).toFixed(4)));
+  const putQ = (t) => t.dist.reduce((a, d) => a + (Number(d.qty) || 0), 0);
+  const ivDistState = (t) => {
+    const p = prod(t.product_id); const uv = unitVol(p); const tot = Number(t.qty) || 0; const s = putQ(t); const left = tot - s;
+    const show = (q) => (uv ? `${vol3(q * uv)}` : `${q4(q)} ${p ? p.unit || '' : ''}`);
+    const ok = Math.abs(left) <= 1e-6 * Math.max(1, tot);
+    const msg = ok ? (tot > 0 ? 'all distributed' : '') : left > 0 ? `${show(left)} still to distribute` : `${show(-left)} too much`;
+    return `<span class="fl-dist-sum ${ok && tot > 0 ? 'ok' : 'warn'}">Distributed ${esc(show(s) || '0')} of ${esc(show(tot) || '0')}${msg ? ` · ${esc(msg)}` : ''}</span>`;
+  };
+  const vol3 = (m3) => `${dv(m3, 'volume', 3) || '0'} ${ul('volume')}`;
+  const ivTankSel = (i, j, t, cur) => {
+    const list = tanksIn(t.system);
+    const extra = cur && !list.some((x) => x.id === Number(cur)) && tankOf(cur) ? [tankOf(cur)] : [];
+    return `<select data-ivd="pit_id" data-ix="${i}" data-dj="${j}" ${ro ? 'disabled' : ''}><option value="">${list.length ? 'Tank…' : `No ${t.system} tanks`}</option>${[...list, ...extra].map((x) => `<option value="${x.id}" ${Number(cur) === x.id ? 'selected' : ''} ${x.status === 'Out of service' && Number(cur) !== x.id ? 'disabled' : ''}>${esc(x.name)}${x.code ? ` · ${esc(x.code)}` : ''}${x.pit_type ? ` (${esc(x.pit_type)})` : ''}${x.system !== t.system ? ` – ${esc(x.system)}` : ''}${x.status === 'Out of service' ? ' – out of service' : ''}</option>`).join('')}</select>`;
+  };
+  const ivDistRow = (t, i) => {
+    const p = prod(t.product_id); const uv = unitVol(p);
+    const sysName = (SYS.find((x) => x[0] === t.system) || [null, ''])[1];
+    return `<tr class="fl-dist" data-ix="${i}"><td></td><td colspan="7"><div class="fl-dist-box"><span class="fl-dist-h">Distribute the volume added into tanks of the ${esc(sysName.toLowerCase())}</span>
+      <table class="compact fl-dist-t"><thead><tr><th>Tank</th><th class="num">${uv ? uh('Volume', 'volume') : `Quantity${p && p.unit ? ` (${esc(p.unit)})` : ''}`}</th><th class="num">${uv ? `Quantity${p && p.unit ? ` (${esc(p.unit)})` : ''}` : ''}</th><th class="num">Share</th><th></th></tr></thead><tbody>
+      ${t.dist.map((d, j) => `<tr><td>${ivTankSel(i, j, t, d.pit_id)}</td>
+        <td class="num"><span class="qty"><input data-ivd="${uv ? 'vol' : 'qty'}" data-ix="${i}" data-dj="${j}" type="number" step="any" min="0" value="${esc(d.qty === null || d.qty === undefined ? '' : uv ? vIn(d.qty * uv) : q4(d.qty))}" ${ro ? 'readonly' : ''} placeholder="0"><span class="u">${esc(uv ? ul('volume') : (p && p.unit) || '')}</span></span></td>
+        <td class="num calc" data-ivq="${i}:${j}">${uv ? esc(q4(d.qty)) : ''}</td><td class="num calc" data-ivs="${i}:${j}">${Number(t.qty) > 0 && d.qty !== null && d.qty !== undefined ? `${(+(d.qty / t.qty * 100).toFixed(1))} %` : ''}</td>
+        <td>${ro ? '' : `<button class="x" data-ivdrm="${i}:${j}" type="button" title="Remove this tank">×</button>`}</td></tr>`).join('') || `<tr><td colspan="5" class="muted">No tank chosen yet.</td></tr>`}</tbody></table>
+      <div class="fl-dist-foot">${ro ? '' : `<button class="btn sm" data-ivdadd="${i}" type="button">+ Tank</button><button class="btn sm" data-ivsplit="even:${i}" type="button" title="The same volume into every ${esc(t.system)} tank in service">Split evenly</button><button class="btn sm" data-ivsplit="vol:${i}" type="button" title="Into every ${esc(t.system)} tank in service, in proportion to its volume at the start of the day">Split by tank volume</button>`}
+        <span data-ivdsum="${i}">${ivDistState(t)}</span>${uv ? '' : ' <span class="muted small">No pack size or density for this product: split by quantity.</span>'}</div></div></td><td></td></tr>`;
   };
   const sub = iv.sub;
   const L = lines(sub);
   body.innerHTML = `${secHead('2.13', `<span class="muted sec-sub">${cat.length} products · opening stock ${iv.prev_report_no ? `from report #${esc(iv.prev_report_no)}` : 'is zero (first report)'}</span>`)}
-    ${iv.legacy ? '<div class="notice">The product lines of this report were entered on the old product usage screen: they are shown here as receipts, consumption and transfers out. Choose fresh mix or treatment and the pit for each consumption, then save.</div>' : ''}
+    ${iv.legacy ? '<div class="notice">The product lines of this report were entered on the old product usage screen: they are shown here as receipts, consumption and transfers out. Choose fresh mix or treatment, the system (Active or Reserve) and its tanks for each consumption, then save.</div>' : ''}
     ${!cat.length ? '<div class="notice">No products for this well yet. Assign products in Well management → Master inventory (or import the product list).</div>' : ''}
     <div class="inv-flow" id="ivFlow"></div>
     <div class="pump-kpis" id="ivKpis"></div>
     <div class="seg" id="ivSub">${INV_SUBS.map(([k, l]) => `<button data-isub="${k}" class="${k === sub ? 'on' : ''}">${esc(l)} <span class="cnt">${lines(k).length}</span></button>`).join('')}</div>
     <div class="checks"><table class="edit inv-table" id="ivT"><thead><tr>${head[sub]}</tr></thead><tbody>
-      ${L.map(([t, i]) => `<tr data-ix="${i}">${row[sub](t, i)}</tr>`).join('') || `<tr><td colspan="9" class="empty">No ${esc(INV_SUBS.find((x) => x[0] === sub)[1].toLowerCase())} on this report.</td></tr>`}</tbody></table></div>
+      ${L.map(([t, i]) => `<tr data-ix="${i}" ${sub === 'consumption' ? 'class="fl-rc"' : ''}>${row[sub](t, i)}</tr>${sub === 'consumption' ? ivDistRow(t, i) : ''}`).join('') || `<tr><td colspan="9" class="empty">No ${esc(INV_SUBS.find((x) => x[0] === sub)[1].toLowerCase())} on this report.</td></tr>`}</tbody></table></div>
     ${ro ? '' : `<div class="toolbar" style="margin-top:8px"><button class="btn sm primary" id="ivAdd" ${cat.length ? '' : 'disabled'}>${esc(INV_SUBS.find((x) => x[0] === sub)[2])}</button></div>`}
     <h3>Stock: opening to closing</h3>
     <div class="checks" id="ivStock"></div>
@@ -976,6 +1020,7 @@ function inventoryTab(body, iv, cb) {
     <ul class="hint" style="line-height:1.6">
       <li>Closing stock = opening stock + receipts − consumption − transfers out ± adjustments. The opening stock is the closing stock of the previous report; changing an earlier report changes the stock of the reports after it.</li>
       <li>Volume added: a product packed by volume (drum, tote: "55 gal drum") adds its volume; a product packed by weight ("100 lb sack", "25 kg") adds weight ÷ density, with the density from the product's density or SG × 1000. Pack size and SG come from Well management → Master inventory.</li>
+      <li>Added to: a consumption goes into the Active system or the Reserve system. Then share the volume it adds over the tanks or pits of that system that are in service (Mud pit configuration and the 14.0 tank status): type the volume (or quantity) for each tank, or use Split evenly / Split by tank volume. The whole quantity must be shared before a validated save. Each tank gets its share of the product, so the concentrations in 14.0 and the DMR follow: the Active system is one mixed volume, each Reserve tank keeps its own concentration.</li>
       <li>Cost = quantity consumed × unit price (the well's price, else the master price). The price is kept with each saved line. Daily and cumulative cost at the top of the report follow the consumption.</li>
       <li>Interval / section: the hole section a consumption is for, used by the RECAP (interval cumulative usage). Left on "Report section", the line follows the hole section of the report.</li>
     </ul>`;
@@ -983,7 +1028,15 @@ function inventoryTab(body, iv, cb) {
   $$('[data-isub]', body).forEach((b) => { b.onclick = () => { iv.sub = b.dataset.isub; inventoryTab(body, iv, cb); }; });
   if ($('#ivAdd', body)) $('#ivAdd', body).onclick = () => {
     const last = [...iv.tx].reverse().find((t) => t.tx_type === sub);
-    iv.tx.push({ tx_type: sub, sub_type: last ? last.sub_type : T[sub].subs[0], product_id: null, qty: null, pit_id: sub === 'consumption' && last ? last.pit_id : null, section_id: sub === 'consumption' && last ? last.section_id || null : null, reference: null, remarks: null });
+    const nt = { tx_type: sub, sub_type: last ? last.sub_type : T[sub].subs[0], product_id: null, qty: null, section_id: sub === 'consumption' && last ? last.section_id || null : null, reference: null, remarks: null };
+    if (sub === 'consumption') {
+      // Same system and tanks as the last consumption; a system with one tank takes it.
+      nt.system = last && last.system ? last.system : 'active';
+      const inSys = tanksIn(nt.system).filter((x) => x.status !== 'Out of service');
+      const prevT = last && Array.isArray(last.dist) ? last.dist.map((d) => d.pit_id).filter((id) => inSys.some((x) => x.id === Number(id))) : [];
+      nt.dist = (prevT.length ? prevT : inSys.length === 1 ? [inSys[0].id] : []).map((id) => ({ pit_id: id, qty: null }));
+    }
+    iv.tx.push(nt);
     cb.changed(true).then(() => { const sels = $$('#ivT [data-ik="product_id"]', body); if (sels.length) sels[sels.length - 1].focus(); });
   };
   $$('[data-irm]', body).forEach((b) => { b.onclick = () => { if (!askDelete('this line')) return; iv.tx.splice(Number(b.dataset.irm), 1); cb.changed(true); }; });
@@ -994,10 +1047,70 @@ function inventoryTab(body, iv, cb) {
       const k = el.dataset.ik;
       t[k] = ['qty', 'product_id', 'pit_id', 'section_id'].includes(k) ? (el.value === '' ? null : Number(el.value)) : (el.value === '' ? null : el.value);
       if (k === 'product_id') { const u = el.closest('tr').querySelector('.qty .u'); if (u) u.textContent = (prod(t.product_id) || {}).unit || ''; }
+      if (t.tx_type === 'consumption' && Array.isArray(t.dist)) {
+        // The volume column follows the product (volume or quantity); one tank takes the whole quantity.
+        if (k === 'product_id') { cb.changed(true); return; }
+        if (k === 'qty') {
+          if (t.dist.length === 1) t.dist[0].qty = t.qty;
+          refreshDist(Number(el.dataset.ix));
+        }
+      }
       cb.changed(false);
     });
   });
-  void stockOf; void fq; void money;
+  // Split of a consumption over the tanks.
+  const refreshDist = (i) => {
+    const t = iv.tx[i]; const uv = unitVol(prod(t.product_id));
+    t.dist.forEach((d, j) => {
+      const q = $(`[data-ivq="${i}:${j}"]`, body); if (q) q.textContent = uv ? q4(d.qty) : '';
+      const s = $(`[data-ivs="${i}:${j}"]`, body); if (s) s.textContent = Number(t.qty) > 0 && d.qty !== null && d.qty !== undefined ? `${+(d.qty / t.qty * 100).toFixed(1)} %` : '';
+      const inp = $(`[data-ivd="vol"][data-ix="${i}"][data-dj="${j}"], [data-ivd="qty"][data-ix="${i}"][data-dj="${j}"]`, body);
+      if (inp && document.activeElement !== inp) inp.value = d.qty === null || d.qty === undefined ? '' : uv ? vIn(d.qty * uv) : q4(d.qty);
+    });
+    const st = $(`[data-ivdsum="${i}"]`, body); if (st) st.innerHTML = ivDistState(t);
+  };
+  $$('[data-isys]', body).forEach((el) => { el.addEventListener('change', () => {
+    const t = iv.tx[Number(el.dataset.isys)];
+    t.system = el.value;
+    // Tanks of the other system are taken off; a system with one tank in service takes the whole quantity.
+    t.dist = t.dist.filter((d) => { const x = tankOf(d.pit_id); return x && x.system === t.system; });
+    const inSys = tanksIn(t.system).filter((x) => x.status !== 'Out of service');
+    if (!t.dist.length && inSys.length === 1) t.dist = [{ pit_id: inSys[0].id, qty: t.qty }];
+    if (t.dist.length === 1) t.dist[0].qty = t.qty;
+    cb.changed(true);
+  }); });
+  $$('[data-ivd]', body).forEach((el) => { el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => {
+    const i = Number(el.dataset.ix); const t = iv.tx[i]; const d = t.dist[Number(el.dataset.dj)];
+    if (el.dataset.ivd === 'pit_id') { d.pit_id = el.value ? Number(el.value) : null; cb.changed(true); return; }
+    const uv = unitVol(prod(t.product_id));
+    if (el.dataset.ivd === 'vol') { const m3 = cv(el.value, 'volume'); d.qty = m3 === null || !uv ? null : m3 / uv; } else d.qty = el.value === '' ? null : Number(el.value);
+    refreshDist(i);
+    cb.changed(false);
+  }); });
+  $$('[data-ivdadd]', body).forEach((b) => { b.onclick = () => {
+    const t = iv.tx[Number(b.dataset.ivdadd)];
+    const used = new Set(t.dist.map((d) => Number(d.pit_id)));
+    const next = tanksIn(t.system).find((x) => !used.has(x.id) && x.status !== 'Out of service');
+    const left = (Number(t.qty) || 0) - putQ(t);
+    t.dist.push({ pit_id: next ? next.id : null, qty: left > 1e-9 ? left : null });
+    cb.changed(true);
+  }; });
+  $$('[data-ivdrm]', body).forEach((b) => { b.onclick = () => { const [i, j] = b.dataset.ivdrm.split(':').map(Number); iv.tx[i].dist.splice(j, 1); cb.changed(true); }; });
+  $$('[data-ivsplit]', body).forEach((b) => { b.onclick = () => {
+    const [how, ix] = b.dataset.ivsplit.split(':'); const t = iv.tx[Number(ix)];
+    const list = tanksIn(t.system).filter((x) => x.status !== 'Out of service');
+    if (!list.length) { toast(`No ${t.system} tanks in service on this report.`, true); return; }
+    if (!(Number(t.qty) > 0)) { toast('Enter the quantity used first.', true); return; }
+    const w = list.map((x) => (how === 'vol' ? Math.max(0, Number(x.opening_m3) || 0) : 1));
+    const W = w.reduce((a, v) => a + v, 0);
+    const share = W > 0 ? w.map((v) => v / W) : list.map(() => 1 / list.length);
+    if (how === 'vol' && !(W > 0)) toast('The tanks are empty at the start of the day: split evenly.');
+    // The last tank takes what is left, so the parts add up to the quantity exactly.
+    let put = 0;
+    t.dist = list.map((x, k) => { const q = k === list.length - 1 ? Number(t.qty) - put : +(Number(t.qty) * share[k]).toFixed(9); put += q; return { pit_id: x.id, qty: q }; });
+    cb.changed(true);
+  }; });
+  void stockOf; void fq; void money; void pitSel;
 }
 
 // Calculated cells, the figures, the stock table and the volume by pit, without redrawing the inputs.
@@ -1105,12 +1218,20 @@ function fluidsTab(body, fl, cb) {
     const msg = Math.abs(left) < 1e-6 ? (tot > 0 ? 'all distributed' : '') : left > 0 ? `${vol(left, 3)} still to distribute` : `${vol(-left, 3)} too much`;
     return `<span class="fl-dist-sum ${cls}">Distributed ${esc(vol(s, 3) || '0')} of ${esc(vol(tot, 3) || '0')}${msg ? ` · ${esc(msg)}` : ''}</span>`;
   };
+  // The receipt goes into the Active or the Reserve system first; its tanks are those of that system on this report.
+  const sysOf = (t) => {
+    if (t.system === 'active' || t.system === 'reserve') return t.system;
+    const k = (t.dist || []).map((d) => d.to_loc).find((x) => x && x !== 'hole');
+    t.system = k ? roleOf(k) : 'active';
+    return t.system;
+  };
   const tankSel = (i, j, cur) => {
-    const list = locs.filter((l) => l.kind === 'pit' || (l.kind === 'hole' && !auto));
+    const sys = sysOf(fl.tx[i]);
+    const list = locs.filter((l) => (l.kind === 'pit' && (roleOf(l.key) === sys || l.key === cur)) || (l.kind === 'hole' && !auto && cur === 'hole'));
     const opt = (l) => `<option value="${esc(l.key)}" ${cur === l.key ? 'selected' : ''} ${l.status === 'Out of service' && cur !== l.key ? 'disabled' : ''}>${esc(l.name)}${l.code && l.kind !== 'hole' ? ` · ${esc(l.code)}` : ''}${l.pit_type ? ` (${esc(l.pit_type)})` : ''}${l.status === 'Out of service' ? ' – out of service' : ''}</option>`;
     const grp = (label, xs) => (xs.length ? `<optgroup label="${esc(label)}">${xs.map(opt).join('')}</optgroup>` : '');
     const pitsOf = (r) => list.filter((l) => l.kind === 'pit' && roleOf(l.key) === r);
-    return `<select data-dk="to_loc" data-dx="${i}" data-dj="${j}" ${ro ? 'disabled' : ''}><option value="">Tank…</option>${grp('Active system', pitsOf('active'))}${grp('Reserve', pitsOf('reserve'))}${grp('Hole', list.filter((l) => l.kind === 'hole'))}</select>`;
+    return `<select data-dk="to_loc" data-dx="${i}" data-dj="${j}" ${ro ? 'disabled' : ''}><option value="">${list.length ? 'Tank…' : `No ${sys} tanks`}</option>${grp('Active system', pitsOf('active'))}${grp('Reserve system', pitsOf('reserve'))}${grp('Hole', list.filter((l) => l.kind === 'hole'))}</select>`;
   };
   const roleSel = (k) => {
     if (!k || k === 'hole') return '<span class="muted small">–</span>';
@@ -1137,11 +1258,14 @@ function fluidsTab(body, fl, cb) {
   };
   const distRow = (t, i) => {
     if (!Array.isArray(t.dist)) t.dist = [{ to_loc: t.to_loc || null, volume_m3: t.volume_m3 ?? null }];
-    return `<tr class="fl-dist" data-fx="${i}"><td></td><td colspan="7"><div class="fl-dist-box"><span class="fl-dist-h">Distribute into tanks</span>
+    const sys = sysOf(t);
+    return `<tr class="fl-dist" data-fx="${i}"><td></td><td colspan="7"><div class="fl-dist-box"><span class="fl-dist-h">Receive into</span>
+      <select data-rsys="${i}" class="fl-role ${sys}" ${ro ? 'disabled' : ''} title="The whole mud goes into the Active or the Reserve system, then into tanks of that system">${[['active', 'Active system'], ['reserve', 'Reserve system']].map(([v, l]) => `<option value="${v}" ${sys === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <span class="fl-dist-h">and distribute into its tanks</span>
       <table class="compact fl-dist-t"><thead><tr><th>Tank</th><th class="num">${uh('Volume', 'volume')}</th><th>Tank status</th><th></th></tr></thead><tbody>
       ${t.dist.map((d, j) => `<tr><td>${tankSel(i, j, d.to_loc)}</td><td class="num"><span class="qty"><input data-dk="volume_m3" data-dx="${i}" data-dj="${j}" type="number" step="any" min="0" value="${esc(dn(d.volume_m3, 'volume'))}" ${ro ? 'readonly' : ''} placeholder="0"><span class="u">${esc(ul('volume'))}</span></span></td>
         <td>${roleSel(d.to_loc)}</td><td>${ro || t.dist.length < 2 ? '' : `<button class="x" data-drm="${i}:${j}" title="Remove this tank">×</button>`}</td></tr>`).join('')}</tbody></table>
-      <div class="fl-dist-foot">${ro ? '' : `<button class="btn sm" data-dadd="${i}" type="button">+ Tank</button>`}<span data-dsum="${i}">${distState(t)}</span></div></div></td><td></td></tr>`;
+      <div class="fl-dist-foot">${ro ? '' : `<button class="btn sm" data-dadd="${i}" type="button">+ Tank</button><button class="btn sm" data-dsplit="even:${i}" type="button" title="The same volume into every ${sys} tank in service">Split evenly</button><button class="btn sm" data-dsplit="vol:${i}" type="button" title="Into every ${sys} tank in service, in proportion to its volume at the start of the day">Split by tank volume</button>`}<span data-dsum="${i}">${distState(t)}</span></div></div></td><td></td></tr>`;
   };
   const secIn = (i, t) => `<td>${secLinkSel('data-fk', 'data-fx', i, t.section_id, fl, ro)}</td>`;
   const head = {
@@ -1203,7 +1327,7 @@ function fluidsTab(body, fl, cb) {
       <li>Hole volume = hole capacity − pipe displacement (= annular volume + drill string capacity + below the bit), from 1.0 Well information (MD), 2.0 Cased hole, 3.0 Open hole (with washout) and 5.0 Drill string. The change in hole volume and the hole losses are taken from the pit chosen to fill the hole.</li>
       <li>Whole mud received: fluid and unit price from the fluid master (Well management → OBM Master, assigned to the well); cost = volume ÷ price unit × unit price, part of the daily cost. Fluid stock = whole mud on location not yet in the active system: opening + received − used (into the active pits or the hole) − backload − lost.</li>
       <li>Active system = Active and Suction pits; circulating volume = active system + hole.</li>
-      <li>Receipt: enter the volume received, then distribute it into one or more tanks; the volumes in the tanks must add up to the volume received. A tank out of service cannot receive fluid.</li>
+      <li>Receipt: enter the volume received, choose whether it goes into the Active system or the Reserve system, then distribute it over the tanks or pits of that system (type each volume, or use Split evenly / Split by tank volume); the volumes in the tanks must add up to the volume received. A tank out of service cannot receive fluid. The products of the received mud go into each tank with its share, so the concentrations follow.</li>
       <li>Tank status: every tank is Active (circulated with the active system) or Reserve. It starts from the pit type of the Well configuration (Active and Suction pits are Active, every other type Reserve) and can be changed on a receipt; the change holds from this report on, until another report changes it. A tank put into the Active system mixes into it (15.0 Product concentration).</li>
       <li>Interval / section: the hole section a line is for, used by the RECAP; "Report section" follows the hole section of the report. A transfer out with a fluid keeps its unit rate: the backload value is shown on the line and in the RECAP (monthly fluid transactions), without crediting the daily cost.</li>
     </ul>`;
@@ -1241,7 +1365,10 @@ function fluidsTab(body, fl, cb) {
       // One tank to start with: the first tank of the last receipt.
       const k0 = last && Array.isArray(last.dist) && last.dist[0] ? last.dist[0].to_loc : null;
       delete t.to_loc; delete t.from_loc;
-      t.dist = [{ to_loc: k0 && locs.some((l) => l.key === k0 && l.status !== 'Out of service') ? k0 : null, volume_m3: null }];
+      t.system = last ? sysOf(last) : 'active';
+      const one = inSysF(t.system);
+      const k = k0 && locs.some((l) => l.key === k0 && l.status !== 'Out of service' && roleOf(l.key) === t.system) ? k0 : one.length === 1 ? one[0].key : null;
+      t.dist = [{ to_loc: k, volume_m3: null }];
     }
     if (sub === 'loss' && !last) { t.sub_type = 'Shakers / hydroclones'; t.from_loc = (locs.find((l) => l.system === 'active') || {}).key || null; }
     fl.tx.push(t);
@@ -1277,8 +1404,32 @@ function fluidsTab(body, fl, cb) {
   $$('[data-dadd]', body).forEach((b) => { b.onclick = () => {
     const t = fl.tx[Number(b.dataset.dadd)]; const left = distLeft(t);
     const used = new Set(t.dist.map((d) => d.to_loc));
-    const next = locs.find((l) => l.kind === 'pit' && !used.has(l.key) && l.status !== 'Out of service' && roleOf(l.key) === roleOf(t.dist[t.dist.length - 1] ? t.dist[t.dist.length - 1].to_loc : null));
+    const next = locs.find((l) => l.kind === 'pit' && !used.has(l.key) && l.status !== 'Out of service' && roleOf(l.key) === sysOf(t));
     t.dist.push({ to_loc: next ? next.key : null, volume_m3: left > 1e-9 ? left : null });
+    cb.changed(true);
+  }; });
+  // System of a receipt: tanks of the other system are taken off; a system with one tank in service takes it all.
+  const inSysF = (sys) => locs.filter((l) => l.kind === 'pit' && roleOf(l.key) === sys && l.status !== 'Out of service');
+  $$('[data-rsys]', body).forEach((el) => { el.addEventListener('change', () => {
+    const t = fl.tx[Number(el.dataset.rsys)];
+    t.system = el.value;
+    t.dist = (t.dist || []).filter((d) => d.to_loc && d.to_loc !== 'hole' && roleOf(d.to_loc) === t.system);
+    const list = inSysF(t.system);
+    if (!t.dist.length) t.dist = [{ to_loc: list.length === 1 ? list[0].key : null, volume_m3: t.volume_m3 ?? null }];
+    if (t.dist.length === 1) t.dist[0].volume_m3 = t.volume_m3 ?? null;
+    cb.changed(true);
+  }); });
+  $$('[data-dsplit]', body).forEach((b) => { b.onclick = () => {
+    const [how, ix] = b.dataset.dsplit.split(':'); const t = fl.tx[Number(ix)];
+    const list = inSysF(sysOf(t));
+    if (!list.length) { toast(`No ${t.system} tanks in service on this report.`, true); return; }
+    if (!(Number(t.volume_m3) > 0)) { toast('Enter the volume received first.', true); return; }
+    const w = list.map((l) => (how === 'vol' ? Math.max(0, Number(l.opening_m3) || 0) : 1));
+    const W = w.reduce((a, v) => a + v, 0);
+    if (how === 'vol' && !(W > 0)) toast('The tanks are empty at the start of the day: split evenly.');
+    // The last tank takes what is left, so the parts add up to the volume received exactly.
+    let put = 0;
+    t.dist = list.map((l, k) => { const v = k === list.length - 1 ? Number(t.volume_m3) - put : +(Number(t.volume_m3) * (W > 0 ? w[k] / W : 1 / list.length)).toFixed(9); put += v; return { to_loc: l.key, volume_m3: v }; });
     cb.changed(true);
   }; });
   $$('[data-drm]', body).forEach((b) => { b.onclick = () => { const [i, j] = b.dataset.drm.split(':').map(Number); fl.tx[i].dist.splice(j, 1); cb.changed(true); }; });

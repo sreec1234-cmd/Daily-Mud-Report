@@ -7,9 +7,9 @@
 const fs = require('fs');
 const path = require('path');
 const initSqlJs = require('sql.js');
-const { migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, migrateV7, migrateV8, migrateV9, migrateV10, migrateV11, migrateV12, migrateV13, migrateV14, migrateV15, migrateV16, migrateV17, migrateV18, migrateV19 } = require('./stage1/core');
+const { migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, migrateV7, migrateV8, migrateV9, migrateV10, migrateV11, migrateV12, migrateV13, migrateV14, migrateV15, migrateV16, migrateV17, migrateV18, migrateV19, migrateV20 } = require('./stage1/core');
 
-const SCHEMA_VERSION = 19;
+const SCHEMA_VERSION = 20;
 // Whole mud received in 14.0 Fluid inventory is part of the daily cost.
 const { FLUID_COST_SQL } = require('./stage2/reportfluids');
 
@@ -445,6 +445,18 @@ class MudDatabase {
       } catch (err) {
         this.db.run('ROLLBACK');
         throw new Error(`Database upgrade to version 19 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 20) {
+      // 13.0 consumption into the Active or Reserve system, split over its tanks; well logos for the DMR header.
+      this.db.run('BEGIN');
+      try {
+        migrateV20(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 20 failed, nothing was changed: ${err.message}`);
       }
       this._migrated = true;
     }

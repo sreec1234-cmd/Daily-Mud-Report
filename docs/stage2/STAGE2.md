@@ -234,10 +234,31 @@ Click a component for its details. Views: full drill string, BHA only, component
 vertical scale, casing shoes and open hole drawn), dimension-wise (diameters to scale with dimension arrows),
 2D technical drawing (hatched section, centre line, title block). Export PNG or PDF (A4/A3).
 
+## Product consumption into the Active or Reserve system (13.0)
+
+A consumption in 13.0 goes into a system, not a pit: "Added to" is the Active system or the Reserve system. Under the
+line, the volume the product adds (quantity × volume per unit: the pack volume, or pack weight ÷ density) is shared over
+the tanks or pits of that system that are in service (the tank status of 14.0 at the end of the report): type the
+volume (or the quantity, when the product has no volume per unit) of each tank, or "Split evenly" / "Split by tank
+volume" (in proportion to the opening volume of each tank; the last tank takes the rest, so the parts add up exactly).
+The line shows the quantity and the share of each tank and "Distributed X of Y". A system with one tank in service
+takes the whole quantity; "+ Add consumption" starts with the system and tanks of the last line; changing the system
+drops the tanks of the other system.
+
+Validation (Validate & save) refuses a consumption with no system, tanks that do not add up to the quantity used (both
+ways), a tank of another well, the same tank twice and a negative part; a plain save keeps what is shared and the rest
+as a line with no tank (with a warning). Storage: one `report_inventory_tx` line per tank with the same group (`grp`)
+and system (`system`); stock, cost, RECAP, product usage and transaction history work line by line and the screen reads
+them back as one consumption. Concentrations follow: each tank gets its share of the product mass in 14.0 (volume
+added per pit) and 15.0 (the Active system is one mixed volume; each Reserve tank keeps its own concentration). Undoing
+one tank line makes the consumption smaller by that part; restoring it puts it back. The DMR treatment text names the
+system and the tanks ("Added 20 sack Lime to the reserve system (Reserve 1, Reserve 2)").
+
 ## Fluid receipt: distribution over tanks and tank status
 
-A receipt in 14.0 has no receiving tank of its own: enter the volume received, then distribute it into one or more
-tanks (tank, volume). One tank takes the whole volume as it is typed; "+ Tank" adds a tank with the volume still to
+A receipt in 14.0 goes into the Active system or the Reserve system ("Receive into … and distribute into its tanks"):
+enter the volume received, choose the system, then distribute it into one or more tanks of that system (tank, volume),
+or use "Split evenly" / "Split by tank volume". The system is read back from the first tank of the receipt. One tank takes the whole volume as it is typed; "+ Tank" adds a tank with the volume still to
 distribute; the line shows "Distributed X of Y". Validation refuses a receipt whose tanks do not add up to the volume
 received, a tank of another well and a tank out of service. Each tank becomes its own line in `report_fluid_tx` with
 the group (`grp`) and the volume received (`grp_total_m3`), so the pit volumes, fluid stock, cost, RECAP and
@@ -402,7 +423,16 @@ decimals of the format, in oilfield units (ft, in, bbl, ppg, psi, lb/100ft², °
   program, no internet needed). Workbooks that report a million formatted rows are read up to the last row with data.
 - `src/stage2/recap.js`: the RECAP figures and the Excel workbook (ExcelJS); window: `renderer/well/views-recap.js`.
 
-## Database (version 19)
+## Company and customer logos
+
+Well configuration has a "Logos" panel with two tabs, Company logo and Customer logo: upload a PNG or JPEG (up to
+2 MB), see it, replace or remove it. GENERATE DMR puts the company logo in the top left corner and the customer logo in
+the top right corner of the DMR page and of the inventory page, centred and scaled to fit with its proportions kept
+(`src/services/xlsxlogo.js`); without a customer logo the template's picture stays. Table `well_logos`
+(well, kind, file name, type, width, height, picture); `src/stage2/logos.js` (`getWellLogos`, `saveWellLogo`,
+`deleteWellLogo`).
+
+## Database (version 20)
 
 `casing_master`, `drillstring_master`, `bha` (well_id NULL = BHA Master; status Draft/Approved; source, source file,
 copied_from, import batch), `bha_components` (seq 1 = bit), `report_s2` (one row per report), `report_casing`,
@@ -423,21 +453,24 @@ cuttings density and the results as JSON) and the velocity, jet velocity, power 
 `roles_json` (tank status changes) on `report_fluid`, `grp` and `grp_total_m3` (receipt split over tanks) on
 `report_fluid_tx`, and `weighting` and `extra_json` (additional properties) on `report_mud`; version 18 adds cemented casing, the 3.1 fluids
 other than mud and the receipt concentrations; version 19 adds `report_dmr` (GENERATE DMR: project ID, treatment,
-comments, pump pressure, BHCT, engineering and services lines as JSON).
+comments, pump pressure, BHCT, engineering and services lines as JSON); version 20 adds `grp` and `system` (consumption
+into the Active or Reserve system, shared over its tanks) on `report_inventory_tx` and `well_logos` (company and
+customer logo of a well).
 
 ## API
 
 | Permission | Methods |
 |---|---|
-| read | `listCasingMaster`, `listDrillStringMaster`, `listBhas`, `getBha`, `getReportS2`, `validateReportS2`, `getReportMud`, `validateReportMud`, `getMudSpec`, `getReportPumps`, `validateReportPumps`, `getReportSolids`, `validateReportSolids`, `getReportInventory`, `validateReportInventory`, `getReportFluids`, `validateReportFluids`, `fluidTankLedger`, `concentrationReport`, `concentrationHistory`, `concentrationRig`, `transactionHistory`, `hydraulicsReport`, `validateReportHydraulics`, `recapReports`, `recapIntervalUsage`, `recapMonthlyProducts`, `recapMonthlyFluids`, `recapWorkbook`, `getDmr`, `generateDmr` |
-| edit | `saveCasingMaster`, `setCasingStatus`, `addApiCasingSizes`, `saveDrillStringMaster`, `setDrillStringStatus`, `saveBha`, `copyBha`, `deleteBha`, `saveReportS2`, `saveReportMud`, `saveReportPumps`, `saveReportSolids`, `saveReportInventory`, `saveReportFluids`, `saveConcConfig`, `undoTransaction`, `restoreTransaction`, `saveReportHydraulics`, `saveDmr` |
+| read | `listCasingMaster`, `listDrillStringMaster`, `listBhas`, `getBha`, `getReportS2`, `validateReportS2`, `getReportMud`, `validateReportMud`, `getMudSpec`, `getReportPumps`, `validateReportPumps`, `getReportSolids`, `validateReportSolids`, `getReportInventory`, `validateReportInventory`, `getReportFluids`, `validateReportFluids`, `fluidTankLedger`, `concentrationReport`, `concentrationHistory`, `concentrationRig`, `transactionHistory`, `hydraulicsReport`, `validateReportHydraulics`, `recapReports`, `recapIntervalUsage`, `recapMonthlyProducts`, `recapMonthlyFluids`, `recapWorkbook`, `getDmr`, `generateDmr`, `getWellLogos` |
+| edit | `saveCasingMaster`, `setCasingStatus`, `addApiCasingSizes`, `saveDrillStringMaster`, `setDrillStringStatus`, `saveBha`, `copyBha`, `deleteBha`, `saveReportS2`, `saveReportMud`, `saveReportPumps`, `saveReportSolids`, `saveReportInventory`, `saveReportFluids`, `saveConcConfig`, `undoTransaction`, `restoreTransaction`, `saveReportHydraulics`, `saveDmr`, `saveWellLogo`, `deleteWellLogo` |
 | approve | `approveBha` |
 
 Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well scoped).
 
 ## Tests
 
-- `npm test`: 114 tests pass: the DMR workbook checked cell by cell (header, volume balance, mud checks, products,
+- `npm test`: 119 tests pass: consumption into a system shared over its tanks (stock, cost, volume and mass per tank,
+  concentration, errors, undo), a receipt into the Reserve system and the DMR logos in `test/sysdist.test.js`; the DMR workbook checked cell by cell (header, volume balance, mud checks, products,
   costs, inventory page) in `test/dmr.test.js`, receipts distributed over tanks, tank status changes (volumes and concentration) and non-weighted mud, WBM salt and additional properties in `test/tankroles.test.js`, hydraulics worked by hand in `test/hydraulics.test.js`, transaction history, undo and restore in `test/txhistory.test.js`, product concentration in `test/concentration.test.js`, RECAP and the interval / section link in `test/recap.test.js`, hole volume and fluid inventory in `test/reportfluids.test.js`, product inventory in `test/reportinventory.test.js`, solids control and mud cleaner screens in `test/reportsolids.test.js`, mud pumps in `test/reportpumps.test.js`, hole sections and actual survey in `test/wellpath.test.js`, mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,
   design export, work string PDF, picture grid) in `test/bhaformats.test.js`; synthetic look-alike data only.
 - `node test/ui/stage2.js [screenshotDir]`: browser run of Casing Master with API sizes, Drill String Master entry

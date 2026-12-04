@@ -18,7 +18,7 @@
 // All volumes are stored in m3. The day's figures are kept in step in the volumes table (report list, dashboard).
 const { num, isBlank, str } = require('../stage1/core');
 const { sectionName } = require('./sections');
-const { addedBy } = require('./reportinventory');
+const { addedBy, expandInvTx } = require('./reportinventory');
 const { holeVolume, cementBehindCasing } = require('../services/holevolume');
 const { cleanConc } = require('./wellprofile');
 const { cleanRoles } = require('./tankroles');
@@ -321,7 +321,7 @@ const methods = {
       lines = this._all(`SELECT t.product_id, t.qty, t.pit_id FROM report_inventory_tx t JOIN reports r ON r.id = t.report_id LEFT JOIN report_fluid f ON f.report_id = r.id
         WHERE ${earlierSql()} AND t.tx_type = 'consumption' AND t.pit_id IS NOT NULL AND COALESCE(f.include_treatment, 1) = 1`, earlierArgs(report));
     } else if (Array.isArray(invTx)) {
-      lines = invTx.filter((t) => t.tx_type === 'consumption' && num(t.pit_id) && num(t.product_id) && num(t.qty) > 0).map((t) => ({ product_id: num(t.product_id), qty: num(t.qty), pit_id: num(t.pit_id) }));
+      lines = expandInvTx(invTx).filter((t) => t.tx_type === 'consumption' && num(t.pit_id) && num(t.product_id) && num(t.qty) > 0).map((t) => ({ product_id: num(t.product_id), qty: num(t.qty), pit_id: num(t.pit_id) }));
     } else {
       lines = this._all("SELECT product_id, qty, pit_id FROM report_inventory_tx WHERE report_id = ? AND tx_type = 'consumption' AND pit_id IS NOT NULL", [report.id]);
     }
