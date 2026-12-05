@@ -10,8 +10,27 @@ sections 2.1 to 2.9 and the drill string schematic. Database schema version **5*
 - **Casing Master**: one row per casing size, weight and grade (OD, weight, ID, wall, drift, grade, connection).
   "Add API 5CT standard sizes" adds 27 common sizes from 4-1/2" to 20": ID = OD − 2 × wall, drift = ID − 1/8" up to
   9-5/8", − 5/32" up to 13-3/8", − 3/16" above. Sizes can also be imported from Excel, or typed in.
+  The tubular database (below) adds 832 casing rows by size, weight and grade with collapse, burst (internal yield,
+  plain end), body yield, joint strength by connection (STC / LTC / BTC) and capacity.
 - **Drill String Master**: drill pipe, HWDP, collars, stabilisers, motors, MWD/LWD, jars, subs and so on, with OD,
-  ID, weight, tool joint OD/ID, length, connection. Import from Excel or type in.
+  ID, weight, tool joint OD/ID, length, capacity, displacement, connection, source. Import from Excel or type in.
+  Tabs: All, Tubulars (drill pipe, HWDP, drill collars), Downhole tools. A row without a category is a tubular when it
+  is drill pipe, HWDP or a drill collar, a downhole tool otherwise. Capacity (π/4·ID²) and displacement
+  (π/4·(OD²−ID²)) per length are worked out from the OD and ID when they are left blank (unit: bbl/ft or m³/m).
+
+**Tubular database and downhole tools** (`src/stage2/tubulars.js`, `src/stage2/tubulars-data.js`):
+- Tubular database, from "Tubular Database.xlsx": casing (834 rows of the sheet, 832 after two repeated rows), drill
+  pipe (31, `5" Drill pipe 19.5 lb/ft`), HWDP (7, `5" HWDP 49.3 lb/ft`) and drill collars (30, `8" Drill collar 2.8" ID`)
+  with OD, ID, weight, capacity and displacement as the sheet gives them (1 lb/ft = 1.488164 kg/m, 1 bbl/ft =
+  0.521612 m³/m). Pipe length 9.45 m (31 ft), collars 9.14 m (30 ft).
+- Standard downhole tools (68): mud motor, MWD, LWD, RSS, drilling jar, jar accelerator, near-bit and string
+  stabilizer, roller reamer, under-reamer, shock sub, float sub, bit sub, circulating sub, crossover, NMDC and pony
+  collar in 4-3/4" (ID 2-1/4", NC38), 6-3/4" (2-13/16", NC50), 8" (2-13/16", 6-5/8" REG) and 9-1/2" (3", 7-5/8" REG);
+  weight of a steel tube of that OD and ID, typical lengths. These are typical values marked so in the notes: the
+  vendor's data sheet replaces them.
+- Both are loaded when the database is upgraded to version 22. "Load tubular database" (Drill String Master and
+  Casing Master) and "Load standard downhole tools" load them again: a row that is there keeps its values and only
+  its empty fields are filled.
 - **BHA Master and well BHAs**: the BHAs of the selected well, the BHA Master (saved BHAs any well can copy), other
   wells' BHAs with "Copy to this well", and the import history (undo, delete line).
   - **Import BHA (Excel / PDF / picture)**: the tally can be bottom-up (bit first) or top-down (drill pipe first); the
@@ -451,7 +470,7 @@ the top right corner of the DMR page and of the inventory page, centred and scal
 (well, kind, file name, type, width, height, picture); `src/stage2/logos.js` (`getWellLogos`, `saveWellLogo`,
 `deleteWellLogo`).
 
-## Database (version 21)
+## Database (version 22)
 
 `casing_master`, `drillstring_master`, `bha` (well_id NULL = BHA Master; status Draft/Approved; source, source file,
 copied_from, import batch), `bha_components` (seq 1 = bit), `report_s2` (one row per report), `report_casing`,
@@ -474,7 +493,10 @@ cuttings density and the results as JSON) and the velocity, jet velocity, power 
 other than mud and the receipt concentrations; version 19 adds `report_dmr` (GENERATE DMR: project ID, treatment,
 comments, pump pressure, BHCT, engineering and services lines as JSON); version 20 adds `grp` and `system` (consumption
 into the Active or Reserve system, shared over its tanks) on `report_inventory_tx` and `well_logos` (company and
-customer logo of a well); version 21 adds `equal_json` (equalized tanks) on `report_fluid`.
+customer logo of a well); version 21 adds `equal_json` (equalized tanks) on `report_fluid`; version 22 adds `category`, `capacity_m3m`,
+`displacement_m3m`, `source` on `drillstring_master` and `collapse_kpa`, `burst_kpa`, `body_yield_kn`, `joint_json`,
+`capacity_m3m`, `displacement_m3m` on `casing_master`, the unit quantity `pipe_capacity`, and loads the tubular database
+and the standard downhole tools.
 
 ## API
 
@@ -488,7 +510,8 @@ Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well 
 
 ## Tests
 
-- `npm test`: 121 tests pass: equalized tanks (one tank, levelled and mixed, carried to the next report, unequalized
+- `npm test`: 124 tests pass: the tubular database and downhole tools (loaded, conversions, loading again keeps
+  own values) in `test/tubulars.test.js`; equalized tanks (one tank, levelled and mixed, carried to the next report, unequalized
   with each share, the checks) and the tank capacity on a receipt in `test/equalize.test.js`; consumption into a system shared over its tanks (stock, cost, volume and mass per tank,
   concentration, errors, undo), a receipt into the Reserve system and the DMR logos in `test/sysdist.test.js`; the DMR workbook checked cell by cell (header, volume balance, mud checks, products,
   costs, inventory page) in `test/dmr.test.js`, receipts distributed over tanks, tank status changes (volumes and concentration) and non-weighted mud, WBM salt and additional properties in `test/tankroles.test.js`, hydraulics worked by hand in `test/hydraulics.test.js`, transaction history, undo and restore in `test/txhistory.test.js`, product concentration in `test/concentration.test.js`, RECAP and the interval / section link in `test/recap.test.js`, hole volume and fluid inventory in `test/reportfluids.test.js`, product inventory in `test/reportinventory.test.js`, solids control and mud cleaner screens in `test/reportsolids.test.js`, mud pumps in `test/reportpumps.test.js`, hole sections and actual survey in `test/wellpath.test.js`, mud properties in `test/mud.test.js`, Stage 2 in `test/stage2.test.js`, BHA layouts (rig worksheet, joint-by-joint, directional,

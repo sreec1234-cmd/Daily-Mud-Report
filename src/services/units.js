@@ -62,6 +62,8 @@
     velocity: { label: 'Velocity (annular, pipe)', canonical: 'm/min', units: { 'ft/min': FT, 'm/min': 1, 'm/s': 60 } },
     jet_velocity: { label: 'Jet velocity', canonical: 'm/s', units: { 'ft/s': FT, 'm/s': 1 } },
     power: { label: 'Hydraulic power', canonical: 'kW', units: { hp: 0.745699872, kW: 1 } },
+    // Pipe capacity and displacement per length: 1 bbl/ft = 0.158987294928 m³ / 0.3048 m = 0.521612 m³/m.
+    pipe_capacity: { label: 'Pipe capacity / displacement', canonical: 'm3/m', units: { 'bbl/ft': BBL / FT, 'm3/m': 1, 'L/m': 0.001 } },
     power_density: { label: 'Power per bit area (HSI)', canonical: 'kW/cm2', units: { 'hp/in2': 0.745699872 / 6.4516, 'kW/cm2': 1 } },
   };
 
@@ -70,7 +72,7 @@
     'kg/m3': 'kg/m³', m3: 'm³', 'm3/min': 'm³/min', 'm3/hr': 'm³/hr', degC: '°C', degF: '°F', 'mPa.s': 'mPa·s',
     'lb/100ft2': 'lb/100ft²', 'deg/100ft': '°/100ft', 'deg/30m': '°/30m', 'deg/10m': '°/10m', deg: '°',
     'm3/stk': 'm³/stk', um: 'µm', 'g/cc': 'g/cm³', in2: 'in²', mm2: 'mm²',
-    '1/32in': '1/32 in', 'lb.s^n/100ft2': 'lb·sⁿ/100ft²', 'Pa.s^n': 'Pa·sⁿ', 'dyne.s^n/cm2': 'dyne·sⁿ/cm²', 'hp/in2': 'hp/in²', 'kW/cm2': 'kW/cm²',
+    '1/32in': '1/32 in', 'lb.s^n/100ft2': 'lb·sⁿ/100ft²', 'Pa.s^n': 'Pa·sⁿ', 'dyne.s^n/cm2': 'dyne·sⁿ/cm²', 'hp/in2': 'hp/in²', 'kW/cm2': 'kW/cm²', 'm3/m': 'm³/m',
   };
 
   const PROFILES = {
@@ -81,7 +83,7 @@
       concentration_ion: 'mg/L', voltage: 'V', percent: '%', screen_opening: 'um', funnel_viscosity: 's/qt',
       force: 'klb', linear_weight: 'lb/ft', rotary_speed: 'rpm', area: 'in2', time_hours: 'hr',
       cake_thickness: '1/32in', titration: 'mL', consistency: 'lb.s^n/100ft2',
-      velocity: 'ft/min', jet_velocity: 'ft/s', power: 'hp', power_density: 'hp/in2',
+      velocity: 'ft/min', jet_velocity: 'ft/s', power: 'hp', power_density: 'hp/in2', pipe_capacity: 'bbl/ft',
     },
     si: {
       depth: 'm', length: 'mm', dimension: 'm', hole_size: 'mm', mud_weight: 'kg/m3', density: 'kg/m3', flow_rate: 'm3/hr',
@@ -90,7 +92,7 @@
       concentration_ion: 'mg/L', voltage: 'V', percent: '%', screen_opening: 'um', funnel_viscosity: 's/qt',
       force: 'kN', linear_weight: 'kg/m', rotary_speed: 'rpm', area: 'mm2', time_hours: 'hr',
       cake_thickness: 'mm', titration: 'mL', consistency: 'Pa.s^n',
-      velocity: 'm/min', jet_velocity: 'm/s', power: 'kW', power_density: 'kW/cm2',
+      velocity: 'm/min', jet_velocity: 'm/s', power: 'kW', power_density: 'kW/cm2', pipe_capacity: 'm3/m',
     },
   };
 
@@ -168,7 +170,7 @@
   const DECIMALS = {
     ft: 1, m: 2, in: 3, mm: 1, ppg: 2, pcf: 1, sg: 3, 'kg/m3': 0, 'g/cc': 3, gpm: 0, 'bbl/min': 2, 'm3/hr': 2, 'm3/min': 3,
     psi: 0, kPa: 0, bar: 1, degF: 0, degC: 1, bbl: 1, m3: 2, cP: 0, Pa: 1, 'lb/100ft2': 0, ppb: 2, 'deg/100ft': 2, 'deg/30m': 2,
-    deg: 2, 'bbl/stk': 4, 'm3/stk': 5, 'gal/stk': 3, 'L/stk': 2, '1/32in': 0, 'Pa.s^n': 3, 'lb.s^n/100ft2': 3, 'dyne.s^n/cm2': 2, mL: 1,
+    deg: 2, 'bbl/stk': 4, 'm3/stk': 5, 'gal/stk': 3, 'L/stk': 2, '1/32in': 0, 'Pa.s^n': 3, 'lb.s^n/100ft2': 3, 'dyne.s^n/cm2': 2, mL: 1, 'bbl/ft': 5, 'm3/m': 5, 'L/m': 2,
   };
 
   function format(value, quantity, unit, decimals) {

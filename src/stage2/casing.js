@@ -48,7 +48,8 @@ const methods = {
       const clash = this._get("SELECT id FROM casing_master WHERE description = ? AND COALESCE(grade,'') = ? AND id IS NOT ?", [String(v.description).trim(), str(v.grade) || '', v.id || null]);
       if (clash) throw new Error(`${v.description}${v.grade ? ` ${v.grade}` : ''} is already in the Casing Master.`);
       if (v.id) this._checkVersion('casing_master', v.id, v.row_version);
-      return this._writeCasing(v.id || null, { ...v, source: v.source || 'manual' }, null).id;
+      const kept = v.id ? this._scalar('SELECT source FROM casing_master WHERE id = ?', [v.id]) : null;
+      return this._writeCasing(v.id || null, { ...v, source: v.source || kept || 'manual' }, null).id;
     });
   },
   setCasingStatus(id, status) {

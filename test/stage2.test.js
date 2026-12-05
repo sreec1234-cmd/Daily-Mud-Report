@@ -63,7 +63,7 @@ test('casing master: API sizes with ID and drift, Excel import, search', async (
   const added = db.addApiCasingSizes();
   assert.equal(added, 27);
   assert.equal(db.addApiCasingSizes(), 0, 'not added twice');
-  const c = db.listCasingMaster({ search: '9-5/8" 47' })[0];
+  const c = db.listCasingMaster({ search: '9-5/8" 47' }).find((x) => x.source === 'API 5CT');
   near(c.od_mm, 9.625 * IN, 1e-9); near(c.id_mm, (9.625 - 2 * 0.472) * IN, 1e-9); near(c.drift_mm, (8.681 - 0.125) * IN, 1e-9);
   near(c.weight_kgm, 47 * 1.4881639435695537, 1e-9);
   const bytes = await book((wb) => {
@@ -251,7 +251,7 @@ test('report Stage 2: casing, open hole, bit, time and parameters saved, calcula
 
 test('a version 4 database upgrades to version 5 with the SI profile given the new units', async () => {
   const db = await adminDb();
-  assert.equal(db._scalar('PRAGMA user_version'), 21);
+  assert.equal(db._scalar('PRAGMA user_version'), 22);
   const si = db._scalar("SELECT id FROM unit_profiles WHERE kind = 'si'");
   const items = db._profileItems(si);
   assert.deepEqual([items.force, items.linear_weight, items.area], ['kN', 'kg/m', 'mm2']);

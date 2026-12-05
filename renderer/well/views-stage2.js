@@ -18,14 +18,18 @@ const DS_FIELDS = () => [
   { k: 'od_mm', label: 'OD', type: 'number', q: 'length' }, { k: 'id_mm', label: 'ID', type: 'number', q: 'length' },
   { k: 'weight_kgm', label: 'Weight', type: 'number', q: 'linear_weight' }, { k: 'tj_od_mm', label: 'Tool joint OD', type: 'number', q: 'length' },
   { k: 'tj_id_mm', label: 'Tool joint ID', type: 'number', q: 'length' }, { k: 'length_m', label: 'Component length', type: 'number', q: 'depth' },
-  { k: 'connection', label: 'Connection' }, { k: 'manufacturer', label: 'Manufacturer' }, { k: 'notes', label: 'Notes', cls: 'full' },
+  { k: 'connection', label: 'Connection' }, { k: 'manufacturer', label: 'Manufacturer' },
+  { k: 'category', label: 'Category', type: 'select', options: ['Tubular', 'Downhole tool'] },
+  { k: 'capacity_m3m', label: 'Capacity (blank: from ID)', type: 'number', q: 'pipe_capacity' }, { k: 'displacement_m3m', label: 'Displacement (blank: from OD, ID)', type: 'number', q: 'pipe_capacity' },
+  { k: 'notes', label: 'Notes', cls: 'full' },
 ];
 
 async function masterScreen(cfg, o = {}) {
   await loadUnits(S1.wellId);
   const tab = o.tab || 'list';
   const reopen = (x = {}) => window.S1VIEWS[cfg.view]({ ...o, ...x });
-  const list = await call(cfg.list, { search: o.search || '', type: o.type || '', includeInactive: !!o.inactive });
+  const cat = cfg.categories ? (o.category ?? cfg.categories[0][0]) : '';
+  const list = await call(cfg.list, { search: o.search || '', type: o.type || '', category: cat, includeInactive: !!o.inactive });
   main.innerHTML = `<div class="page-head"><div><div class="crumb">Stage 2 · Master data</div><h1>${esc(cfg.title)}</h1></div><span class="spacer"></span>
       <button class="btn" id="tpl">Download template</button>${can('edit') ? `${cfg.extraButtons || ''}<button class="btn" id="imp">Import from Excel</button><button class="btn primary" id="newM">+ ${esc(cfg.newLabel)}</button>` : ''}</div>
     <div class="toolbar"><div class="tabs" style="margin:0;border:0"><button data-tab="list" class="${tab === 'list' ? 'on' : ''}">${esc(cfg.title)}</button><button data-tab="hist" class="${tab === 'hist' ? 'on' : ''}">Import history</button></div></div>
@@ -42,16 +46,17 @@ async function masterScreen(cfg, o = {}) {
   if (cfg.bindExtra) cfg.bindExtra(reopen);
   const body = $('#tabBody');
   if (tab === 'hist') { body.style.padding = '12px'; body.innerHTML = await importHistoryHtml(cfg.module, null); bindImportHistory(body, cfg.module, () => reopen()); return; }
-  body.innerHTML = `<div class="toolbar" style="padding:10px 12px 0"><input id="mq" placeholder="${esc(cfg.searchHint)}" value="${esc(o.search || '')}" style="max-width:300px">
+  body.innerHTML = `${cfg.categories ? `<div class="toolbar" style="padding:10px 12px 0"><div class="seg" id="mcat">${cfg.categories.map(([v, l]) => `<button type="button" data-cat="${esc(v)}" class="btn sm ${v === cat ? 'primary' : ''}">${esc(l)}</button>`).join('')}</div>${cfg.note ? `<span class="muted small">${cfg.note(cat)}</span>` : ''}</div>` : ''}<div class="toolbar" style="padding:10px 12px 0"><input id="mq" placeholder="${esc(cfg.searchHint)}" value="${esc(o.search || '')}" style="max-width:300px">
       ${cfg.typeFilter ? `<select id="mt" style="width:auto">${opt(BHA.TYPES, o.type || '', { blankLabel: 'All types' })}</select>` : ''}
       <label style="display:flex;gap:6px;align-items:center;font-size:12.5px"><input type="checkbox" id="minc" style="width:auto" ${o.inactive ? 'checked' : ''}> Show inactive</label>
       <span class="spacer"></span><span class="muted">${list.length} shown</span></div>
     <div class="scroll" style="max-height:640px;border:0;margin-top:8px">${dataTable(cfg.columns(), list, {
-    empty: cfg.empty, cls: 'data compact', rowAttr: (r) => `class="clickable ${r.status === 'Inactive' ? 'inactive' : ''}" data-row="${r.id}"`,
+    empty: typeof cfg.empty === 'function' ? cfg.empty(cat) : cfg.empty, cls: 'data compact', rowAttr: (r) => `class="clickable ${r.status === 'Inactive' ? 'inactive' : ''}" data-row="${r.id}"`,
     tools: can('edit') ? (r) => `<button class="btn sm" data-st="${r.id}">${r.status === 'Active' ? 'Deactivate' : 'Activate'}</button>` : null })}</div>`;
   let t;
   $('#mq').oninput = () => { clearTimeout(t); t = setTimeout(async () => { await reopen({ search: $('#mq').value }); const q = $('#mq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }, 300); };
   if ($('#mt')) $('#mt').onchange = () => reopen({ type: $('#mt').value });
+  $$('[data-cat]', body).forEach((b) => { b.onclick = () => reopen({ category: b.dataset.cat, type: '' }); });
   $('#minc').onchange = () => reopen({ inactive: $('#minc').checked });
   $$('[data-st]', body).forEach((b) => { b.onclick = async (ev) => { ev.stopPropagation(); const r = list.find((x) => x.id === Number(b.dataset.st)); await call(cfg.status, r.id, r.status === 'Active' ? 'Inactive' : 'Active'); reopen(); }; });
   $$('tr[data-row]', body).forEach((tr) => tr.addEventListener('click', (ev) => { if (ev.target.closest('button') || !can('edit')) return; edit(list.find((x) => x.id === Number(tr.dataset.row))); }));
@@ -60,24 +65,61 @@ async function masterScreen(cfg, o = {}) {
 s1view('s2-casing', (o) => masterScreen({
   view: 's2-casing', title: 'Casing Master', newLabel: 'New casing', module: 'casing', list: 'listCasingMaster', save: 'saveCasingMaster', status: 'setCasingStatus',
   searchHint: 'Search size, weight, grade, connection', fields: () => CASING_FIELDS, empty: 'No casing yet. Import your casing list, add casing by hand, or add the API 5CT standard sizes.',
-  extraButtons: '<button class="btn" id="api">Add API 5CT standard sizes</button>',
-  bindExtra: (reopen) => { if ($('#api')) $('#api').onclick = async () => { const n = await call('addApiCasingSizes'); toast(n ? `${n} API casing sizes added` : 'All API sizes are already in the list'); reopen(); }; },
+  extraButtons: '<button class="btn" id="tubdb" title="Casing with collapse, burst and joint strength from the tubular database">Load tubular database</button><button class="btn" id="api">Add API 5CT standard sizes</button>',
+  bindExtra: (reopen) => {
+    if ($('#api')) $('#api').onclick = async () => { const n = await call('addApiCasingSizes'); toast(n ? `${n} API casing sizes added` : 'All API sizes are already in the list'); reopen(); };
+    if ($('#tubdb')) $('#tubdb').onclick = () => loadTubulars(reopen);
+  },
   columns: () => [
     { k: 'description', label: 'Description', fmt: (r) => `<b>${esc(r.description)}</b>` }, { k: 'od_mm', label: 'OD', q: 'length', d: 3 },
     { k: 'weight_kgm', label: 'Weight', q: 'linear_weight', d: 1 }, { k: 'id_mm', label: 'ID', q: 'length', d: 3 }, { k: 'wall_mm', label: 'Wall', q: 'length', d: 3 },
-    { k: 'drift_mm', label: 'Drift', q: 'length', d: 3 }, { k: 'grade', label: 'Grade' }, { k: 'connection', label: 'Connection' }, { k: 'source', label: 'Source' },
-    { k: 'used', label: 'Used', num: true }, { k: 'status', label: 'Status', fmt: (r) => pill(r.status) },
+    { k: 'drift_mm', label: 'Drift', q: 'length', d: 3 }, { k: 'grade', label: 'Grade' }, { k: 'collapse_kpa', label: 'Collapse', q: 'pressure', d: 0 }, { k: 'burst_kpa', label: 'Burst', q: 'pressure', d: 0 },
+    { k: 'body_yield_kn', label: 'Body yield', q: 'force', d: 0 }, { k: 'joint', label: 'Joint strength', fmt: (r) => jointText(r) }, { k: 'capacity_m3m', label: 'Capacity', q: 'pipe_capacity' },
+    { k: 'connection', label: 'Connection' }, { k: 'source', label: 'Source' }, { k: 'used', label: 'Used', num: true }, { k: 'status', label: 'Status', fmt: (r) => pill(r.status) },
   ],
 }, o), 's2-casing');
 
+// Casing joint strength by connection (src/stage2/tubulars.js keeps it as JSON in kN).
+function jointText(r) {
+  if (!r.joint_json) return '';
+  let j; try { j = JSON.parse(r.joint_json); } catch { return ''; }
+  return esc(Object.entries(j.joint_strength_kn || {}).map(([c, v]) => `${c} ${dv(v, 'force', 0)}`).join(' · '));
+}
+// Loads the tubular database (casing, drill pipe, HWDP, drill collars) into the masters; rows already there keep their values.
+async function loadTubulars(reopen) {
+  const info = await call('tubularDatabaseInfo');
+  if (!window.confirm(`Load the tubular database?\n\n${info.casing} casing rows (with collapse, burst, body yield and joint strength) go into the Casing Master; ${info.drill_pipe} drill pipe, ${info.hwdp} HWDP and ${info.drill_collars} drill collar sizes go into the Drill String Master.\n\nRows already in the lists keep their values; only empty fields are filled.`)) return;
+  const r = await call('loadTubularDatabase');
+  toast(`Tubular database: ${r.casing_added} casing and ${r.pipe_added} pipe / collar rows added${r.casing_filled + r.pipe_filled ? `, ${r.casing_filled + r.pipe_filled} completed` : ''}`);
+  reopen();
+}
+
 s1view('s2-drillstring', (o) => masterScreen({
   view: 's2-drillstring', title: 'Drill String Master', newLabel: 'New component', module: 'drillstring', list: 'listDrillStringMaster', save: 'saveDrillStringMaster', status: 'setDrillStringStatus',
-  searchHint: 'Search description, type, maker, connection', fields: DS_FIELDS, typeFilter: true, empty: 'No components yet. Import your drill string list or add components by hand.',
+  searchHint: 'Search description, type, maker, connection', fields: DS_FIELDS, typeFilter: true,
+  categories: [['', 'All'], ['Tubular', 'Tubulars (drill pipe, HWDP, drill collars)'], ['Downhole tool', 'Downhole tools']],
+  note: (cat) => (cat === 'Downhole tool' ? 'Standard tools with typical ID, length and connection: open a tool to put in your vendor\'s figures.'
+    : cat === 'Tubular' ? 'Sizes, weights, ID, capacity and displacement from the tubular database.' : ''),
+  empty: (cat) => (cat === 'Downhole tool' ? 'No downhole tools. Load the standard downhole tools, import your list, or add tools by hand.'
+    : cat === 'Tubular' ? 'No tubulars. Load the tubular database, import your list, or add pipe by hand.' : 'No components yet. Import your drill string list or add components by hand.'),
+  extraButtons: '<button class="btn" id="tubdb" title="Drill pipe, HWDP and drill collars from the tubular database (and the casing into the Casing Master)">Load tubular database</button><button class="btn" id="dhtools" title="Motor, MWD, LWD, RSS, jar, accelerator, stabilizers, reamers, subs, NMDC, pony collar, under-reamer in 4-3/4, 6-3/4, 8 and 9-1/2 in">Load standard downhole tools</button>',
+  bindExtra: (reopen) => {
+    if ($('#tubdb')) $('#tubdb').onclick = () => loadTubulars(reopen);
+    if ($('#dhtools')) $('#dhtools').onclick = async () => {
+      if (!window.confirm('Load the standard downhole tools?\n\nTools that are already in the list keep their values; only empty fields are filled.')) return;
+      const r = await call('loadDownholeTools');
+      toast(r.added || r.filled ? `${r.added} downhole tools added${r.filled ? `, ${r.filled} completed` : ''}` : 'All standard downhole tools are already in the list');
+      reopen({ category: 'Downhole tool' });
+    };
+  },
   columns: () => [
     { k: 'component_type', label: 'Type', fmt: (r) => `<span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${TYPE_COLORS[r.component_type] || '#bbb'};margin-right:6px"></span>${esc(r.component_type)}` },
-    { k: 'description', label: 'Component description', fmt: (r) => `<b>${esc(r.description)}</b>` }, { k: 'od_mm', label: 'OD', q: 'length', d: 3 }, { k: 'id_mm', label: 'ID', q: 'length', d: 3 },
+    { k: 'description', label: 'Component description', fmt: (r) => `<b>${esc(r.description)}</b>${r.notes ? `<div class="muted small" style="max-width:320px;white-space:normal">${esc(r.notes)}</div>` : ''}` },
+    { k: 'od_mm', label: 'OD', q: 'length', d: 3 }, { k: 'id_mm', label: 'ID', q: 'length', d: 3 },
     { k: 'weight_kgm', label: 'Weight', q: 'linear_weight', d: 1 }, { k: 'tj_od_mm', label: 'TJ OD', q: 'length', d: 3 }, { k: 'tj_id_mm', label: 'TJ ID', q: 'length', d: 3 },
-    { k: 'length_m', label: 'Length', q: 'depth', d: 2 }, { k: 'connection', label: 'Connection' }, { k: 'used', label: 'Used', num: true }, { k: 'status', label: 'Status', fmt: (r) => pill(r.status) },
+    { k: 'length_m', label: 'Length', q: 'depth', d: 2 }, { k: 'capacity_m3m', label: 'Capacity', q: 'pipe_capacity' }, { k: 'displacement_m3m', label: 'Displacement', q: 'pipe_capacity' },
+    { k: 'connection', label: 'Connection' }, { k: 'source', label: 'Source', fmt: (r) => `<span class="small">${esc(r.source || 'Own')}</span>` },
+    { k: 'used', label: 'Used', num: true }, { k: 'status', label: 'Status', fmt: (r) => pill(r.status) },
   ],
 }, o), 's2-drillstring');
 

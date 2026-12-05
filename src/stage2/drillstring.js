@@ -7,7 +7,15 @@ const BHAX = require('../services/bhaextract');
 
 const STATUSES = ['Active', 'Inactive'];
 const DIM = ['od_mm', 'id_mm', 'weight_kgm', 'tj_od_mm', 'tj_id_mm', 'length_m'];
-const MASTER_COLS = ['component_type', 'description', ...DIM, 'connection', 'manufacturer', 'notes', 'status'];
+const VOL = ['capacity_m3m', 'displacement_m3m'];
+const MASTER_COLS = ['component_type', 'description', ...DIM, 'connection', 'manufacturer', 'notes', 'status', 'category', ...VOL, 'source'];
+const CATEGORIES = ['Tubular', 'Downhole tool'];
+// A row without a category: drill pipe, HWDP and drill collars are tubulars, the rest downhole tools.
+const CATEGORY_SQL = "COALESCE(d.category, CASE WHEN d.component_type IN ('Drill pipe','HWDP','Drill collar') THEN 'Tubular' ELSE 'Downhole tool' END)";
+// Pipe first (drill pipe, HWDP, collars), then the tools from the bit up as BHA.TYPES lists them.
+const TYPE_ORDER = ['Drill pipe', 'HWDP', 'Drill collar', ...BHA.TYPES.filter((t) => !['Drill pipe', 'HWDP', 'Drill collar'].includes(t))];
+const TYPE_ORDER_SQL = `CASE d.component_type ${TYPE_ORDER.map((t, i) => `WHEN '${t.replace(/'/g, "''")}' THEN ${i}`).join(' ')} ELSE 99 END`;
+const areaM2 = (mm) => (Math.PI / 4) * (mm / 1000) ** 2;
 const COMP_COLS = ['seq', 'component_type', 'description', 'master_id', 'serial_no', 'od_mm', 'id_mm', 'tj_od_mm', 'tj_id_mm', 'weight_kgm', 'length_m', 'quantity', 'fill_to_surface', 'connection', 'notes'];
 
 const dimFields = [
@@ -19,10 +27,13 @@ const dimFields = [
   { key: 'length_m', label: 'Component Length', type: 'number', quantity: 'depth', unit: 'm', min: 0, max: 12000, synonyms: ['length', 'len', 'component length', 'joint length', 'length per joint', 'unit length'] },
 ];
 const MASTER_FIELDS = [
-  { key: 'component_type', label: 'Component Type', type: 'enum', options: BHA.TYPES, synonyms: ['type', 'component type', 'category', 'tool type'] },
+  { key: 'component_type', label: 'Component Type', type: 'enum', options: BHA.TYPES, synonyms: ['type', 'component type', 'tool type'] },
+  { key: 'category', label: 'Category', type: 'enum', options: ['Tubular', 'Downhole tool'], synonyms: ['category', 'group'] },
   { key: 'description', label: 'Component Description', required: true, synonyms: ['description', 'component', 'component description', 'tool', 'item', 'name'] },
   ...dimFields,
   { key: 'connection', label: 'Connection', synonyms: ['connection', 'thread', 'top connection', 'conn'] },
+  { key: 'capacity_m3m', label: 'Capacity', type: 'number', quantity: 'pipe_capacity', unit: 'm3/m', min: 0, max: 1, synonyms: ['capacity', 'pipe capacity', 'bbl/ft capacity', 'internal capacity'] },
+  { key: 'displacement_m3m', label: 'Displacement', type: 'number', quantity: 'pipe_capacity', unit: 'm3/m', min: 0, max: 1, synonyms: ['displacement', 'steel displacement', 'closed end displacement'] },
   { key: 'manufacturer', label: 'Manufacturer', synonyms: ['manufacturer', 'vendor', 'supplier', 'make', 'company'] },
   { key: 'notes', label: 'Notes', synonyms: ['notes', 'remarks', 'comments'] },
   { key: 'status', label: 'Status', type: 'enum', options: STATUSES, synonyms: ['status'] },
@@ -50,12 +61,13 @@ function cleanComp(c, i) {
 
 const methods = {
   // ---------- Drill String Master ----------
-  listDrillStringMaster({ search = '', type = '', includeInactive = false } = {}) {
+  // category: '' (all), 'Tubular' (drill pipe, HWDP, drill collars) or 'Downhole tool'.
+  listDrillStringMaster({ search = '', type = '', category = '', includeInactive = false } = {}) {
     const q = `%${String(search || '').trim()}%`;
-    return this._all(`SELECT d.*, (SELECT COUNT(*) FROM bha_components c WHERE c.master_id = d.id) AS used FROM drillstring_master d
-      WHERE (d.description LIKE ?1 OR d.component_type LIKE ?1 OR COALESCE(d.manufacturer,'') LIKE ?1 OR COALESCE(d.connection,'') LIKE ?1)
-        AND (?2 = '' OR d.component_type = ?2) ${includeInactive ? '' : "AND d.status = 'Active'"}
-      ORDER BY d.component_type, d.od_mm DESC, d.description`, [q, type || '']);
+    return this._all(`SELECT d.*, ${CATEGORY_SQL} AS category, (SELECT COUNT(*) FROM bha_components c WHERE c.master_id = d.id) AS used FROM drillstring_master d
+      WHERE (d.description LIKE ?1 OR d.component_type LIKE ?1 OR COALESCE(d.manufacturer,'') LIKE ?1 OR COALESCE(d.connection,'') LIKE ?1 OR COALESCE(d.source,'') LIKE ?1)
+        AND (?2 = '' OR d.component_type = ?2) AND (?3 = '' OR ${CATEGORY_SQL} = ?3) ${includeInactive ? '' : "AND d.status = 'Active'"}
+      ORDER BY ${CATEGORY_SQL} DESC, ${TYPE_ORDER_SQL}, d.component_type, d.od_mm DESC, d.weight_kgm, d.description`, [q, type || '', category || '']);
   },
   saveDrillStringMaster(d) {
     if (isBlank(d.description)) throw new Error('Component description is required.');
@@ -76,12 +88,17 @@ const methods = {
     });
   },
   _writeMasterComp(id, d, batchId) {
-    const vals = Object.fromEntries(MASTER_COLS.map((k) => [k, DIM.includes(k) ? num(d[k]) : str(d[k])]));
+    const vals = Object.fromEntries(MASTER_COLS.map((k) => [k, DIM.includes(k) || VOL.includes(k) ? num(d[k]) : str(d[k])]));
     vals.description = String(d.description).replace(/\s+/g, ' ').trim();
     vals.component_type = BHA.classify(vals.description, d.component_type);
     vals.status = vals.status || 'Active';
+    if (!CATEGORIES.includes(vals.category)) vals.category = ['Drill pipe', 'HWDP', 'Drill collar'].includes(vals.component_type) ? 'Tubular' : 'Downhole tool';
+    // Capacity (bore) and displacement (steel) per length from the OD and ID when they are not given.
+    if (vals.capacity_m3m === null && vals.id_mm !== null) vals.capacity_m3m = areaM2(vals.id_mm);
+    if (vals.displacement_m3m === null && vals.id_mm !== null && vals.od_mm !== null) vals.displacement_m3m = areaM2(vals.od_mm) - areaM2(vals.id_mm);
     if (id) {
       const before = this._get('SELECT * FROM drillstring_master WHERE id = ?', [id]);
+      if (d.source === undefined) vals.source = before.source;
       const v = batchId ? Object.fromEntries(Object.entries(vals).map(([k, x]) => [k, x === null ? before[k] : x])) : vals;
       this._run(`UPDATE drillstring_master SET ${MASTER_COLS.map((k) => `${k} = ?`).join(', ')}, updated_at = datetime('now','localtime'), updated_by = ?, row_version = row_version + 1 WHERE id = ?`,
         [...MASTER_COLS.map((k) => v[k]), this._user(), id]);

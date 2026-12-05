@@ -30,7 +30,7 @@ let askedAt = 0;
 const askDelete = (what) => (Date.now() - askedAt < 1500 ? true : window.confirm(`Delete ${what}?`));
 document.addEventListener('click', (e) => {
   const b = e.target && e.target.closest ? e.target.closest('button.x') : null;
-  if (!b || b.disabled || b.matches('[data-close],[data-tcancel],[data-noask]') || b.closest('.modal header')) return;
+  if (!b || b.disabled || b.textContent.trim() !== '×' || b.matches('[data-close],[data-tcancel],[data-noask]') || b.closest('.modal header')) return;
   const what = String(b.title || '').replace(/^(remove|delete)s*/i, '').trim();
   const verb = /^remove/i.test(b.title || '') ? 'Remove' : 'Delete';
   if (!window.confirm(`${verb} ${what ? what.charAt(0).toLowerCase() + what.slice(1) : 'this line'}?
