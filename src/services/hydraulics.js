@@ -108,7 +108,7 @@
     const gauge = sections.filter((s) => s.od_mm >= s.hole_mm * Math.sqrt(s.washout) - 1e-6);
     if (gauge.some((s) => s.to_m - s.from_m > 5)) warnings.push(`${gauge.filter((s) => s.to_m - s.from_m > 5).map((s) => s.pipe || 'Pipe').join(', ')}: OD not smaller than the hole; no annular flow counted there.`);
     sections.splice(0, sections.length, ...sections.filter((s) => !gauge.includes(s)));
-    if (!sections.length) return { ok: false, reason: 'no drill string in the hole (5.0 Drill string: BHA of the report)', errors, warnings };
+    if (!sections.length) return { ok: false, reason: 'no drill string in the hole (5.0 BHA of the report)', errors, warnings };
     let ds = 0; let ann = 0; let noId = 0;
     for (const s of sections) {
       const L = (s.to_m - s.from_m) / FT;
@@ -118,7 +118,7 @@
       s.ann = a; ann += a.dp_psi;
       if (ID > 0) { const p = flow(pl.n_pipe, pl.k_pipe, ID, 'pipe', 24.51 * qGpm / (ID * ID), rho, L); s.pipe_flow = p; ds += p.dp_psi; } else { s.pipe_flow = null; noId += s.length_m; }
     }
-    if (noId > 0) warnings.push(`No inside diameter for ${noId.toFixed(1)} m of the drill string: no pressure loss counted there (5.0 Drill string).`);
+    if (noId > 0) warnings.push(`No inside diameter for ${noId.toFixed(1)} m of the drill string: no pressure loss counted there (5.0 BHA).`);
     // Bit.
     const tfa = num(i.tfa_mm2); const bitD = num(i.bit_size_mm);
     let bitRes = null;

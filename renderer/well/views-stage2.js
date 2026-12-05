@@ -129,8 +129,47 @@ const COMP_COLS = [
   ['od_mm', 'OD', 'length'], ['id_mm', 'ID', 'length'], ['tj_od_mm', 'TJ OD', 'length'], ['tj_id_mm', 'TJ ID', 'length'],
   ['weight_kgm', 'Weight', 'linear_weight'], ['length_m', 'Length', 'depth'], ['quantity', 'Qty', 'int'], ['fill_to_surface', 'To surface', 'check'],
 ];
+// "Add from the database": choose the group (drill pipe, HWDP, drill collar, downhole tools); the list then shows only
+// the Drill String Master entries of that group (downhole tools can be narrowed to one tool type).
+const DB_GROUPS = [['Drill pipe', 'Drill pipe'], ['HWDP', 'HWDP'], ['Drill collar', 'Drill collar'], ['tools', 'Downhole tools']];
+const inGroup = (m, g) => (g === 'tools' ? !['Drill pipe', 'HWDP', 'Drill collar'].includes(m.component_type) : m.component_type === g);
+function addFromDbHtml(master, p) {
+  const tools = [...new Set(master.filter((m) => inGroup(m, 'tools')).map((m) => m.component_type))];
+  const items = p.group ? master.filter((m) => inGroup(m, p.group) && (p.group !== 'tools' || !p.tool || m.component_type === p.tool)) : [];
+  const label = (m) => `${m.description}${m.od_mm ? ` · OD ${dv(m.od_mm, 'length', 3)}` : ''}${m.id_mm ? ` · ID ${dv(m.id_mm, 'length', 3)}` : ''}${m.weight_kgm ? ` · ${dv(m.weight_kgm, 'linear_weight', 1)} ${ul('linear_weight')}` : ''}${m.connection ? ` · ${m.connection}` : ''}`;
+  const grouped = p.group === 'tools' && !p.tool
+    ? tools.map((t) => `<optgroup label="${esc(t)}">${items.filter((m) => m.component_type === t).map((m) => `<option value="${m.id}" ${String(m.id) === String(p.id) ? 'selected' : ''}>${esc(label(m))}</option>`).join('')}</optgroup>`).join('')
+    : items.map((m) => `<option value="${m.id}" ${String(m.id) === String(p.id) ? 'selected' : ''}>${esc(label(m))}</option>`).join('');
+  return `<div class="panel" id="addDb" style="margin-top:10px;padding:10px 12px;background:var(--bg-soft, #f6f8f8)">
+    <div style="font-weight:600;margin-bottom:6px">Add from the database</div>
+    <div class="toolbar" style="flex-wrap:wrap;gap:8px;margin:0">
+      <select id="adGroup" style="width:auto"><option value="">Component…</option>${DB_GROUPS.map(([v, l]) => `<option value="${v}" ${v === p.group ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+      ${p.group === 'tools' ? `<select id="adTool" style="width:auto"><option value="">All tools</option>${tools.map((t) => `<option ${t === p.tool ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>` : ''}
+      <select id="adItem" style="min-width:320px;max-width:520px" ${p.group ? '' : 'disabled'}><option value="">${p.group ? (items.length ? `Choose (${items.length})…` : 'None in the Drill String Master') : 'Choose the component first'}</option>${grouped}</select>
+      <label class="small" style="display:flex;gap:4px;align-items:center">${p.group === 'Drill pipe' || p.group === 'HWDP' ? 'Joints' : 'Qty'} <input id="adQty" type="number" min="1" step="1" value="${esc(p.qty)}" style="width:64px"></label>
+      <select id="adWhere" style="width:auto"><option value="top" ${p.where === 'top' ? 'selected' : ''}>on top (under the drill pipe)</option><option value="bottom" ${p.where === 'bottom' ? 'selected' : ''}>at the bottom</option></select>
+      <button class="btn sm primary" id="adAdd" type="button" ${p.id ? '' : 'disabled'}>Add to BHA</button>
+    </div></div>`;
+}
+function bindAddFromDb(root, master, p, add, rerender) {
+  const g = $('#adGroup', root); if (!g) return;
+  g.onchange = () => { p.group = g.value; p.tool = ''; p.id = ''; p.qty = p.group === 'Drill pipe' ? 30 : p.group === 'HWDP' ? 15 : 1; rerender(); };
+  if ($('#adTool', root)) $('#adTool', root).onchange = (e) => { p.tool = e.target.value; p.id = ''; rerender(); };
+  $('#adItem', root).onchange = (e) => { p.id = e.target.value; $('#adAdd', root).disabled = !p.id; };
+  $('#adQty', root).onchange = (e) => { p.qty = Math.max(1, Math.round(Number(e.target.value) || 1)); };
+  $('#adWhere', root).onchange = (e) => { p.where = e.target.value; };
+  $('#adAdd', root).onclick = () => {
+    const m = master.find((x) => String(x.id) === String(p.id)); if (!m) return;
+    const row = { master_id: m.id, quantity: p.qty || 1, fill_to_surface: false };
+    for (const k of ['component_type', 'description', 'od_mm', 'id_mm', 'tj_od_mm', 'tj_id_mm', 'weight_kgm', 'length_m', 'connection']) row[k] = m[k] ?? null;
+    add(row, p.where);
+    toast(`${m.description} added ${p.where === 'bottom' ? 'at the bottom' : 'on top'}`);
+  };
+}
+
 // Editable component grid with live checks (same rules as the import), bit first (row 1 = bottom of the string).
 function bhaComponentGrid(root, comps, { readOnly = false, master = [], holeSizeMm = null, onChange = () => {} } = {}) {
+  const pick = { group: '', tool: '', id: '', qty: 1, where: 'top' };
   const render = () => {
     const chk = BHA.validate(comps, { master, holeSizeMm });
     const byRow = (i) => chk.issues.filter((x) => x.index === i);
@@ -149,7 +188,7 @@ function bhaComponentGrid(root, comps, { readOnly = false, master = [], holeSize
         ${readOnly ? '' : `<td style="white-space:nowrap"><button class="x" data-up="${i}" title="Move up the string">↑</button><button class="x" data-down="${i}" title="Move toward the bit">↓</button><button class="x" data-rm="${i}" title="Remove">×</button></td>`}</tr>`;
       }).join('')}</tbody></table></div>
       ${chk.general.length ? issuesList(chk.general) : ''}
-      ${readOnly ? '' : '<div class="toolbar" style="margin-top:8px"><button class="btn sm" id="addComp">+ Add component on top</button><button class="btn sm" id="addBit">+ Add at the bottom</button><span class="muted">Row 1 is the bottom of the string (the bit). Pick a description from the Drill String Master to fill its sizes.</span></div>'}`;
+      ${readOnly ? '' : `${addFromDbHtml(master, pick)}<div class="toolbar" style="margin-top:8px"><button class="btn sm" id="addComp">+ Add a blank line on top</button><button class="btn sm" id="addBit">+ Add at the bottom (bit)</button><span class="muted">Row 1 is the bottom of the string (the bit). A description typed or picked from the Drill String Master fills its sizes.</span></div>`}`;
     if (readOnly) return;
     $$('[data-c]', root).forEach((el) => {
       el.onchange = () => {
@@ -169,6 +208,12 @@ function bhaComponentGrid(root, comps, { readOnly = false, master = [], holeSize
     $$('[data-up]', root).forEach((b) => { b.onclick = () => { const i = Number(b.dataset.up); if (i < comps.length - 1) { [comps[i], comps[i + 1]] = [comps[i + 1], comps[i]]; onChange(); render(); } }; });
     $$('[data-down]', root).forEach((b) => { b.onclick = () => { const i = Number(b.dataset.down); if (i > 0) { [comps[i], comps[i - 1]] = [comps[i - 1], comps[i]]; onChange(); render(); } }; });
     $('#addComp', root).onclick = () => { comps.push({ component_type: 'Other', description: '', quantity: 1 }); onChange(); render(); };
+    bindAddFromDb(root, master, pick, (row, where) => {
+      // On top: drill pipe goes to the top of the string; anything else goes on top of the BHA, under the drill pipe.
+      const dp = row.component_type === 'Drill pipe' ? -1 : comps.findIndex((c) => c.component_type === 'Drill pipe');
+      if (where === 'bottom') comps.unshift(row); else if (dp >= 0) comps.splice(dp, 0, row); else comps.push(row);
+      onChange(); render();
+    }, render);
     $('#addBit', root).onclick = () => { comps.unshift({ component_type: 'Bit', description: '', quantity: 1 }); onChange(); render(); };
   };
   render();
@@ -272,13 +317,13 @@ s1view('s2-bha', async (o = {}) => {
 // Internal keys (2.1 ...) stay as they were saved and checked; the report shows them numbered 1.0 to 14.0, grouped.
 // 'inv' (Active inventory) is a view of 13.0 and 14.0 together, with nothing of its own to save.
 const S2_TABS = [
-  ['2.1', '1.0', 'Well information'], ['2.2', '2.0', 'Cased hole'], ['2.3', '3.0', 'Open hole'], ['wp', '3.1', 'Well profile'], ['2.4', '4.0', 'Bit information'], ['2.5', '5.0', 'Drill string'],
-  ['2.6', '6.0', 'BHA import'], ['2.7', '7.0', 'BHA visualization'], ['2.8', '8.0', 'Drilling parameters'], ['2.9', '9.0', 'Time distribution'],
+  ['2.1', '1.0', 'Well information'], ['2.2', '2.0', 'Cased hole'], ['2.3', '3.0', 'Open hole'], ['wp', '3.1', 'Well profile'], ['2.4', '4.0', 'Bit information'], ['2.5', '5.0', 'BHA'],
+  ['2.7', '6.0', 'BHA visualization'], ['2.8', '8.0', 'Drilling parameters'], ['2.9', '9.0', 'Time distribution'],
   ['2.10', '10.0', 'Mud properties'], ['2.11', '11.0', 'Mud pumps'], ['2.12', '12.0', 'Solids control equipment'],
   ['2.13', '13.0', 'Product inventory'], ['2.14', '14.0', 'Fluid inventory'], ['2.15', '15.0', 'Product concentration'], ['inv', '∑', 'Active inventory'],
   ['2.16', '16.0', 'Hydraulics'], ['ur', '17.0', 'User remarks'], ['sc', '18.0', 'Daily service charges'],
 ];
-const S2_GROUPS = [['Well and hole', ['2.1', '2.2', '2.3', 'wp', '2.4']], ['Drill string and BHA', ['2.5', '2.6', '2.7']], ['Operations', ['2.8', '2.9']], ['Fluids and circulation', ['2.10', '2.11']], ['Solids control', ['2.12']], ['Inventory', ['2.13', '2.14', '2.15', 'inv']], ['Hydraulics', ['2.16']], ['Remarks and charges', ['ur', 'sc']]];
+const S2_GROUPS = [['Well and hole', ['2.1', '2.2', '2.3', 'wp', '2.4']], ['Drill string and BHA', ['2.5', '2.7']], ['Operations', ['2.8', '2.9']], ['Fluids and circulation', ['2.10', '2.11']], ['Solids control', ['2.12']], ['Inventory', ['2.13', '2.14', '2.15', 'inv']], ['Hydraulics', ['2.16']], ['Remarks and charges', ['ur', 'sc']]];
 const secNo = (k) => (S2_TABS.find((t) => t[0] === k) || [k, k])[1];
 const secName = (k) => { const t = S2_TABS.find((x) => x[0] === k); return t ? `${t[1]} ${t[2]}` : k; };
 const secHead = (k, extra = '') => { const t = S2_TABS.find((x) => x[0] === k); return `<div class="sec-head"><span class="sec-no">${esc(t[1])}</span><h2>${esc(t[2])}</h2>${extra}</div>`; };
@@ -303,7 +348,7 @@ async function mountReportSections(host, o) {
   if (!md.checks.length) md.checks.push({});
   if (!st.time.length) st.time.push({ hours: null, category: '', description: '', npt: false });
   if (!st.bit.nozzles.length) st.bit.nozzles.push({ count: null, size_32nd: null });
-  let tab = S2_TABS.some((t) => t[0] === o.tab) ? o.tab : '2.1';
+  let tab = o.tab === '2.6' ? '2.5' : S2_TABS.some((t) => t[0] === o.tab) ? o.tab : '2.1';
   let check = data.check;
   let spec = mud0.spec;
   const limits = () => (spec && spec.limits) || null;
@@ -495,7 +540,7 @@ async function mountReportSections(host, o) {
       renderCalc = () => {};
       await checkFluids();
       wellProfileTab(body, {
-        st, lookups: L, head: secHead('wp', '<span class="muted sec-sub">from 1.0 MD, 2.0 Cased hole, 3.0 Open hole and 5.0 Drill string, as typed</span>'),
+        st, lookups: L, head: secHead('wp', '<span class="muted sec-sub">from 1.0 MD, 2.0 Cased hole, 3.0 Open hole and 5.0 BHA, as typed</span>'),
         title: `${data.well ? data.well.name : ''} · report #${data.report.report_no} · ${data.report.report_date}`,
         check: () => flCheck, refresh: async () => { await checkFluids(); showCheck(); }, changed: () => changed(), open: (k) => openTab(k),
       });
@@ -522,53 +567,69 @@ async function mountReportSections(host, o) {
       const bhas = await call('listBhas', { wellId: data.report.well_id });
       const bha = st.s2.bha_id ? await call('getBha', st.s2.bha_id, { bitDepthM: st.s2.bit_depth_m ?? st.s2.md_m }) : null;
       st.bha = bha;
-      body.innerHTML = `${secHead('2.5')}<div class="formrow" id="ds">${fields([
-        { k: 'bha_id', label: 'BHA / drill string on this report', type: 'select', options: bhas.map((b) => [b.id, `${b.bha_no ? `#${b.bha_no} ` : ''}${b.name} (${b.status})`]), cls: 'wide' },
+      // A draft BHA is edited right here; the changes are saved with the report (Save report).
+      const editable = !!bha && bha.status !== 'Approved' && can('edit');
+      if (st.bhaEdit && (!bha || st.bhaEdit.id !== bha.id)) st.bhaEdit = null;
+      if (editable && !st.bhaEdit) st.bhaEdit = { ...bha, comps: bha.components.map((c) => ({ ...c })), dirty: false };
+      const ed = editable ? st.bhaEdit : null;
+      body.innerHTML = `${secHead('2.5', '<span class="muted sec-sub">the BHA and drill string of this report</span>')}<div class="formrow" id="ds">${fields([
+        { k: 'bha_id', label: 'BHA on this report', type: 'select', options: bhas.map((b) => [b.id, `${b.bha_no ? `#${b.bha_no} ` : ''}${b.name} (${b.status})`]), cls: 'wide' },
         { k: 'bit_depth_m', label: 'Bit depth (blank = MD)', type: 'number', q: 'depth' },
       ], st.s2)}</div>
-      <div class="toolbar">${can('edit') ? '<button class="btn" id="newBha">+ New BHA from the Drill String Master</button><button class="btn" id="cpBha">Copy a saved BHA</button>' : ''}${bha ? '<button class="btn" id="edBha">Open BHA</button>' : ''}</div>
-      ${bha ? `<div style="margin:8px 0">${pill(bha.status)} ${bha.source ? `<span class="tag">${esc(bha.source)}</span>` : ''} ${bha.status === 'Draft' ? '<span class="muted">Draft: it can still be changed. Approve it once it is checked.</span>' : ''}</div><div id="dsGrid"></div>` : '<div class="empty">No BHA on this report. Pick one above, build a new one, copy a saved one, or import a tally (6.0 BHA import).</div>'}`;
+      <div class="toolbar">${can('edit') ? '<button class="btn" id="newBha">+ New BHA</button><button class="btn" id="cpBha">Copy a saved BHA</button><button class="btn" id="impT">Import BHA from Excel, PDF or picture</button>' : ''}<button class="btn" id="tplB">Download template</button>${bha ? '<button class="btn" id="edBha">Open BHA (schematic, approve)</button>' : ''}</div>
+      ${bha ? `<div style="margin:8px 0">${pill(bha.status)} ${bha.source ? `<span class="tag">${esc(bha.source)}</span>` : ''} ${ed ? `<span class="muted">Draft: add components from the database below, or type them in; the changes are saved with the report.${ed.dirty ? ' <b>Not saved yet.</b>' : ''}</span>` : bha.status === 'Approved' ? '<span class="muted">Approved: it cannot be changed. "Open BHA" → "Copy to edit" makes a new draft.</span>' : ''}</div><div id="dsGrid"></div><div id="dsKpi"></div>`
+        : '<div class="empty">No BHA on this report. Pick one above, start a new one, copy a saved one, or import a BHA tally.</div>'}
+      <details style="margin-top:14px"><summary class="muted">Import from Excel, PDF or picture: how it works, and the import history</summary>
+        <div class="formrow" style="margin-top:8px">${fields([{ k: 'bha_name', label: 'Name for the imported BHA', cls: 'wide' }, { k: 'bha_hole', label: 'Hole size (to check ODs)', type: 'number', q: 'hole_size' }], { bha_name: `BHA report #${data.report.report_no}`, bha_hole: st.openhole.hole_size_mm })}</div>
+        <ul class="hint" style="line-height:1.7">
+          <li>Excel (.xlsx, .xlsm, .csv), PDF tallies with text and pictures (.jpg, .png) of a BHA table with its grid lines (read by OCR) are accepted. BHA reports in their own layout are read directly: each BHA found is offered as a sheet, with pipe joints grouped by size.</li>
+          <li>Columns are matched to the Drill String Master fields; you can change the mapping and the unit of each column. Every row is checked before importing.</li>
+          <li>The tally can list the string from the bit up or from the top down; it is stored with the bit first. The imported BHA becomes the BHA of this report.</li>
+        </ul>
+        <h3>Import history</h3><div id="ih"></div></details>`;
       bind($('#ds'), st.s2);
-      $('[data-k="bha_id"]', body).addEventListener('change', () => setTimeout(() => tabs['2.5'](), 50));
+      const confirmLeave = () => !(st.bhaEdit && st.bhaEdit.dirty) || window.confirm('The changes to this BHA are not saved yet. Leave them?\n\nOK drops the changes. Cancel keeps them (then Save report).');
+      const bsel = $('[data-k="bha_id"]', body);
+      bsel.addEventListener('change', () => { if (!confirmLeave()) { bsel.value = st.bhaEdit.id; st.s2.bha_id = st.bhaEdit.id; return; } st.bhaEdit = null; setTimeout(() => tabs['2.5'](), 50); });
       $('[data-k="bit_depth_m"]', body).addEventListener('change', () => setTimeout(() => tabs['2.5'](), 50));
       if (bha) {
         const master = await call('listDrillStringMaster', {});
-        bhaComponentGrid($('#dsGrid'), bha.string.rows.map((r) => ({ ...r })), { readOnly: true, master, holeSizeMm: st.openhole.hole_size_mm });
-        $('#dsGrid').insertAdjacentHTML('beforeend', `<div class="kpis" style="margin-top:8px">${kpi('Total string length', esc(fmtQ(bha.string.total_length_m, 'depth', 1)))}${kpi('BHA length', esc(fmtQ(bha.string.bha_length_m, 'depth', 1)))}${kpi('Top of string', esc(fmtQ(bha.string.top_md_m, 'depth', 1)), 'zero when the string reaches surface')}${kpi('Weight in air', esc(fmtQ(bha.string.air_weight_kg, 'mass', 0)))}</div>`);
+        const kpis = () => {
+          const sd = ed ? BHA.stringDepths(ed.comps.filter((c) => !blank(c.description)), st.s2.bit_depth_m ?? st.s2.md_m) : bha.string;
+          $('#dsKpi').innerHTML = `<div class="kpis" style="margin-top:8px">${kpi('Total string length', esc(fmtQ(sd.total_length_m, 'depth', 1)))}${kpi('BHA length', esc(fmtQ(sd.bha_length_m, 'depth', 1)))}${kpi('Top of string', esc(fmtQ(sd.top_md_m, 'depth', 1)), 'zero when the string reaches surface')}${kpi('Weight in air', esc(fmtQ(sd.air_weight_kg, 'mass', 0)))}</div>`;
+        };
+        if (ed) {
+          bhaComponentGrid($('#dsGrid'), ed.comps, { master, holeSizeMm: st.openhole.hole_size_mm, onChange: () => { ed.dirty = true; markDirty(); kpis(); } });
+        } else {
+          bhaComponentGrid($('#dsGrid'), bha.string.rows.map((r) => ({ ...r })), { readOnly: true, master, holeSizeMm: st.openhole.hole_size_mm });
+        }
+        kpis();
       }
-      const after = async (nid) => { if (nid) { st.s2.bha_id = nid; changed(); } tabs['2.5'](); };
-      if ($('#newBha')) $('#newBha').onclick = () => bhaDialog(null, { wellId: data.report.well_id, bitDepthM: st.s2.bit_depth_m ?? st.s2.md_m, casing: st.casing, onDone: after });
-      if ($('#edBha')) $('#edBha').onclick = () => bhaDialog(bha.id, { wellId: data.report.well_id, bitDepthM: st.s2.bit_depth_m ?? st.s2.md_m, casing: st.casing, onDone: after });
+      const after = async (nid) => { st.bhaEdit = null; if (nid) { st.s2.bha_id = nid; changed(); } tabs['2.5'](); };
+      const dlg = (id) => bhaDialog(id, { wellId: data.report.well_id, bitDepthM: st.s2.bit_depth_m ?? st.s2.md_m, casing: st.casing, onDone: after });
+      if ($('#newBha')) $('#newBha').onclick = () => { if (confirmLeave()) dlg(null); };
+      if ($('#edBha')) $('#edBha').onclick = () => { if (confirmLeave()) dlg(bha.id); };
       if ($('#cpBha')) $('#cpBha').onclick = async () => {
+        if (!confirmLeave()) return;
         const [tpl, all] = await Promise.all([call('listBhas', { master: true }), call('listBhas', {})]);
         const rows = [...tpl.map((b) => ({ ...b, where: 'BHA Master' })), ...all.map((b) => ({ ...b, where: b.well_name }))];
         const m = openModal({ title: 'Copy a saved BHA to this well', size: 'medium', body: rows.length ? dataTable([{ k: 'where', label: 'From' }, { k: 'name', label: 'BHA' }, { k: 'components', label: 'Components', num: true }, { k: 'status', label: 'Status' }], rows, { cls: 'data compact', rowAttr: (r) => `class="clickable" data-cp="${r.id}"` }) : '<div class="empty">No saved BHAs yet.</div>', buttons: [{ label: 'Close' }] });
         $$('[data-cp]', m.body).forEach((tr) => { tr.onclick = async () => { const nid = await call('copyBha', Number(tr.dataset.cp), { wellId: data.report.well_id }); m.close(); toast('Copied as a draft for this well'); after(nid); }; });
       };
-      renderCalc = () => {};
-    },
-    '2.6': async () => {
-      body.innerHTML = `${secHead('2.6')}
-        <div class="formrow">${fields([{ k: 'bha_name', label: 'Name for the imported BHA', cls: 'wide' }, { k: 'bha_hole', label: 'Hole size (to check ODs)', type: 'number', q: 'hole_size' }], { bha_name: `BHA report #${data.report.report_no}`, bha_hole: st.openhole.hole_size_mm })}</div>
-        <div class="toolbar">${can('edit') ? '<button class="btn primary" id="impT">Import BHA tally (Excel, PDF or picture)</button>' : ''}<button class="btn" id="tplB">Download template</button></div>
-        <ul class="hint" style="line-height:1.7">
-          <li>Excel (.xlsx, .xlsm, .csv), PDF tallies with text and pictures (.jpg, .png) of a BHA table with its grid lines (read by OCR) are accepted. BHA reports in their own layout (rig BHA worksheets with one BHA per sheet, joint-by-joint tallies, directional BHA sheets, design software exports, work string PDF reports) are read directly: each BHA found is offered as a sheet, with pipe joints grouped by size. A scanned PDF has no text to read: save the page as a picture, or import the Excel version.</li>
-          <li>Columns are matched to the Drill String Master fields; you can change the mapping and the unit of each column (inch, mm, ft, m, lb/ft).</li>
-          <li>Every row is checked: missing component names, missing dimensions, duplicate serial numbers or rows, component sequence (one bit, at the bottom; tools in a sensible order), units that look wrong, tools not in the Drill String Master and unrecognised tools. Rows can be corrected before importing.</li>
-          <li>The tally can list the string from the bit up or from the top down; it is stored with the bit first. The original file is kept with the import history.</li>
-        </ul>
-        <h3>Import history</h3><div id="ih"></div>`;
       $('#tplB').onclick = () => downloadTemplate('bha', data.report.well_id);
-      if ($('#impT')) $('#impT').onclick = () => openImport('bha', { wellId: data.report.well_id, title: 'Import BHA tally', options: { report_id: o.id, name: $('[data-k="bha_name"]', body).value, hole_size_mm: cv($('[data-k="bha_hole"]', body).value, 'hole_size') },
-        onDone: async (res) => { if (res && res.target_id) { st.s2.bha_id = res.target_id; } tab = '2.5'; showCheck(); recheck(); await tabs['2.5'](); } });
+      if ($('#impT')) $('#impT').onclick = () => {
+        if (!confirmLeave()) return;
+        openImport('bha', { wellId: data.report.well_id, title: 'Import BHA tally', options: { report_id: o.id, name: $('[data-k="bha_name"]', body).value, hole_size_mm: cv($('[data-k="bha_hole"]', body).value, 'hole_size') },
+          onDone: async (res) => { st.bhaEdit = null; if (res && res.target_id) { st.s2.bha_id = res.target_id; } showCheck(); recheck(); await tabs['2.5'](); } });
+      };
       $('#ih').innerHTML = await importHistoryHtml('bha', data.report.well_id);
-      bindImportHistory($('#ih'), 'bha', () => tabs['2.6']());
+      bindImportHistory($('#ih'), 'bha', () => tabs['2.5']());
       renderCalc = () => {};
     },
     '2.7': async () => {
       const bha = st.s2.bha_id ? await call('getBha', st.s2.bha_id, { bitDepthM: st.s2.bit_depth_m ?? st.s2.md_m }) : null;
       body.innerHTML = `${secHead('2.7')}<div id="sch"></div>`;
-      if (!bha) { $('#sch').innerHTML = '<div class="empty">No BHA on this report yet (5.0 Drill string).</div>'; return; }
+      if (!bha) { $('#sch').innerHTML = '<div class="empty">No BHA on this report yet (5.0 BHA).</div>'; return; }
       schematicPanel($('#sch'), () => ({ components: bha.components, bitDepthM: st.s2.bit_depth_m ?? st.s2.md_m, title: `${data.well ? data.well.name : ''} · ${bha.name} · report #${data.report.report_no}`, holeSizeMm: st.openhole.hole_size_mm, casing: st.casing }));
       renderCalc = () => {};
     },
@@ -787,6 +848,11 @@ async function mountReportSections(host, o) {
   $('#val').onclick = async () => { const n = await validate(); toast(n ? `${n} problems to correct` : 'All sections check out'); };
   if ($('#svv') && o.onValidateSave) $('#svv').onclick = () => o.onValidateSave();
   const save = async (strict) => {
+    if (st.bhaEdit && st.bhaEdit.dirty) {
+      const e = st.bhaEdit;
+      await call('saveBha', { id: e.id, name: e.name, bha_no: e.bha_no, hole_size_mm: e.hole_size_mm, purpose: e.purpose, notes: e.notes, well_id: e.well_id, row_version: e.row_version, components: e.comps });
+      st.bhaEdit = null;
+    }
     const r = await call('saveReportS2', o.id, payload(), { strict });
     const m = await call('saveReportMud', o.id, mudPayload(), { strict });
     const p = await call('saveReportPumps', o.id, pumpPayload(), { strict, refresh: pu.refresh });
@@ -809,6 +875,7 @@ async function mountReportSections(host, o) {
       dm.dirty = false; dm.carried = false;
     }
     check = r; mudCheck = m; pumpCheck = p; solidsCheck = sv; invCheck = ivs; flCheck = fls; fl.check = fls; dirty = false; showCheck(); volOut();
+    if (tab === '2.5') await tabs['2.5']();
   };
   await openTab(tab);
   costOut(); volOut();
@@ -1385,7 +1452,7 @@ function fluidsTab(body, fl, cb) {
     <ul class="hint" style="line-height:1.6">
       <li>Closing = opening + mixed (base fluid + water + products + weighting material) + whole mud received ± transfers − sent out − losses ± adjustments. The opening is the closing volume of the previous report (on the first report, the initial volume of each pit). Changing an earlier report changes the reports after it.</li>
       <li>Products and weighting material: what 13.0 Product inventory puts into each pit (fresh mix and treatment), as weight ÷ density or the liquid volume.</li>
-      <li>Hole volume = hole capacity − pipe displacement (= annular volume + drill string capacity + below the bit), from 1.0 Well information (MD), 2.0 Cased hole, 3.0 Open hole (with washout) and 5.0 Drill string. The change in hole volume and the hole losses are taken from the pit chosen to fill the hole.</li>
+      <li>Hole volume = hole capacity − pipe displacement (= annular volume + drill string capacity + below the bit), from 1.0 Well information (MD), 2.0 Cased hole, 3.0 Open hole (with washout) and 5.0 BHA. The change in hole volume and the hole losses are taken from the pit chosen to fill the hole.</li>
       <li>Whole mud received: fluid and unit price from the fluid master (Well management → OBM Master, assigned to the well); cost = volume ÷ price unit × unit price, part of the daily cost. Fluid stock = whole mud on location not yet in the active system: opening + received − used (into the active pits or the hole) − backload − lost.</li>
       <li>Active system = Active and Suction pits; circulating volume = active system + hole.</li>
       <li>Receipt: enter the volume received, choose whether it goes into the Active system or the Reserve system, then distribute it over the tanks or pits of that system (type each volume, or use Split evenly / Split by tank volume); the volumes in the tanks must add up to the volume received. A tank out of service cannot receive fluid, and no tank can take more than its total capacity: a volume that does not fit is refused. The products of the received mud go into each tank with its share, so the concentrations follow.</li>

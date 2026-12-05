@@ -107,9 +107,8 @@ group also holds Active inventory (∑), a view of 13.0 and 14.0 together.
 | 2.0 Cased hole | "Add new casing" searches the Casing Master; top and shoe MD, liner | length = shoe − top; last shoe |
 | 3.0 Open hole | hole size (buttons from the drilling programme), section start (button: last shoe), end (button: report MD), washout % | length; volume = π/4 · D² · L × (1 + washout/100) |
 | 4.0 Bit | bit no., size, type, make, serial, IADC, nozzles | TFA = Σ n · π/4 · (size/32 in)² |
-| 5.0 Drill string | BHA used (new, copy, open), bit depth | total string, BHA length, weight in air |
-| 6.0 BHA import | import a tally straight into this report | |
-| 7.0 BHA visualization | schematic (below) | |
+| 5.0 BHA | BHA of the report (new, copy, open, import a tally from Excel, PDF or picture, with the import history), bit depth; a draft BHA is edited here: "Add from the database" (choose drill pipe, HWDP, drill collar or downhole tools, then only that group's Drill String Master entries are listed; tools can be narrowed to one type; joints / quantity; on top, under the drill pipe, or at the bottom) and typed lines; saved with the report | total string, BHA length, weight in air |
+| 6.0 BHA visualization | schematic (below) | |
 | 8.0 Drilling parameters | WOB, RPM, ROP min/max, drilling hours, rotating, slack-off and pick-up weights | average ROP = drilled / drilling hours |
 | 9.0 Time distribution | hours (typed directly, no start and end time), activity, NPT; + Add row offers the hours left of the 24 | total must be 24 h; NPT and drilling hours |
 | 10.0 Mud properties | fluid type (OBM, SBM, WBM), salt of the brine (CaCl2, NaCl, sodium formate; not asked for WBM, which is NaCl), weighted or non-weighted mud, oil / synthetic SG, LGS and HGS SG (HGS only for weighted mud), rheological model; up to 6 checks; additional properties (name, unit, a value per check) | see below |
