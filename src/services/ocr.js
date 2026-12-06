@@ -208,4 +208,7 @@ async function readTables(name, bytes) {
   return { sheets, width: img.W, height: img.H };
 }
 
-module.exports = { readImageTables, stopOcr, findGrids, decode };
+// The shared OCR engine for whole pages (pit layouts); released a minute after the last use.
+async function pageWorker() { if (idle) { clearTimeout(idle); idle = null; } return worker(); }
+
+module.exports = { readImageTables, stopOcr, findGrids, decode, pageWorker, releaseLater };

@@ -5,15 +5,27 @@ const { pitCapacity } = require('../services/calc');
 const eq = require('./equipment');
 
 const SHAPES = ['Square', 'Rectangular', 'Horizontal Cylindrical', 'Vertical Cylindrical'];
-const PIT_TYPES = ['Active', 'Reserve', 'Suction', 'Settling', 'Sand trap', 'Pill', 'Slug', 'Trip tank', 'Mixing', 'Storage', 'Premix'];
+const PIT_TYPES = ['Active', 'Reserve', 'Suction', 'Intermediate', 'Settling', 'Sand trap', 'Degasser', 'Desander', 'Desilter', 'Pill', 'Slug', 'Trip tank', 'Mixing', 'Storage', 'Premix'];
+// Role of the pit in the mud system: Active (circulated), Reserve (mud kept aside) or Storage (base oil, water, brine
+// and other fluids kept on location). On daily reports Storage pits are listed with the Reserve pits.
+const ROLES = ['Active', 'Reserve', 'Storage'];
+// Role of a pit saved without one: the rule daily reports used before roles existed (Active and Suction pits are in
+// the active system). The screen suggests a role from the pit type and always sends it.
+const roleOfType = (t) => (['Active', 'Suction'].includes(t) ? 'Active' : t === 'Storage' ? 'Storage' : 'Reserve');
+const V23_SQL = `
+ALTER TABLE mud_pits ADD COLUMN role TEXT;
+UPDATE mud_pits SET role = CASE WHEN pit_type IN ('Active','Suction') THEN 'Active' WHEN pit_type = 'Storage' THEN 'Storage' ELSE 'Reserve' END;
+`;
 const STATUSES = ['Active', 'Standby', 'Out of service'];
 const COLS = ['pit_code', 'name', 'pit_type', 'shape', 'length_m', 'width_m', 'height_m', 'diameter_m', 'orientation', 'calc_capacity_m3',
-  'rated_capacity_m3', 'working_capacity_m3', 'dead_volume_m3', 'initial_volume_m3', 'display_unit', 'status', 'fluid_type_id', 'color'];
+  'rated_capacity_m3', 'working_capacity_m3', 'dead_volume_m3', 'initial_volume_m3', 'display_unit', 'status', 'fluid_type_id', 'color', 'role'];
 const HEX = /^#[0-9a-f]{6}$/i;
 
 function prepare(p) {
   if (!SHAPES.includes(p.shape)) throw new Error(`Pit shape must be one of ${SHAPES.join(', ')}.`);
   const r = { ...p, status: p.status || 'Active' };
+  r.role = p.role || roleOfType(p.pit_type);
+  if (!ROLES.includes(r.role)) throw new Error(`Pit role must be one of ${ROLES.join(', ')}.`);
   r.fluid_type_id = num(p.fluid_type_id);
   // A pit's own colour is optional; without one it takes the colour of its fluid type.
   r.color = p.color && String(p.color).trim() ? String(p.color).trim() : null;
@@ -69,7 +81,7 @@ const methods = {
     const pits = this._all('SELECT * FROM mud_pits WHERE well_id = ? AND deleted_at IS NULL ORDER BY sort, id', [wellId]).map((p) => {
       const ft = byId.get(p.fluid_type_id) || null;
       return {
-        ...p, capacity_m3: p.rated_capacity_m3 ?? p.calc_capacity_m3, capacity_basis: p.rated_capacity_m3 !== null ? 'manufacturer' : 'calculated',
+        ...p, role: p.role || roleOfType(p.pit_type), capacity_m3: p.rated_capacity_m3 ?? p.calc_capacity_m3, capacity_basis: p.rated_capacity_m3 !== null ? 'manufacturer' : 'calculated',
         fluid_type: ft ? ft.name : null, fluid_code: ft ? ft.code : null, display_color: p.color || (ft ? ft.color : null),
       };
     });
@@ -88,9 +100,11 @@ const methods = {
         available_volume_m3: sum('working_capacity_m3', inUse) - sum('initial_volume_m3', inUse),
         // Mud that can actually be pumped: initial volume above the dead volume.
         usable_volume_m3: pits.filter(inUse).reduce((a, p) => a + Math.max(0, (Number(p.initial_volume_m3) || 0) - (Number(p.dead_volume_m3) || 0)), 0),
-        active_system_m3: sum('initial_volume_m3', (p) => inUse(p) && p.pit_type === 'Active'),
+        active_system_m3: sum('initial_volume_m3', (p) => inUse(p) && p.role === 'Active'),
+        // Capacity of the pits in service by role.
+        by_role: Object.fromEntries(ROLES.map((r) => [r, { pits: pits.filter((p) => inUse(p) && p.role === r).length, capacity_m3: sum('capacity_m3', (p) => inUse(p) && p.role === r) }])),
       },
-      options: { shapes: SHAPES, types: PIT_TYPES, statuses: STATUSES, fluids: types.filter((t) => t.active) },
+      options: { shapes: SHAPES, types: PIT_TYPES, roles: ROLES, statuses: STATUSES, fluids: types.filter((t) => t.active) },
       fluid_types: types,
       next_code: eq.nextCode(this, 'mud_pits', 'pit_code', wellId, 'PIT'),
     };
@@ -101,7 +115,49 @@ const methods = {
   deletePit(id) { return this._tx(() => eq.softDelete(this, { table: 'mud_pits', module: 'pits', id, label: 'Pit' })); },
   reorderPits(wellId, ids) { return this._tx(() => eq.reorder(this, { table: 'mud_pits', module: 'pits', wellId, ids })); },
   previewPitCapacity(p) { return pitCapacity(p); },
+  // A pit layout file (PDF, scanned PDF, Word, Excel or a picture) read into a list of pits for review; nothing is saved.
+  async extractPitLayout(wellId, file) {
+    this._wellOrThrow(wellId);
+    if (!file || !file.bytes || !file.name) throw new Error('No file received.');
+    const res = await require('../services/pitlayout').extractPitLayout(file.name, Buffer.from(file.bytes));
+    const existing = this._all('SELECT id, pit_code, name FROM mud_pits WHERE well_id = ? AND deleted_at IS NULL', [wellId]);
+    const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+    // A pit already configured with the same name is updated instead of added twice.
+    for (const p of res.pits) { const m = existing.find((e) => norm(e.name) === norm(p.name)); p.match_id = m ? m.id : null; p.match_code = m ? m.pit_code : null; }
+    return res;
+  },
+  // The reviewed pits saved in one go: new pits get the next pit IDs; a pit matched to an existing one updates its
+  // name, role, type, dimensions and capacity and keeps everything else (volumes, fluid, colour, status).
+  importPits(wellId, rows) {
+    if (!Array.isArray(rows) || !rows.length) throw new Error('No pits to save.');
+    return this._tx(() => {
+      let added = 0; let updated = 0;
+      for (const [i, x] of rows.entries()) {
+        const name = String(x.name || '').trim();
+        if (!name) throw new Error(`Row ${i + 1}: the pit needs a name.`);
+        const base = x.match_id ? this._get('SELECT * FROM mud_pits WHERE id = ? AND well_id = ? AND deleted_at IS NULL', [x.match_id, wellId]) : null;
+        const row = {
+          ...(base || { status: 'Active', shape: 'Rectangular' }),
+          id: base ? base.id : null, row_version: base ? base.row_version : undefined,
+          pit_code: base ? base.pit_code : eq.nextCode(this, 'mud_pits', 'pit_code', wellId, 'PIT'),
+          name, role: x.role, pit_type: x.pit_type || (base && base.pit_type) || x.role,
+          shape: x.shape || (base && base.shape) || 'Rectangular',
+          length_m: num(x.length_m), width_m: num(x.width_m), height_m: num(x.height_m), diameter_m: num(x.diameter_m),
+          rated_capacity_m3: num(x.rated_capacity_m3),
+        };
+        // A new pit can be filled to the capacity on the layout until a working capacity is set; a pit made smaller
+        // keeps a working capacity no larger than its new capacity.
+        if (row.rated_capacity_m3 !== null && (!base || row.working_capacity_m3 === null || row.working_capacity_m3 === undefined || row.working_capacity_m3 > row.rated_capacity_m3)) row.working_capacity_m3 = row.rated_capacity_m3;
+        if (row.shape === 'Square' && row.length_m !== null && row.width_m !== null && Math.abs(row.length_m - row.width_m) > 1e-6) row.shape = 'Rectangular';
+        try {
+          eq.saveRow(this, { table: 'mud_pits', module: 'pits', wellId, row: prepare(row), cols: COLS, codeCol: 'pit_code', label: 'Pit' });
+        } catch (err) { throw new Error(`${name}: ${err.message}`); }
+        if (base) updated++; else added++;
+      }
+      return { added, updated };
+    });
+  },
 };
 
-const perms = { listFluidTypes: 'read', saveFluidType: 'edit', listPits: 'read', savePit: 'edit', deletePit: 'edit', reorderPits: 'edit', previewPitCapacity: 'read' };
-module.exports = { methods, perms, SHAPES };
+const perms = { listFluidTypes: 'read', saveFluidType: 'edit', listPits: 'read', savePit: 'edit', deletePit: 'edit', reorderPits: 'edit', previewPitCapacity: 'read', extractPitLayout: 'edit', importPits: 'edit' };
+module.exports = { methods, perms, SHAPES, ROLES, PIT_TYPES, V23_SQL, roleOfType };

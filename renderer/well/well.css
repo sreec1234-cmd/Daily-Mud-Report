@@ -450,3 +450,13 @@ select.cem-sel.yes { border-color: var(--ok); color: var(--ok); font-weight: 600
 .wp-svg { border: 1px solid var(--line); border-radius: 8px; overflow: auto; max-height: 82vh; background: #fff; }
 .wp-svg svg { display: block; width: 100%; height: auto; }
 .wp-sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+/* Pit roles and the pit layout review table */
+.tag.role-active { background: var(--ok-soft); color: var(--ok); }
+.tag.role-reserve { background: var(--info-soft); color: var(--info); }
+.tag.role-storage { background: var(--warn-soft); color: var(--warn); }
+#pltab tr.off td { opacity: .45; }
+#pltab tr.off td:first-child { opacity: 1; }
+#pltab .warn { color: var(--warn); }
+#plTot .ok { color: var(--ok); font-weight: 600; }
+#plTot .bad { color: var(--danger); font-weight: 600; }
+.btn.sm { padding: 3px 9px; font-size: 12px; }

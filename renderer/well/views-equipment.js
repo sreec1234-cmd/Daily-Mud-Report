@@ -11,6 +11,7 @@ function pitFields(o) {
   return [
     { k: 'pit_code', label: 'Pit ID', req: true }, { k: 'name', label: 'Pit name', req: true },
     { k: 'pit_type', label: 'Pit type', type: 'select', options: o.types, req: true },
+    { k: 'role', label: 'Role', type: 'select', options: o.roles || ROLES, req: true, help: 'Active: circulated with the mud system. Reserve: mud kept aside. Storage: other fluids kept on location.' },
     { k: 'shape', label: 'Shape', type: 'select', options: o.shapes, req: true },
     { k: 'length_m', label: 'Length', type: 'number', q: 'dimension' }, { k: 'width_m', label: 'Width', type: 'number', q: 'dimension' },
     { k: 'height_m', label: 'Height', type: 'number', q: 'dimension' }, { k: 'diameter_m', label: 'Diameter', type: 'number', q: 'dimension' },
@@ -25,6 +26,10 @@ function pitFields(o) {
   ];
 }
 const DEFAULT_PIT_COLOR = '#9ab8b0';
+const ROLES = ['Active', 'Reserve', 'Storage'];
+// Role a pit type usually has (Active and Suction pits circulate; Storage holds other fluids).
+const roleOfType = (t) => (['Active', 'Suction', 'Intermediate', 'Settling', 'Sand trap', 'Degasser', 'Desander', 'Desilter', 'Trip tank'].includes(t) ? 'Active' : t === 'Storage' ? 'Storage' : 'Reserve');
+const roleTag = (r) => `<span class="tag role-${slug(r || 'Reserve')}">${esc(r || 'Reserve')}</span>`;
 // Colour shown for a pit: its own colour, otherwise its fluid type's colour.
 const pitColor = (p) => p.display_color || DEFAULT_PIT_COLOR;
 const SHAPE_DIMS = { Square: ['length_m', 'width_m', 'height_m'], Rectangular: ['length_m', 'width_m', 'height_m'], 'Vertical Cylindrical': ['diameter_m', 'height_m'], 'Horizontal Cylindrical': ['diameter_m', 'length_m'] };
@@ -32,7 +37,7 @@ const SHAPE_DIMS = { Square: ['length_m', 'width_m', 'height_m'], Rectangular: [
 function pitDialog(p, data, reload) {
   const m = openModal({
     title: p.id ? `${p.pit_code} · ${p.name}` : 'New mud pit', size: 'medium',
-    body: `<div class="formrow" id="pf">${fields(pitFields(data.options), { pit_type: 'Active', shape: 'Rectangular', status: 'Active', pit_code: data.next_code, ...p })}</div>
+    body: `<div class="formrow" id="pf">${fields(pitFields(data.options), { pit_type: 'Active', role: p.role || roleOfType(p.pit_type || 'Active'), shape: 'Rectangular', status: 'Active', pit_code: data.next_code, ...p })}</div>
       <p class="hint" id="pitHint"></p>`,
     buttons: [{ label: 'Cancel' }, { label: 'Save pit', cls: 'primary', onClick: async (mm) => {
       const { own_color: own, ...v } = readFields($('#pf', mm.body));
@@ -40,6 +45,10 @@ function pitDialog(p, data, reload) {
     } }],
   });
   const form = $('#pf', m.body);
+  // A new pit takes the usual role of its type until the role is picked by hand.
+  let roleTouched = !!p.id;
+  $('[data-k="role"]', form).addEventListener('change', () => { roleTouched = true; });
+  $('[data-k="pit_type"]', form).addEventListener('change', (e) => { if (!roleTouched) $('[data-k="role"]', form).value = roleOfType(e.target.value); });
   const fluidColor = () => { const t = (data.options.fluids || []).find((x) => String(x.id) === $('[data-k="fluid_type_id"]', form).value); return t ? t.color : DEFAULT_PIT_COLOR; };
   $('[data-k="own_color"]', form).checked = !!p.color;
   $('[data-k="color"]', form).value = p.color || fluidColor();
@@ -83,6 +92,124 @@ function fluidColoursDialog(types, reload) {
   $('#ftAdd', m.body).onclick = () => $('#ftab tbody', m.body).insertAdjacentHTML('beforeend', row({ color: DEFAULT_PIT_COLOR }));
 }
 
+// ---------- pit layout import ----------
+// A pit layout in the rig's own format is read into a table of pits; the user checks and corrects every row (name,
+// role, type, capacity, dimensions) before anything is saved. Pits with the same name as a configured pit update it.
+const LAYOUT_ACCEPT = '.pdf,.docx,.xlsx,.xlsm,.csv,.png,.jpg,.jpeg';
+function pitImportDialog(data, reload) {
+  let res = null;
+  const m = openModal({ title: 'Import pit layout', body: '<div id="pli"></div>', buttons: [] });
+  const box = $('#pli', m.body);
+  const foot = (html) => { m.foot.innerHTML = html; };
+  function step1(error) {
+    box.innerHTML = `<p class="hint" style="margin-top:0">Choose the rig's pit layout. The pits, their capacities and dimensions are read from it and shown here for checking; nothing is saved until you click Save.</p>
+      <div class="dropzone" id="pldz"><div style="font-size:28px">⇪</div><b>Drop the pit layout here</b> or click to choose it
+        <div class="hint">PDF (a drawing, or a scanned page: read by OCR), Word (.docx), Excel (.xlsx) or a picture (.png, .jpg). Old .doc and .xls files: save them as .docx or .xlsx first.</div></div>
+      <input type="file" id="plfi" accept="${LAYOUT_ACCEPT}" class="hidden">
+      ${error ? `<div class="notice warn" style="margin-top:10px">${esc(error)}</div>` : ''}`;
+    foot('<button class="btn" data-x>Cancel</button>');
+    $('[data-x]', m.foot).onclick = m.close;
+    const dz = $('#pldz', box); const fi = $('#plfi', box);
+    dz.onclick = () => fi.click();
+    dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('over'); };
+    dz.ondragleave = () => dz.classList.remove('over');
+    dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove('over'); if (e.dataTransfer.files[0]) load(e.dataTransfer.files[0]); };
+    fi.onchange = () => { if (fi.files[0]) load(fi.files[0]); };
+  }
+  async function load(file) {
+    $('#pldz', box).innerHTML = `<b>Reading ${esc(file.name)}…</b><div class="hint">${/\.(pdf|png|jpe?g)$/i.test(file.name) ? 'A scanned page or picture is read by OCR: this can take up to a minute.' : 'Finding the pits in the layout.'}</div>`;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      res = await api.db('extractPitLayout', S1.wellId, { name: file.name, bytes });
+      if (!res.pits.length) { step1(`No pits were recognised in ${file.name}. ${res.notes.join(' ')}`); return; }
+      res.rows = res.pits.map((p) => ({ ...p }));
+      step2();
+    } catch (err) { step1(err.message); }
+  }
+  // Shown rounded: the layout's 120 bbl reads 120, not 119.999998 after the trip through m³.
+  const rn = (v, q) => (blank(v) ? '' : Math.round(Number(dn(v, q)) * 1000) / 1000);
+  const capIn = (r) => rn(r.rated_capacity_m3, 'volume');
+  function totals() {
+    const sel = res.rows.filter((r) => r.include);
+    const by = Object.fromEntries(ROLES.map((ro) => [ro, sel.filter((r) => r.role === ro)]));
+    const cap = (xs) => xs.reduce((a, r) => a + (Number(r.rated_capacity_m3) || 0), 0);
+    const stated = (k, xs) => {
+      const s = (res.stated || {})[k];
+      if (blank(s)) return '';
+      const ok = Math.abs(s - cap(xs)) <= Math.max(0.05, s * 0.005);
+      return ` <span class="${ok ? 'ok' : 'bad'}" title="Total written on the layout">layout says ${dv(s, 'volume', 0)} ${esc(ul('volume'))} ${ok ? '✓' : '≠'}</span>`;
+    };
+    return `<b>${sel.length}</b> of ${res.rows.length} pits selected ·
+      ${ROLES.map((ro) => `${roleTag(ro)} ${by[ro].length} pits, ${dv(cap(by[ro]), 'volume', 1)} ${esc(ul('volume'))}${stated(ro.toLowerCase(), by[ro])}`).join(' · ')}
+      · Total ${dv(cap(sel), 'volume', 1)} ${esc(ul('volume'))}${stated('total', sel)}`;
+  }
+  function step2() {
+    const o = data.options;
+    const row = (r, i) => `<tr data-i="${i}" class="${r.include ? '' : 'off'}">
+      <td><input type="checkbox" data-f="include" style="width:auto" ${r.include ? 'checked' : ''}></td>
+      <td><input data-f="name" value="${esc(r.name)}" style="min-width:150px"></td>
+      <td><select data-f="role" style="min-width:96px">${opt(ROLES, r.role)}</select></td>
+      <td><select data-f="pit_type" style="min-width:120px">${opt(o.types, r.pit_type)}</select></td>
+      <td><input data-f="rated_capacity_m3" data-q="volume" type="number" step="any" value="${esc(capIn(r))}" style="width:90px"></td>
+      ${['length_m', 'width_m', 'height_m'].map((k) => `<td><input data-f="${k}" data-q="dimension" type="number" step="any" value="${esc(rn(r[k], 'dimension'))}" style="width:70px"></td>`).join('')}
+      <td class="muted small">${esc([r.bbl_per_ft !== null ? `${r.bbl_per_ft} bbl/ft` : '', r.bbl_per_in !== null ? `${r.bbl_per_in} bbl/in` : ''].filter(Boolean).join(' · '))}</td>
+      <td class="small">${r.match_code ? `<span class="tag" title="A configured pit has this name: it is updated">updates ${esc(r.match_code)}</span>` : '<span class="muted">new</span>'}</td>
+      <td class="small">${r.warnings.length ? `<span class="warn">${esc(r.warnings.join(' '))}</span>` : ''}</td></tr>`;
+    box.innerHTML = `<div class="toolbar" style="gap:10px;margin-bottom:8px"><b>${esc(res.file)}</b><span class="hint">Check each pit against the layout. Untick what is not a mud pit; set the role of each pit.</span></div>
+      ${res.notes.length ? `<div class="notice info">${res.notes.map((n) => esc(n)).join('<br>')}</div>` : ''}
+      <div class="toolbar" style="gap:8px;margin-bottom:6px"><label style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="plAll" style="width:auto" checked> All</label>
+        <span class="spacer"></span><span class="hint">Role for the ticked pits:</span>${ROLES.map((ro) => `<button class="btn sm" data-setrole="${ro}">${ro}</button>`).join('')}
+        <button class="btn sm" id="plAdd">+ Add a row</button></div>
+      <div style="overflow:auto;max-height:52vh"><table class="edit compact" id="pltab"><thead><tr><th></th><th>Pit name</th><th>Role</th><th>Type</th>
+        <th>${uh('Capacity', 'volume')}</th><th>${uh('L', 'dimension')}</th><th>${uh('W', 'dimension')}</th><th>${uh('H', 'dimension')}</th><th>Strapping</th><th>Pit</th><th>Check</th></tr></thead>
+        <tbody>${res.rows.map(row).join('')}</tbody></table></div>
+      <div class="hint" id="plTot" style="margin-top:8px">${totals()}</div>
+      <p class="hint">Each capacity is saved as the pit capacity, and a new pit's working capacity starts equal to it. Dimensions are optional. Dead and initial volumes, fluid and colour are set on each pit afterwards.</p>`;
+    foot('<button class="btn" data-back>Choose another file</button><span class="spacer"></span><button class="btn" data-x>Cancel</button><button class="btn primary" data-save>Save pits</button>');
+    $('[data-x]', m.foot).onclick = m.close;
+    $('[data-back]', m.foot).onclick = () => step1();
+    const read = (tr) => {
+      const r = res.rows[Number(tr.dataset.i)];
+      for (const el of $$('[data-f]', tr)) {
+        const k = el.dataset.f;
+        if (el.type === 'checkbox') r[k] = el.checked;
+        else if (el.dataset.q) r[k] = cv(el.value, el.dataset.q);
+        else r[k] = el.value;
+      }
+      tr.classList.toggle('off', !r.include);
+    };
+    const refresh = () => { $('#plTot', box).innerHTML = totals(); const n = res.rows.filter((r) => r.include).length; $('[data-save]', m.foot).textContent = `Save ${n} pit${n === 1 ? '' : 's'}`; };
+    const tab = $('#pltab', box);
+    tab.addEventListener('input', (e) => { const tr = e.target.closest('tr[data-i]'); if (tr) { read(tr); refresh(); } });
+    tab.addEventListener('change', (e) => {
+      const tr = e.target.closest('tr[data-i]'); if (!tr) return;
+      // A new type brings its usual role.
+      if (e.target.dataset.f === 'pit_type') $('[data-f="role"]', tr).value = roleOfType(e.target.value);
+      read(tr); refresh();
+    });
+    $('#plAll', box).onchange = (e) => { $$('tr[data-i] [data-f="include"]', tab).forEach((c) => { c.checked = e.target.checked; read(c.closest('tr')); }); refresh(); };
+    $$('[data-setrole]', box).forEach((b) => { b.onclick = () => { $$('tr[data-i]', tab).forEach((tr) => { if ($('[data-f="include"]', tr).checked) { $('[data-f="role"]', tr).value = b.dataset.setrole; read(tr); } }); refresh(); }; });
+    $('#plAdd', box).onclick = () => {
+      res.rows.push({ include: true, name: '', role: 'Reserve', pit_type: 'Reserve', rated_capacity_m3: null, length_m: null, width_m: null, height_m: null, bbl_per_ft: null, bbl_per_in: null, warnings: [], match_id: null });
+      tab.querySelector('tbody').insertAdjacentHTML('beforeend', row(res.rows[res.rows.length - 1], res.rows.length - 1));
+      refresh();
+    };
+    $('[data-save]', m.foot).onclick = async () => {
+      const rows = res.rows.filter((r) => r.include);
+      if (!rows.length) { toast('Tick at least one pit to save.', true); return; }
+      const unnamed = rows.findIndex((r) => !String(r.name || '').trim());
+      if (unnamed >= 0) { toast('Every ticked pit needs a name.', true); return; }
+      try {
+        const out = await call('importPits', S1.wellId, rows.map((r) => ({ name: r.name.trim(), role: r.role, pit_type: r.pit_type, rated_capacity_m3: r.rated_capacity_m3, length_m: r.length_m, width_m: r.width_m, height_m: r.height_m, match_id: r.match_id })));
+        toast(`${out.added} pit${out.added === 1 ? '' : 's'} added${out.updated ? `, ${out.updated} updated` : ''}`);
+        m.close(); reload();
+      } catch (err) { /* call() shows the message */ }
+    };
+    refresh();
+  }
+  step1();
+}
+
 s1view('s1-pits', async () => {
   const h = await wellHeader('Mud pit configuration', 'Well management · Step 7', 's1-pits');
   if (!h) return;
@@ -93,19 +220,20 @@ s1view('s1-pits', async () => {
   h.body.innerHTML = `
     <div class="kpis">${kpi('Pits', t.pits)}${kpi('Total system capacity', vol(t.system_capacity_m3, 1), 'pits in service')}${kpi('Working capacity', vol(t.working_capacity_m3, 1))}
       ${kpi('Dead volume', vol(t.dead_volume_m3, 1))}${kpi('Initial volume', vol(t.initial_volume_m3, 1))}${kpi('Usable volume', vol(t.usable_volume_m3, 1), 'initial above dead volume')}
-      ${kpi('Available to fill', vol(t.available_volume_m3, 1), 'working minus initial')}${kpi('Active system', vol(t.active_system_m3, 1), 'initial volume in active pits')}</div>
+      ${kpi('Available to fill', vol(t.available_volume_m3, 1), 'working minus initial')}${kpi('Active system', vol(t.active_system_m3, 1), 'initial volume in active pits')}
+      ${ROLES.map((r) => kpi(`${r} pits`, vol(((t.by_role || {})[r] || {}).capacity_m3 || 0, 1), `${((t.by_role || {})[r] || {}).pits || 0} pit${((t.by_role || {})[r] || {}).pits === 1 ? '' : 's'}, capacity`)).join('')}</div>
     <div class="panel"><div class="toolbar" style="margin-bottom:4px"><h2 style="margin:0">Pit layout</h2><span class="hint">Drag pits to change their order. Fill shows the initial volume; the dashed line is the dead volume.</span><span class="spacer"></span>
-      ${can('edit') ? '<button class="btn" id="fluidCols">Fluid colours</button><button class="btn primary" id="addPit">+ Add pit</button>' : ''}</div>
+      ${can('edit') ? '<button class="btn" id="fluidCols">Fluid colours</button><button class="btn" id="importPits" title="Read the pits from a pit layout: PDF (also scanned), Word, Excel or a picture">Import pit layout</button><button class="btn primary" id="addPit">+ Add pit</button>' : ''}</div>
       <div class="legend">${data.fluid_types.filter((t) => t.active).map((t) => `<span><span class="swatch" style="background:${esc(t.color)}"></span>${esc(t.name)}${t.code ? ` (${esc(t.code)})` : ''}</span>`).join('')}</div>
       ${data.pits.length ? `<div class="pitmap" id="pitmap">${data.pits.map((p) => {
     const cap = p.capacity_m3 || 0; const hgt = 40 + 80 * (cap / maxCap); const wid = /Cylindrical/.test(p.shape) ? 70 : 110;
     const fill = cap ? Math.min(100, ((p.initial_volume_m3 || 0) / cap) * 100) : 0; const dead = cap ? Math.min(100, ((p.dead_volume_m3 || 0) / cap) * 100) : 0;
     return `<div class="pit" draggable="${can('edit')}" data-id="${p.id}"><div class="nm">${esc(p.pit_code)} · ${esc(p.name)}</div>
       <div class="tank" style="height:${hgt}px;width:${wid}px;border-radius:${/Vertical/.test(p.shape) ? '6px' : /Horizontal/.test(p.shape) ? '40px' : '2px'}"><i style="height:${fill}%;background:${esc(pitColor(p))}"></i>${dead ? `<u style="bottom:${dead}%"></u>` : ''}</div>
-      <div class="meta"><span class="swatch" style="background:${esc(pitColor(p))}"></span>${esc(p.fluid_type || 'No fluid type')}<br>${esc(p.pit_type)} · ${esc(p.shape)}<br>${vol(cap, 1)} ${p.capacity_basis === 'manufacturer' ? '<span class="tag approved">mfr</span>' : '<span class="tag calculated">calc</span>'}<br>${pill(p.status)}</div></div>`;
-  }).join('')}</div>` : '<div class="empty">No pits yet. Add the rig\'s mud pits with their dimensions.</div>'}</div>
+      <div class="meta"><span class="swatch" style="background:${esc(pitColor(p))}"></span>${esc(p.fluid_type || 'No fluid type')}<br>${roleTag(p.role)} ${esc(p.pit_type)} · ${esc(p.shape)}<br>${vol(cap, 1)} ${p.capacity_basis === 'manufacturer' ? '<span class="tag approved">mfr</span>' : '<span class="tag calculated">calc</span>'}<br>${pill(p.status)}</div></div>`;
+  }).join('')}</div>` : '<div class="empty">No pits yet. Add the rig\'s mud pits with their dimensions, or import the rig\'s pit layout (PDF, Word, Excel or a picture).</div>'}</div>
     <div class="panel" style="padding:0">${dataTable([
-    { k: 'pit_code', label: 'ID', fmt: (r) => `<b>${esc(r.pit_code)}</b>` }, { k: 'name', label: 'Name' }, { k: 'pit_type', label: 'Type' },
+    { k: 'pit_code', label: 'ID', fmt: (r) => `<b>${esc(r.pit_code)}</b>` }, { k: 'name', label: 'Name' }, { k: 'role', label: 'Role', fmt: (r) => roleTag(r.role) }, { k: 'pit_type', label: 'Type' },
     { k: 'fluid_type', label: 'Fluid', fmt: (r) => `<span class="swatch" style="background:${esc(pitColor(r))}"></span>${esc(r.fluid_type || '')}${r.color ? ' <span class="muted">(own colour)</span>' : ''}` }, { k: 'shape', label: 'Shape' },
     { k: 'dims', label: `Dimensions (${ul('dimension')})`, fmt: (r) => (SHAPE_DIMS[r.shape] || []).map((k) => `${k[0].toUpperCase()} ${dv(r[k], 'dimension')}`).join(' · ') },
     { k: 'calc_capacity_m3', label: 'Calculated', q: 'volume', cls: 'calcval' }, { k: 'rated_capacity_m3', label: 'Manufacturer', q: 'volume' },
@@ -115,6 +243,7 @@ s1view('s1-pits', async () => {
   const find = (id) => data.pits.find((p) => p.id === Number(id));
   if ($('#addPit')) $('#addPit').onclick = () => pitDialog({}, data, reload);
   if ($('#fluidCols')) $('#fluidCols').onclick = () => fluidColoursDialog(data.fluid_types, reload);
+  if ($('#importPits')) $('#importPits').onclick = () => pitImportDialog(data, reload);
   $$('[data-edit]').forEach((b) => { b.onclick = () => pitDialog(find(b.dataset.edit), data, reload); });
   $$('.pit').forEach((el) => { el.ondblclick = () => can('edit') && pitDialog(find(el.dataset.id), data, reload); });
   $$('[data-dup]').forEach((b) => { b.onclick = () => { const { id, row_version, ...p } = find(b.dataset.dup); pitDialog({ ...p, pit_code: data.next_code, name: `${p.name} (copy)` }, data, reload); }; });

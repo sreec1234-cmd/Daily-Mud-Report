@@ -27,7 +27,7 @@ const methods = {
   // Pits of the well and the hole, with their initial volume and system.
   _concLocations(wellId) {
     const { pits } = this.listPits(wellId);
-    return [...pits.map((p) => ({ key: String(p.id), name: p.name, code: p.pit_code, pit_type: p.pit_type, system: ACTIVE_TYPES.includes(p.pit_type) ? 'active' : 'reserve', initial_m3: num(p.initial_volume_m3) || 0 })),
+    return [...pits.map((p) => ({ key: String(p.id), name: p.name, code: p.pit_code, pit_type: p.pit_type, system: require('./tankroles').baseRole(p), initial_m3: num(p.initial_volume_m3) || 0 })),
       { key: HOLE, name: 'Hole', code: 'HOLE', pit_type: null, system: 'hole', initial_m3: 0 }];
   },
   // Products of the well (consumed or in a formulation of the fluid master), with the mass and volume of a quantity,

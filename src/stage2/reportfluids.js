@@ -298,10 +298,10 @@ const methods = {
     for (const t of earlier) for (const [k, v] of moves(t)) add(k, v);
     for (const f of fills) { add(HOLE, f.hole_fill_m3); if (f.fill_loc) add(f.fill_loc, -f.hole_fill_m3); }
     if (includeProducts) for (const [k, v] of this._productAdds(report, { earlier: true })) add(k, v.product_m3 + v.weight_m3);
-    const order = (p) => (p.pit_type === 'Active' ? 0 : p.pit_type === 'Suction' ? 1 : p.pit_type === 'Reserve' ? 2 : 3);
+    const order = (p) => (p.role === 'Active' || (!p.role && p.pit_type === 'Active') ? (p.pit_type === 'Suction' ? 1 : 0) : p.role === 'Storage' ? 3 : 2);
     const list = [...pits].sort((a, b) => order(a) - order(b) || (a.sort || 0) - (b.sort || 0) || a.id - b.id).map((p) => ({
-      key: String(p.id), id: p.id, name: p.name, code: p.pit_code, kind: 'pit', pit_type: p.pit_type, system: R.after[String(p.id)] || (ACTIVE_TYPES.includes(p.pit_type) ? 'active' : 'reserve'),
-      system_before: R.before[String(p.id)] || (ACTIVE_TYPES.includes(p.pit_type) ? 'active' : 'reserve'),
+      key: String(p.id), id: p.id, name: p.name, code: p.pit_code, kind: 'pit', pit_type: p.pit_type, role: p.role || null, system: R.after[String(p.id)] || require('./tankroles').baseRole(p),
+      system_before: R.before[String(p.id)] || require('./tankroles').baseRole(p),
       fluid_type: p.fluid_type, color: p.display_color, capacity_m3: num(p.capacity_m3), working_m3: num(p.working_capacity_m3), dead_m3: num(p.dead_volume_m3), status: p.status,
       initial_m3: num(p.initial_volume_m3) || 0, opening_m3: (num(p.initial_volume_m3) || 0) + (net.get(String(p.id)) || 0),
     }));
@@ -379,7 +379,7 @@ const methods = {
     const holeLoc = locs.find((l) => l.key === HOLE);
     if (calc.ok && firstReport) holeLoc.opening_m3 = calc.hole_m3;
     const pits = locs.filter((l) => l.kind === 'pit');
-    const defFill = (pits.find((l) => l.pit_type === 'Active') || pits.find((l) => l.pit_type === 'Suction') || pits[0] || {}).key || null;
+    const defFill = (pits.find((l) => l.pit_type === 'Active') || pits.find((l) => l.pit_type === 'Suction') || pits.find((l) => l.system === 'active') || pits[0] || {}).key || null;
     const fillLoc = data.fill_loc && locs.some((l) => l.key === data.fill_loc) ? data.fill_loc : defFill;
     // Fluid stock opening from the earlier reports.
     const fluids = this._fluidCatalog(report);
@@ -449,7 +449,7 @@ const methods = {
     const key = String(pit.id);
     // Capacity as the 14.0 locations show it (listPits works it out from the rated or calculated capacity).
     const capOf = (id) => { const x = this.listPits(wellId).pits.find((q) => q.id === id); return x ? num(x.capacity_m3) : null; };
-    const system = this._roleTimeline(wellId).current[String(pit.id)] || (ACTIVE_TYPES.includes(pit.pit_type) ? 'active' : 'reserve');
+    const system = this._roleTimeline(wellId).current[String(pit.id)] || require('./tankroles').baseRole(pit);
     const pits = new Map(this._all('SELECT id, name FROM mud_pits WHERE well_id = ?', [wellId]).map((x) => [String(x.id), x.name]));
     const where = (k) => (k === HOLE ? 'Hole' : pits.get(k) || k || '');
     let bal = num(pit.initial_volume_m3) || 0;
