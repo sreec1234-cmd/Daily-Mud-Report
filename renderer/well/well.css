@@ -460,3 +460,15 @@ select.cem-sel.yes { border-color: var(--ok); color: var(--ok); font-weight: 600
 #plTot .ok { color: var(--ok); font-weight: 600; }
 #plTot .bad { color: var(--danger); font-weight: 600; }
 .btn.sm { padding: 3px 9px; font-size: 12px; }
+/* 13.0 Mixing: balance of the volume mixed (cards at the top, bar on each mix). */
+.pump-kpis .kpi.kpi-ok { border-left: 4px solid var(--ok); }
+.pump-kpis .kpi.kpi-bad { border-left: 4px solid var(--danger); background: var(--warn-soft); }
+.pump-kpis .kpi .s b.ok { color: var(--ok); }
+.pump-kpis .kpi .s b.bad { color: var(--danger); }
+.mix-card .fl-dist-t select, .mix-card .fl-dist-t input { min-width: 0; max-width: 180px; }
+.mix-card .fl-dist-t [data-mxts], .mix-card .fl-dist-t [data-mxvia] { min-width: 0; max-width: 130px; }
+.mix-card .fl-dist-t [data-mxtk] { width: 170px; }
+.mix-card .fl-dist-t select[data-mxts] { width: 96px; max-width: none; }
+.mix-card .fl-dist-t select[data-mxtmt] { width: 140px; min-width: 0 !important; }
+.mix-card .fl-dist-t .qty input { width: 84px; }
+.mix-card .mix-calc .qty input { width: 96px; }

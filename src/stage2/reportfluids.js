@@ -529,7 +529,9 @@ const methods = {
   validateReportFluids(reportId, data, { inventoryTx = null, geometry = null } = {}) {
     const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
     if (!report) throw new Error('Report not found.');
-    return this._fluidEval(report, this._cleanFluidData(report, data), { invTx: inventoryTx, geometry });
+    // The consumption of a mix as on screen goes into the tanks of the mix (its share of the volume mixed).
+    const invTx = Array.isArray(inventoryTx) && data && Array.isArray(data.mixes) ? MIX.bindMixLines(inventoryTx, data.mixes) : inventoryTx;
+    return this._fluidEval(report, this._cleanFluidData(report, data), { invTx, geometry });
   },
 
   // Fluid lines: the fluid label, unit price (master price unless typed) and price unit come from the fluid master.

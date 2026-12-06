@@ -98,7 +98,7 @@ test('mix checks: tank, volume to mix, transfers and removed mixes', async () =>
   ] });
   const msg = c.errors.map((e) => e.message).join(' | ');
   assert.match(msg, /its mix has been removed/);
-  assert.match(msg, /Mix A": choose the tank/);
+  assert.match(msg, /Mix A": volume not balanced: 5 m³ mixed, 0 m³ put into the tanks and the hole .5 m³ not distributed./);
   assert.match(msg, /transfer 1: the tank is the mix tank itself/);
   assert.match(msg, /transfer 2: enter the volume/);
   const w = c.warnings.map((e) => e.message).join(' | ');
@@ -118,4 +118,43 @@ test('mixing: transfers to the hole, typed or the calculated hole fill', () => {
   assert.equal(ev.errors.length, 0, JSON.stringify(ev.errors));
   const r = ev.mixes[0];
   assert.equal(r.to_hole_m3, 4); assert.equal(r.to_tanks_m3, 3); assert.equal(r.transferred_m3, 7); assert.equal(r.left_m3, 3);
+});
+
+test('mix without a mix tank: the volume mixed is shared into the tanks and the hole, and must balance', async () => {
+  const { db, bar, emu, A2, R1, r1 } = await setup();
+  const vBar = 200 * 100 * LB / 4200; const vEmu = 4 * 55 * 0.003785411784;
+  const target = 2000 * BBL; const up = MIX.makeUp(target, vBar + vEmu, { oil: 80, water: 20 });
+  const toA2 = 1000 * BBL; const toR1 = 900 * BBL; const toHole = target - toA2 - toR1;
+  const mixes = [{ id: 'nt', name: 'Spud mix', system: 'active', target_m3: target, water_m3: up.water_m3, base_m3: up.base_m3, mud_type: 'OBM', mw_kgm3: 1198.26,
+    transfers: [{ to: A2, volume_m3: toA2, mud_type: 'OBM', mw_kgm3: 1198.26 }, { to: R1, volume_m3: toR1 }, { to: 'hole', via: A2, volume_m3: toHole }] }];
+  const tx = [{ tx_type: 'receipt', sub_type: 'Purchase', product_id: bar, qty: 500 }, { tx_type: 'receipt', sub_type: 'Purchase', product_id: emu, qty: 10 },
+    { tx_type: 'consumption', sub_type: 'Fresh mix', product_id: bar, qty: 200, mix_id: 'nt' }, { tx_type: 'consumption', sub_type: 'Fresh mix', product_id: emu, qty: 4, mix_id: 'nt' }];
+  const chk = db.validateReportInventory(r1, tx, { mixes });
+  assert.equal(chk.errors.length, 0, JSON.stringify(chk.errors));
+  const m = chk.mixes[0];
+  near(m.mixed_m3, target, 1e-9); assert.equal(m.balanced, true); near(m.left_m3, 0, 1e-9);
+  near(m.to_hole_m3, toHole, 1e-12); near(m.to_tanks_m3, toA2 + toR1, 1e-12);
+  // The products are split over the tanks (the hole share in its pit), in proportion: the parts add up exactly.
+  db.saveReportInventory(r1, tx, { strict: true, mixes });
+  const rows = db._all("SELECT pit_id, SUM(qty) q FROM report_inventory_tx WHERE report_id = ? AND tx_type = 'consumption' AND product_id = ? GROUP BY pit_id", [r1, bar]);
+  const q = Object.fromEntries(rows.map((x) => [x.pit_id, x.q]));
+  near(q[A2], 200 * (toA2 + toHole) / target, 1e-9); near(q[R1], 200 * toR1 / target, 1e-9); near(q[A2] + q[R1], 200, 1e-12);
+  // 14.0: each tank closes with what it was given, the hole with its share; the report balances.
+  const f = db.saveReportFluids(r1, { tx: [], mixes: db.getReportInventory(r1).mixes }, { strict: true });
+  assert.equal(f.errors.length, 0, JSON.stringify(f.errors));
+  const back = db.getReportFluids(r1);
+  const L = (k) => back.check.locations.find((l) => l.key === String(k));
+  near(L(A2).closing_m3, 20 + toA2, 1e-9); near(L(R1).closing_m3, 5 + toR1, 1e-9); near(L('hole').closing_m3, toHole, 1e-9);
+  assert.ok(back.check.balance.ok, JSON.stringify(back.check.balance.checks.filter((c) => !c.ok)));
+  // As on screen (13.0 lines not yet split over the tanks): 14.0 puts the products into the tanks of the mix too.
+  const live = db.validateReportFluids(r1, { tx: [], mixes }, { inventoryTx: tx.map((t) => ({ ...t, dist: [] })) });
+  const LL = (k) => live.locations.find((l) => l.key === String(k));
+  near(LL(A2).closing_m3, 20 + toA2, 1e-9); near(LL(R1).closing_m3, 5 + toR1, 1e-9); near(LL('hole').closing_m3, toHole, 1e-9);
+  assert.ok(live.balance.ok, JSON.stringify(live.balance.checks.filter((c) => !c.ok)));
+  assert.equal(db.getReportInventory(r1).mixes[0].transfers[0].mud_type, 'OBM');
+  // Not balanced: 100 bbl not put anywhere is an error; a hole share without its pit too.
+  const bad = db.validateReportInventory(r1, tx, { mixes: [{ ...mixes[0], transfers: [{ to: A2, volume_m3: toA2 }, { to: R1, volume_m3: toR1 }, { to: 'hole', volume_m3: toHole - 100 * BBL }] }] });
+  const msg = bad.errors.map((e) => e.message).join(' | ');
+  assert.match(msg, /volume not balanced: .* \(15\.899 m³ not distributed\)/);
+  assert.match(msg, /transfer 3: choose the pit the hole is filled from/);
 });

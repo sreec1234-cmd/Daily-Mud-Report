@@ -86,13 +86,15 @@ const methods = {
       let include = f ? f.include_treatment !== 0 : true;
       let fillLoc = f ? f.fill_loc : null; let fill = f ? num(f.hole_fill_m3) : null; let hole = f ? num(f.hole_m3) : null;
       if (live && live.reportId === r.id) {
-        if (Array.isArray(live.inventoryTx)) {
-          lines = expandInvTx(live.inventoryTx).map((t, i) => ({ ...t, seq: i + 1 })).filter((t) => t.tx_type === 'consumption' && num(t.product_id) && num(t.qty) > 0)
+        // The consumption of a mix as on screen goes into the tanks of the mix (its share of the volume mixed).
+        const liveTx = Array.isArray(live.inventoryTx) && live.fluidData && Array.isArray(live.fluidData.mixes) ? require('./mixing').bindMixLines(live.inventoryTx, live.fluidData.mixes) : live.inventoryTx;
+        if (Array.isArray(liveTx)) {
+          lines = expandInvTx(liveTx).map((t, i) => ({ ...t, seq: i + 1 })).filter((t) => t.tx_type === 'consumption' && num(t.product_id) && num(t.qty) > 0)
             .map((t) => ({ seq: t.seq, sub_type: t.sub_type, product_id: num(t.product_id), qty: num(t.qty), pit_id: num(t.pit_id), section_id: num(t.section_id) }));
         }
         if (live.fluidData) {
           const data = this._cleanFluidData(r, live.fluidData);
-          liveEval = this._fluidEval(r, data, { invTx: Array.isArray(live.inventoryTx) ? live.inventoryTx : null, geometry: live.geometry || null });
+          liveEval = this._fluidEval(r, data, { invTx: Array.isArray(liveTx) ? liveTx : null, geometry: live.geometry || null });
           tx = [...data.tx, ...(liveEval.eq_tx || [])].map((t, i) => ({ ...t, seq: i + 1 }));
           include = data.include_treatment;
           const T = liveEval.totals;
