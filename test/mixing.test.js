@@ -105,3 +105,17 @@ test('mix checks: tank, volume to mix, transfers and removed mixes', async () =>
   assert.match(w, /Mix B": volume mixed 2 m³ is 8 m³ less than the volume to mix/);
   assert.match(w, /5 m³ transferred is more than the 2 m³ mixed/);
 });
+
+test('mixing: transfers to the hole, typed or the calculated hole fill', () => {
+  const MIX = require('../src/stage2/mixing');
+  const mixes = [{ id: 'h1', name: 'Hole mix', system: 'active', tank: 7, water_m3: 10, transfers: [{ to: 'hole', volume_m3: 4 }, { to: 8, volume_m3: 3 }] }];
+  const lines = MIX.mixFluidLines(mixes);
+  assert.deepEqual(lines.filter((l) => l.tx_type === 'transfer').map((l) => [l.from_loc, l.to_loc, l.volume_m3]), [['7', 'hole', 4], ['7', '8', 3]]);
+  // A calculated hole: the hole fill of 14.0 is taken from the mix tank, so no transfer line is booked for it.
+  const auto = [{ ...mixes[0], transfers: [{ to: 'hole', volume_m3: 4, auto: true }, { to: 8, volume_m3: 3 }] }];
+  assert.deepEqual(MIX.mixFluidLines(auto).filter((l) => l.tx_type === 'transfer').map((l) => l.to_loc), ['8']);
+  const ev = MIX.evaluateMixes(auto, [], new Map(), () => ({ volume_m3: null }), [{ id: 7, name: 'Mix tank' }, { id: 8, name: 'Active 2' }]);
+  assert.equal(ev.errors.length, 0, JSON.stringify(ev.errors));
+  const r = ev.mixes[0];
+  assert.equal(r.to_hole_m3, 4); assert.equal(r.to_tanks_m3, 3); assert.equal(r.transferred_m3, 7); assert.equal(r.left_m3, 3);
+});

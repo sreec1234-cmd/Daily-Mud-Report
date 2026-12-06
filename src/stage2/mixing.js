@@ -15,6 +15,7 @@ const { num, str } = require('../stage1/core');
 const SECTION = '2.13';
 const SYSTEMS = ['active', 'reserve'];
 const TOL = 1e-3; // m3 (1 litre): volume mixed against the volume to mix
+const HOLE = 'hole';
 
 const V24_SQL = `
 ALTER TABLE report_inventory ADD COLUMN mixes_json TEXT;
@@ -41,7 +42,8 @@ function cleanMixes(list) {
       owr_oil: pos(m.owr_oil),
       owr_water: pos(m.owr_water),
       remarks: str(m.remarks),
-      transfers: (Array.isArray(m.transfers) ? m.transfers : []).filter((t) => t && (num(t.to) || num(t.volume_m3) !== null)).map((t) => ({ to: num(t.to), volume_m3: num(t.volume_m3) })),
+      transfers: (Array.isArray(m.transfers) ? m.transfers : []).filter((t) => t && (t.to === HOLE || num(t.to) || num(t.volume_m3) !== null))
+        .map((t) => (t.to === HOLE ? { to: HOLE, volume_m3: num(t.volume_m3), auto: !!t.auto } : { to: num(t.to), volume_m3: num(t.volume_m3) })),
     };
   });
 }
@@ -61,6 +63,8 @@ function mixFluidLines(mixes) {
     if (m.base_m3 > 0) out.push({ ...base, tx_type: 'receipt', sub_type: 'Base fluid', from_loc: null, to_loc: tank, volume_m3: m.base_m3 });
     for (const t of m.transfers) {
       if (!t.to || !(t.volume_m3 > 0) || t.to === m.tank) continue;
+      if (t.to === HOLE && t.auto) continue; // the calculated hole fill of 14.0, from the mix tank
+
       out.push({ ...base, tx_type: 'transfer', sub_type: 'Pit to pit', from_loc: tank, to_loc: String(t.to), volume_m3: t.volume_m3 });
     }
   }
@@ -83,7 +87,7 @@ function bindMixLines(tx, mixes) {
 function evaluateMixes(mixesIn, tx, products, addedBy, pits = []) {
   const errors = []; const warnings = [];
   const mixes = cleanMixes(mixesIn);
-  const pitName = (id) => { const p = pits.find((x) => x.id === Number(id)); return p ? p.name : null; };
+  const pitName = (id) => { if (id === HOLE) return 'Hole'; const p = pits.find((x) => x.id === Number(id)); return p ? p.name : null; };
   const ids = new Set(mixes.map((m) => m.id));
   (tx || []).forEach((t, i) => {
     if (t && t.tx_type === 'consumption' && str(t.mix_id) && !ids.has(str(t.mix_id))) {
@@ -128,6 +132,8 @@ function evaluateMixes(mixesIn, tx, products, addedBy, pits = []) {
       else if (pits.length && !pitName(t.to)) errors.push({ section: SECTION, message: `${n}: the tank is not on this well.` });
       else if (seen.has(t.to)) warnings.push({ section: SECTION, message: `${n}: ${pitName(t.to) || 'this tank'} is chosen twice.` });
       if (t.to) seen.add(t.to);
+      // Calculated hole: the volume is the hole fill of 14.0 (taken from the mix tank), not typed.
+      if (t.to === HOLE && t.auto) { if (t.volume_m3 > 0) moved += t.volume_m3; return; }
       if (t.volume_m3 === null) errors.push({ section: SECTION, message: `${n}: enter the volume.` });
       else if (t.volume_m3 <= 0) errors.push({ section: SECTION, message: `${n}: the volume must be more than 0.` });
       else if (t.to && t.to !== m.tank) moved += t.volume_m3; // the same lines as mixFluidLines books
@@ -135,6 +141,8 @@ function evaluateMixes(mixesIn, tx, products, addedBy, pits = []) {
     if (moved > mixed + TOL) warnings.push({ section: SECTION, message: `${label}: ${+moved.toFixed(3)} m³ transferred is more than the ${+mixed.toFixed(3)} m³ mixed; the rest comes from the mud already in ${pitName(m.tank) || 'the mix tank'}.` });
     return { id: m.id, name: m.name, system: m.system, tank: m.tank, tank_name: pitName(m.tank), target_m3: m.target_m3, water_m3: water, base_m3: base, product_m3: product, weight_m3: weight,
       product_mass_kg: mass, unknown, mixed_m3: mixed, diff_m3: diff, transferred_m3: moved, left_m3: mixed - moved, lines,
+      to_hole_m3: m.transfers.filter((t) => t.to === HOLE && t.volume_m3 > 0).reduce((a, t) => a + t.volume_m3, 0),
+      to_tanks_m3: m.transfers.filter((t) => t.to && t.to !== HOLE && t.to !== m.tank && t.volume_m3 > 0).reduce((a, t) => a + t.volume_m3, 0),
       owr: liquidOwr(m, lines) };
   });
   return { mixes: out, errors, warnings, totals: { mixed_m3: out.reduce((a, x) => a + x.mixed_m3, 0), transferred_m3: out.reduce((a, x) => a + x.transferred_m3, 0) } };
@@ -155,4 +163,4 @@ function makeUp(target, solidsAndProducts, { oil = null, water = null, haveBase 
   return null;
 }
 
-module.exports = { V24_SQL, SECTION, cleanMixes, parseMixes, mixFluidLines, bindMixLines, evaluateMixes, makeUp, newMixId, isWeight };
+module.exports = { HOLE, V24_SQL, SECTION, cleanMixes, parseMixes, mixFluidLines, bindMixLines, evaluateMixes, makeUp, newMixId, isWeight };
