@@ -782,6 +782,9 @@ async function mountReportSections(host, o) {
       fluid: () => ({ auto: !!(flCheck && flCheck.totals && flCheck.totals.hole_auto), hole_fill_m3: flCheck && flCheck.totals ? flCheck.totals.hole_fill_m3 : null,
         fill_loc: fl.fill_loc || (flCheck && flCheck.fill_loc) || null, balance: flCheck ? flCheck.balance : null,
         hole_m3: flCheck && flCheck.totals ? flCheck.totals.hole_m3 : null,
+        hole_calc_m3: flCheck && flCheck.hole && flCheck.hole.ok ? flCheck.hole.hole_m3 : null,
+        hole_reason: !flCheck ? null : flCheck.hole && flCheck.hole.ok ? null : (flCheck.hole && flCheck.hole.reason) || 'no well geometry',
+        hole_first: !!(flCheck && flCheck.hole_first), hole_from_mix: !!(flCheck && flCheck.hole_from_mix),
         hole_open_m3: (((flCheck && (flCheck.tanks || flCheck.locations)) || []).find((l) => l.kind === 'hole') || {}).opening_m3 ?? null }),
       // Status of a tank on this report (Active or Reserve), as in 14.0.
       setRole: async (key, role) => { if (role === (fl.base_roles[key] || null)) delete fl.roles[key]; else fl.roles[key] = role; markDirty(); await revalInv(); await tabs['2.13'](); },
@@ -1313,7 +1316,8 @@ function mixPanelHtml(iv, tanks, ro) {
   const mwBox = (attr, v) => `<span class="qty"><input ${attr} type="number" step="any" min="0" value="${esc(mwIn(v))}" ${ro ? 'readonly' : ''} placeholder="0" style="width:72px"><span class="u">${esc(ul('mud_weight'))}</span></span>`;
   const destSel = (k, j, m, cur) => {
     const grp = (sys, label) => { const list = tanks.filter((x) => x.system === sys); return list.length ? `<optgroup label="${esc(label)}">${list.map((x) => `<option value="${x.id}" ${Number(cur) === x.id ? 'selected' : ''} ${x.status === 'Out of service' && Number(cur) !== x.id ? 'disabled' : ''}>${esc(tankName(x))}${x.status === 'Out of service' ? ' – out of service' : ''}</option>`).join('')}</optgroup>` : ''; };
-    return `<select data-mxtk="${k}:${j}" ${ro ? 'disabled' : ''}><option value="">Tank…</option>${grp('active', 'Active system')}${grp('reserve', 'Reserve system')}<optgroup label="Hole"><option value="hole" ${cur === 'hole' ? 'selected' : ''}>Hole${fi.auto ? ' (calculated hole fill)' : ''}</option></optgroup></select>`;
+    const gone = cur && cur !== 'hole' && !tanks.some((x) => x.id === Number(cur));
+    return `<select data-mxtk="${k}:${j}" ${ro ? 'disabled' : ''} class="${!cur || gone ? 'warn' : ''}"><option value="" ${!cur ? 'selected' : ''}>Tank… (choose)</option>${gone ? `<option value="${esc(cur)}" selected>Tank no longer on the well – choose another</option>` : ''}${grp('active', 'Active system')}${grp('reserve', 'Reserve system')}<optgroup label="Hole"><option value="hole" ${cur === 'hole' ? 'selected' : ''}>Hole${fi.auto ? ' (calculated hole fill)' : ''}</option></optgroup></select>`;
   };
   // Status of a receiving tank on this report (Active or Reserve, as in 14.0); for the hole, the pit it is filled from.
   const statusSel = (k, j, x) => (x ? `<select data-mxts="${k}:${j}" class="fl-role ${esc(x.system)}" ${ro ? 'disabled' : ''} title="Status of ${esc(x.name)} on this report (changes it in 14.0 too)">${MIX_SYS.map(([v]) => `<option value="${v}" ${x.system === v ? 'selected' : ''}>${v === 'active' ? 'Active' : 'Reserve'}</option>`).join('')}</select>` : '<span class="muted small">–</span>');
@@ -1367,6 +1371,7 @@ function mixPanelHtml(iv, tanks, ro) {
           <td>${ro ? '' : `<button class="x" type="button" data-mxtrm="${k}:${j}" title="Remove">×</button>`}</td></tr>`;
         }).join('') || '<tr><td colspan="6" class="muted">Nothing put into a tank or the hole yet.</td></tr>'}
       </tbody></table>
+      <div data-mxhnote="${k}"></div>
       <div class="fl-dist-foot">${ro ? '' : `<button class="btn sm" type="button" data-mxtadd="${k}">+ Tank</button><button class="btn sm" type="button" data-mxhole="${k}" title="Part of the volume mixed goes into the hole">+ Hole</button>`}<span data-mxtsum="${k}"></span><span class="spacer"></span><button class="btn sm" type="button" data-mxbal="${k}" title="Every check of this mix, and the 14.0 volume balance of this report">Check volume balance</button></div>
       <div data-mxbalbox="${k}"></div>
     </div>`;
@@ -1539,6 +1544,7 @@ function mixBar(m, r) {
   const ok = putOk && tgtOk;
   const parts = [`<b>${V(r.mixed_m3)}</b> mixed`, `${V(r.to_tanks_m3 || 0)} into tanks`, `${V(r.to_hole_m3 || 0)} into the hole`];
   const why = [];
+  if (r.unplaced_m3 > 1e-3) why.push(`${V(r.unplaced_m3)} in rows without a tank (or a hole without its pit): not counted`);
   if (!m.tank && r.left_m3 > 1e-3) why.push(`${V(r.left_m3)} still to put into a tank or the hole`);
   if (r.left_m3 < -1e-3) why.push(`${V(-r.left_m3)} more put in than mixed`);
   if (!tgtOk) why.push(r.target_m3 > 0 ? `volume mixed ${r.diff_m3 < 0 ? 'short of' : 'over'} the volume to mix by ${V(Math.abs(r.diff_m3))}` : 'no volume to mix');
@@ -1570,7 +1576,7 @@ function mixRefresh(body, iv, c) {
     (m.transfers || []).forEach((t, j) => {
       if (t.to !== 'hole' || !t.auto || fi.hole_fill_m3 === null || fi.hole_fill_m3 === undefined) return;
       const v = fi.hole_fill_m3 > 0 ? fi.hole_fill_m3 : 0;
-      if (Math.abs((Number(t.volume_m3) || 0) - v) > 1e-9) { t.volume_m3 = v; const inp = $(`[data-mxtv="${k}:${j}"]`, body); if (inp) inp.value = String(+Number(dn(v, 'volume')).toFixed(4)); }
+      if (Math.abs((Number(t.volume_m3) || 0) - v) > 1e-9) { t.volume_m3 = v; const inp = $(`[data-mxtv="${k}:${j}"]`, body); if (inp) inp.value = String(+Number(dn(v, 'volume')).toFixed(4)); if (iv.cbRef && iv.cbRef.changed) setTimeout(() => iv.cbRef.changed(false), 0); }
     });
     const bar = $(`[data-mxbar="${k}"]`, body); if (bar) bar.innerHTML = mixBar(m, r);
     const bx = $(`[data-mxbalbox="${k}"]`, body);
@@ -1578,7 +1584,16 @@ function mixRefresh(body, iv, c) {
     const s = $(`[data-mxtsum="${k}"]`, body);
     if (s) s.innerHTML = m.tank
       ? `<span class="fl-dist-sum ${r.transferred_m3 > r.mixed_m3 + 1e-3 ? 'warn' : 'ok'}">Transferred ${esc(v3(r.transferred_m3))} of ${esc(v3(r.mixed_m3))} mixed · left in the mix tank ${esc(v3(Math.max(0, r.left_m3)))}</span>`
-      : `<span class="fl-dist-sum ${Math.abs(r.left_m3) <= 1e-3 ? 'ok' : 'warn'}">Put in ${esc(v3(r.transferred_m3))} of ${esc(v3(r.mixed_m3))} mixed${r.left_m3 > 1e-3 ? ` · ${esc(v3(r.left_m3))} still to put in` : r.left_m3 < -1e-3 ? ` · ${esc(v3(-r.left_m3))} more than mixed` : ' · all put in'}</span>`;
+      : `<span class="fl-dist-sum ${Math.abs(r.left_m3) <= 1e-3 && !(r.unplaced_m3 > 1e-3) ? 'ok' : 'warn'}">Put in ${esc(v3(r.transferred_m3))} of ${esc(v3(r.mixed_m3))} mixed${r.left_m3 > 1e-3 ? ` · ${esc(v3(r.left_m3))} still to put in` : r.left_m3 < -1e-3 ? ` · ${esc(v3(-r.left_m3))} more than mixed` : ' · all put in'}${r.unplaced_m3 > 1e-3 ? ` · ${esc(v3(r.unplaced_m3))} in rows without a tank` : ''}</span>`;
+    // The hole of this mix: the calculated hole volume and what is filled today, or why it is not calculated.
+    const hn = $(`[data-mxhnote="${k}"]`, body);
+    if (hn) {
+      const ht = (m.transfers || []).find((t) => t.to === 'hole');
+      const pitN = (id) => ((iv.flTanks || []).find((x) => x.id === Number(id)) || {}).name;
+      hn.innerHTML = !ht ? '' : fi.auto
+        ? `<div class="hint small" style="margin:6px 0">Hole volume calculated from 1.0 to 5.0: <b>${esc(v3(fi.hole_calc_m3))}</b>. ${fi.hole_from_mix ? 'First report: the hole is filled from this mix, so it starts empty' : `In the hole at the start: ${esc(v3(fi.hole_open_m3))}`}; filled today <b>${esc(v3(fi.hole_fill_m3 > 0 ? fi.hole_fill_m3 : 0))}</b> from ${esc(pitN(ht.via) || 'the pit chosen')}.${!fi.hole_from_mix && !(fi.hole_fill_m3 > 1e-6) ? ' The hole is already full: only new hole (deeper MD, bigger hole, less pipe) takes mud from the mix.' : ''}</div>`
+        : `<div class="notice small" style="margin:6px 0">Hole volume not calculated: ${esc(fi.hole_reason || 'no well geometry')}. Complete it to have the hole volume worked out, or type the volume put into the hole.</div>`;
+    }
   });
 }
 // The cards of the mixes at the top of 13.0: the volume mixed and where it went, the hole volume (14.0) with what the
@@ -1595,7 +1610,7 @@ function mixKpis(iv, c) {
   const left = mixed - tanks - hole;
   const mixCard = mx.length ? `<div class="kpi ${bad ? 'kpi-bad' : 'kpi-ok'}"><div class="k">Volume mixed</div><div class="v ${bad ? 'bad' : ''}">${V(mixed)} ${u}</div><div class="s">into tanks ${V(tanks)} · into the hole ${V(hole)}${Math.abs(left) > 1e-3 ? ` · <b class="bad">${left > 0 ? `${V(left, 2)} not put in` : `${V(-left, 2)} over`}</b>` : ''}<br><b class="${bad ? 'bad' : 'ok'}">${bad ? `⚠ ${bad} mix${bad > 1 ? 'es' : ''} not balanced` : mixed > 1e-3 ? '✓ volume balanced' : 'nothing mixed yet'}</b></div></div>` : '';
   const hv = fi.hole_m3;
-  const holeCard = `<div class="kpi"><div class="k">Hole volume</div><div class="v">${hv === null || hv === undefined ? '–' : `${V(hv)} ${u}`}</div><div class="s">${fi.hole_open_m3 !== null && fi.hole_open_m3 !== undefined ? `opening ${V(fi.hole_open_m3)} · ` : ''}${fi.auto ? `calculated (1.0 to 5.0) · filled today ${V(fi.hole_fill_m3)}` : 'from the transfers to the hole'}${hole > 1e-6 ? ` · from mixes ${V(hole)}` : ''}</div></div>`;
+  const holeCard = `<div class="kpi"><div class="k">Hole volume</div><div class="v">${hv === null || hv === undefined ? '–' : `${V(hv)} ${u}`}</div><div class="s">${fi.hole_open_m3 !== null && fi.hole_open_m3 !== undefined ? `opening ${V(fi.hole_open_m3)} · ` : ''}${fi.auto ? `calculated (1.0 to 5.0) · filled today ${V(fi.hole_fill_m3)}${fi.hole_from_mix ? ' (filled from the mix)' : ''}` : `<b class="bad">not calculated: ${esc(fi.hole_reason || 'no well geometry')}</b>`}${hole > 1e-6 ? ` · from mixes ${V(hole)}` : ''}</div></div>`;
   return mixCard + holeCard;
 }
 // Calculated cells, the figures, the stock table and the volume by pit, without redrawing the inputs.

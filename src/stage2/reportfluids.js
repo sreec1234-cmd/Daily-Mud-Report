@@ -376,9 +376,13 @@ const methods = {
     const include = data.include_treatment !== false && data.include_treatment !== 0;
     const products = this._productAdds(report, { invTx, include });
     const calc = this._fluidGeometry(report, geometry);
-    // First report with fluids: the hole is already full of mud, at the calculated volume.
+    // First report with fluids: the hole is already full of mud, at the calculated volume, unless a mix of 13.0 puts
+    // mud into the hole on this report: then the hole is filled from that mix, so it opens empty and the hole fill of
+    // the day is the whole calculated hole volume.
     const holeLoc = locs.find((l) => l.key === HOLE);
-    if (calc.ok && firstReport) holeLoc.opening_m3 = calc.hole_m3;
+    const mixes = data.mixes !== undefined ? data.mixes : (this._savedMixes ? this._savedMixes(report.id) : []);
+    const mixFillsHole = MIX.cleanMixes(mixes || []).some((m) => !m.tank && m.transfers.some((t) => t.to === HOLE));
+    if (calc.ok && firstReport) holeLoc.opening_m3 = mixFillsHole ? 0 : calc.hole_m3;
     const pits = locs.filter((l) => l.kind === 'pit');
     const defFill = (pits.find((l) => l.pit_type === 'Active') || pits.find((l) => l.pit_type === 'Suction') || pits.find((l) => l.system === 'active') || pits[0] || {}).key || null;
     const fillLoc = data.fill_loc && locs.some((l) => l.key === data.fill_loc) ? data.fill_loc : defFill;
@@ -404,6 +408,7 @@ const methods = {
     const eqTx = groups.length ? equalizeLines(res.locations, groups) : [];
     if (eqTx.length) { res = evaluateFluids(locs, [...data.tx, ...eqTx], opts); res.rows = res.rows.slice(0, data.tx.length); }
     res.eq_tx = eqTx;
+    res.hole_first = !!(calc.ok && firstReport); res.hole_from_mix = !!(calc.ok && firstReport && mixFillsHole);
     res.errors.push(...EQ.errors); res.warnings.push(...EQ.warnings);
     res.tanks = mergeView(res.locations, groups, eqTx, data.measured || {});
     const lab = (g) => ({ id: g.id, name: g.name, pits: g.pits, keys: g.pits.map(String), from_report_id: g.from_report_id || null });
@@ -705,7 +710,7 @@ function cleanData(d) {
   const own = (x.tx || []).filter((t) => !isEq(t) && (x.mixes === undefined || !(t && t.mix_id)));
   const mixTx = x.mixes === undefined ? [] : MIX.mixFluidLines(x.mixes).map((t) => cleanTx({ ...t, ui_ix: null }));
   return { tx: [...expandReceipts(own).map(cleanTx), ...mixTx], measured, include_treatment: x.include_treatment !== false && x.include_treatment !== 0, fill_loc: str(x.fill_loc),
-    roles: cleanRoles(x.roles), equal: x.equal === undefined ? undefined : cleanEqual(x.equal) };
+    roles: cleanRoles(x.roles), equal: x.equal === undefined ? undefined : cleanEqual(x.equal), mixes: x.mixes === undefined ? undefined : x.mixes };
 }
 
 const perms = { fluidTankLedger: 'read', getReportFluids: 'read', validateReportFluids: 'read', saveReportFluids: 'edit', fluidConcProducts: 'read' };

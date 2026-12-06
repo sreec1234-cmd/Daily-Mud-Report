@@ -472,3 +472,4 @@ select.cem-sel.yes { border-color: var(--ok); color: var(--ok); font-weight: 600
 .mix-card .fl-dist-t select[data-mxtmt] { width: 140px; min-width: 0 !important; }
 .mix-card .fl-dist-t .qty input { width: 84px; }
 .mix-card .mix-calc .qty input { width: 96px; }
+.mix-card .fl-dist-t select.warn { border-color: var(--danger); background: var(--warn-soft); }

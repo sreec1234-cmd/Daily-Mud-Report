@@ -172,10 +172,11 @@ function evaluateMixes(mixesIn, tx, products, addedBy, pits = []) {
       if (t.to) seen.add(t.to);
       if (mwBad(t.mw_kgm3)) warnings.push({ section: SECTION, message: `${n}: mud weight ${+(t.mw_kgm3 / 119.826427).toFixed(2)} ppg looks wrong.` });
       // Calculated hole: the volume is the hole fill of 14.0 (taken from the mix tank), not typed.
-      if (t.to === HOLE && t.auto) { if (t.volume_m3 > 0) moved += t.volume_m3; return; }
+      if (t.to === HOLE && t.auto) { if (t.volume_m3 > 0 && (m.tank || t.via)) moved += t.volume_m3; return; }
       if (t.volume_m3 === null) errors.push({ section: SECTION, message: `${n}: enter the volume.` });
       else if (t.volume_m3 <= 0) errors.push({ section: SECTION, message: `${n}: the volume must be more than 0.` });
-      else if (t.to && t.to !== m.tank) moved += t.volume_m3; // the same lines as mixFluidLines books
+      // Counted only where it is booked: a tank of the well, or the hole through a pit of the well.
+      else if (t.to && t.to !== m.tank && (m.tank || !pits.length || (t.to === HOLE ? pitName(t.via) : pitName(t.to)))) moved += t.volume_m3;
     });
     // Volume balance: the volume mixed is all shared into the tanks and the hole (a mix with a mix tank keeps the rest).
     const left = mixed - moved;
@@ -184,8 +185,10 @@ function evaluateMixes(mixesIn, tx, products, addedBy, pits = []) {
     else if (mixed > TOL && !balanced) errors.push({ section: SECTION, message: `${label}: volume not balanced: ${+mixed.toFixed(3)} m³ mixed, ${+moved.toFixed(3)} m³ put into the tanks and the hole (${left > 0 ? `${+left.toFixed(3)} m³ not distributed` : `${+(-left).toFixed(3)} m³ more than mixed`}).` });
     return { id: m.id, name: m.name, system: m.system, tank: m.tank, tank_name: pitName(m.tank), target_m3: m.target_m3, water_m3: water, base_m3: base, product_m3: product, weight_m3: weight,
       product_mass_kg: mass, unknown, mixed_m3: mixed, diff_m3: diff, transferred_m3: moved, left_m3: left, balanced: m.tank ? null : balanced, lines,
-      to_hole_m3: m.transfers.filter((t) => t.to === HOLE && t.volume_m3 > 0).reduce((a, t) => a + t.volume_m3, 0),
-      to_tanks_m3: m.transfers.filter((t) => t.to && t.to !== HOLE && t.to !== m.tank && t.volume_m3 > 0).reduce((a, t) => a + t.volume_m3, 0),
+      to_hole_m3: m.transfers.filter((t) => t.to === HOLE && t.volume_m3 > 0 && (m.tank || !pits.length || pitName(t.via))).reduce((a, t) => a + t.volume_m3, 0),
+      to_tanks_m3: m.transfers.filter((t) => t.to && t.to !== HOLE && t.to !== m.tank && t.volume_m3 > 0 && (!pits.length || pitName(t.to))).reduce((a, t) => a + t.volume_m3, 0),
+      // Rows with a volume that is not booked anywhere: no tank (or a tank no longer on the well), or a hole without its pit.
+      unplaced_m3: m.tank ? 0 : m.transfers.filter((t) => t.volume_m3 > 0 && !(t.to === HOLE ? (!pits.length || pitName(t.via)) : t.to && (!pits.length || pitName(t.to)))).reduce((a, t) => a + t.volume_m3, 0),
       owr: liquidOwr(m, lines) };
   });
   return { mixes: out, errors, warnings, totals: { mixed_m3: out.reduce((a, x) => a + x.mixed_m3, 0), transferred_m3: out.reduce((a, x) => a + x.transferred_m3, 0) } };

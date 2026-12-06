@@ -158,3 +158,29 @@ test('mix without a mix tank: the volume mixed is shared into the tanks and the 
   assert.match(msg, /volume not balanced: .* \(15\.899 m³ not distributed\)/);
   assert.match(msg, /transfer 3: choose the pit the hole is filled from/);
 });
+
+test('first report: a mix into a calculated hole fills the whole hole; rows without a tank are not counted', async () => {
+  const { db, bar, MXT, A2, R1, r1 } = await setup();
+  const IN = 0.0254; const A = (d) => Math.PI / 4 * (d * IN) ** 2;
+  const geometry = { md_m: 1200, bit_depth_m: 1200, casing: [{ description: '9-5/8"', id_mm: 8.835 * IN * 1000, top_md_m: 0, shoe_md_m: 1000 }], openhole: { hole_size_mm: 8.5 * IN * 1000, start_md_m: 1000, end_md_m: 1200 } };
+  const H = A(8.835) * 1000 + A(8.5) * 200;
+  // Without a mix into the hole, the first report starts with the hole already full.
+  const full = db.validateReportFluids(r1, { tx: [], fill_loc: String(A2) }, { geometry });
+  assert.equal(full.totals.hole_auto, true); near(full.locations.find((l) => l.key === 'hole').opening_m3, H, 1e-9); near(full.totals.hole_fill_m3, 0, 1e-9);
+  assert.equal(full.hole_from_mix, false);
+  // 400 m3 mixed: the hole takes its whole calculated volume from Active 2, the rest goes to Reserve 1.
+  const mixes = [{ id: 'fh', name: 'Spud', system: 'active', target_m3: 400, water_m3: 400, transfers: [{ to: R1, volume_m3: 400 - H }, { to: 'hole', auto: true, via: A2, volume_m3: H }] }];
+  const v = db.validateReportFluids(r1, { tx: [], fill_loc: String(A2), mixes }, { geometry });
+  assert.equal(v.hole_from_mix, true);
+  const L = (k) => v.locations.find((l) => l.key === String(k));
+  near(L('hole').opening_m3, 0, 1e-9); near(v.totals.hole_fill_m3, H, 1e-9); near(L('hole').closing_m3, H, 1e-9);
+  near(L(A2).closing_m3, 20, 1e-9); near(L(R1).closing_m3, 5 + 400 - H, 1e-9);
+  assert.ok(v.balance.ok, JSON.stringify(v.balance.checks.filter((c) => !c.ok)));
+  // A row with a volume but no tank (or a tank no longer on the well) is not counted as put in.
+  const chk = db.validateReportInventory(r1, [], { mixes: [{ ...mixes[0], transfers: [{ to: null, volume_m3: 400 - H }, { to: 9999, volume_m3: 1 }, mixes[0].transfers[1]] }] });
+  const m = chk.mixes[0];
+  near(m.to_hole_m3, H, 1e-9); near(m.to_tanks_m3, 0, 1e-9); near(m.unplaced_m3, 401 - H, 1e-9); near(m.left_m3, 400 - H, 1e-9);
+  assert.equal(m.balanced, false);
+  assert.match(chk.errors.map((e) => e.message).join(' | '), /choose the tank it goes to/);
+  void bar; void MXT;
+});
