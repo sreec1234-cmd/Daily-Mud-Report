@@ -1,7 +1,7 @@
 'use strict';
 /* global S1, can, $, $$, esc, blank, toast, call, go, main, s1view, loadUnits, uu, ul, dv, dn, cv, uh, pill, kpi, opt, issuesList,
    fields, readFields, openModal, dataTable, openImport, downloadTemplate, importHistoryHtml, bindImportHistory, Units, BHA,
-   bhaSchematicSvg, exportSchematicPng, exportSchematicPdf, SCHEMATIC_VIEWS, fmtQ, TYPE_COLORS, setWell */
+   bhaSchematicSvg, exportSchematicPng, exportSchematicPdf, SCHEMATIC_VIEWS, fmtQ, TYPE_COLORS, setWell, OOC */
 // Stage 2: Casing Master, Drill String Master, BHA configurations and the daily report sections
 // 2.1 well information · 2.2 cased hole · 2.3 open hole · 2.4 bit · 2.5 drill string · 2.6 BHA import ·
 // 2.7 BHA visualization · 2.8 drilling parameters · 2.9 time distribution.
@@ -131,14 +131,20 @@ const COMP_COLS = [
 ];
 // "Add from the database": choose the group (drill pipe, HWDP, drill collar, downhole tools); the list then shows only
 // the Drill String Master entries of that group (downhole tools can be narrowed to one tool type).
-const DB_GROUPS = [['Drill pipe', 'Drill pipe'], ['HWDP', 'HWDP'], ['Drill collar', 'Drill collar'], ['tools', 'Downhole tools']];
-const inGroup = (m, g) => (g === 'tools' ? !['Drill pipe', 'HWDP', 'Drill collar'].includes(m.component_type) : m.component_type === g);
+// Stabilizers, crossovers, drilling jars (and accelerators) and subs (with shock and float subs) have groups of their
+// own; "Other downhole tools" are the rest (motor, MWD, LWD, RSS, reamers, NMDC, pony collars …).
+const DB_GROUPS = [['Drill pipe', 'Drill pipe'], ['HWDP', 'HWDP'], ['Drill collar', 'Drill collar'], ['Stabilizer', 'Stabilizers'], ['Crossover', 'Crossovers'], ['Jar', 'Drilling jars'],
+  ['Sub', 'Subs / shock subs'], ['tools', 'Other downhole tools']];
+const GROUP_TYPES = { Stabilizer: ['Stabilizer'], Crossover: ['Crossover'], Jar: ['Jar', 'Accelerator'], Sub: ['Sub', 'Shock sub', 'Float sub'] };
+const OWN_GROUP = new Set(['Drill pipe', 'HWDP', 'Drill collar', ...Object.values(GROUP_TYPES).flat()]);
+const inGroup = (m, g) => (g === 'tools' ? !OWN_GROUP.has(m.component_type) : GROUP_TYPES[g] ? GROUP_TYPES[g].includes(m.component_type) : m.component_type === g);
 function addFromDbHtml(master, p) {
   const tools = [...new Set(master.filter((m) => inGroup(m, 'tools')).map((m) => m.component_type))];
   const items = p.group ? master.filter((m) => inGroup(m, p.group) && (p.group !== 'tools' || !p.tool || m.component_type === p.tool)) : [];
+  const types = [...new Set(items.map((m) => m.component_type))];
   const label = (m) => `${m.description}${m.od_mm ? ` · OD ${dv(m.od_mm, 'length', 3)}` : ''}${m.id_mm ? ` · ID ${dv(m.id_mm, 'length', 3)}` : ''}${m.weight_kgm ? ` · ${dv(m.weight_kgm, 'linear_weight', 1)} ${ul('linear_weight')}` : ''}${m.connection ? ` · ${m.connection}` : ''}`;
-  const grouped = p.group === 'tools' && !p.tool
-    ? tools.map((t) => `<optgroup label="${esc(t)}">${items.filter((m) => m.component_type === t).map((m) => `<option value="${m.id}" ${String(m.id) === String(p.id) ? 'selected' : ''}>${esc(label(m))}</option>`).join('')}</optgroup>`).join('')
+  const grouped = (p.group === 'tools' && !p.tool) || (GROUP_TYPES[p.group] && types.length > 1)
+    ? (p.group === 'tools' ? tools : types).map((t) => `<optgroup label="${esc(t)}">${items.filter((m) => m.component_type === t).map((m) => `<option value="${m.id}" ${String(m.id) === String(p.id) ? 'selected' : ''}>${esc(label(m))}</option>`).join('')}</optgroup>`).join('')
     : items.map((m) => `<option value="${m.id}" ${String(m.id) === String(p.id) ? 'selected' : ''}>${esc(label(m))}</option>`).join('');
   return `<div class="panel" id="addDb" style="margin-top:10px;padding:10px 12px;background:var(--bg-soft, #f6f8f8)">
     <div style="font-weight:600;margin-bottom:6px">Add from the database</div>
@@ -257,7 +263,8 @@ async function bhaDialog(id, { wellId = null, bitDepthM = null, casing = [], onD
   const master = await call('listDrillStringMaster', {});
   const b = id ? await call('getBha', id, { bitDepthM }) : { name: '', well_id: wellId, status: 'Draft', components: [] };
   const comps = b.components.map((c) => ({ ...c }));
-  const ro = b.status === 'Approved' || !can('edit');
+  // Approved BHAs can be changed and deleted too (the change is logged; the BHA stays approved).
+  const ro = !can('edit');
   const m = openModal({
     title: id ? `${b.name}${b.well_name ? ` · ${b.well_name}` : ' · BHA Master'}` : 'New BHA', size: 'large',
     body: `<div class="formrow" id="bf">${fields([{ k: 'name', label: 'BHA name', req: true, cls: 'wide', ro }, { k: 'bha_no', label: 'BHA no.', type: 'number', ro }, { k: 'hole_size_mm', label: 'Hole size', type: 'number', q: 'hole_size', ro }, { k: 'purpose', label: 'Purpose', ro }, { k: 'notes', label: 'Notes', cls: 'full', ro }], b)}</div>
@@ -265,9 +272,14 @@ async function bhaDialog(id, { wellId = null, bitDepthM = null, casing = [], onD
       <div class="tabs"><button data-bt="grid" class="on">Components</button><button data-bt="sch">Schematic</button></div>
       <div id="bGrid"></div><div id="bSch" style="display:none"></div>`,
     buttons: [
-      ...(id && can('edit') ? [{ label: 'Delete', cls: 'danger', onClick: async () => { if (!confirm('Delete this BHA?')) return false; await call('deleteBha', id); toast('BHA deleted'); onDone(null); return true; } }] : []),
+      ...(id && can('edit') ? [{ label: 'Delete', cls: 'danger', onClick: async () => {
+        const reps = await call('bhaReports', id);
+        const q = `Delete ${b.status === 'Approved' ? 'the approved' : 'this'} BHA "${b.name}"?${reps.length ? `\n\nIt is on ${reps.length} daily report${reps.length === 1 ? '' : 's'} (#${reps.map((r) => r.report_no).join(', #')}): ${reps.length === 1 ? 'that report' : 'those reports'} will have no BHA until you choose another.` : ''}\n\nThis cannot be undone.`;
+        if (!confirm(q)) return false;
+        await call('deleteBha', id, { force: reps.length > 0 }); toast('BHA deleted'); onDone(null); return true;
+      } }] : []),
       ...(id && can('edit') ? [{ label: b.well_id ? 'Save to BHA Master' : 'Copy to the current well', onClick: async () => { const nid = await call('copyBha', id, { wellId: b.well_id ? null : (wellId || S1.wellId) }); toast(b.well_id ? 'Saved in the BHA Master' : 'Copied to the well as a draft'); onDone(b.well_id ? null : nid); return true; } }] : []),
-      ...(id && ro && can('edit') ? [{ label: 'Copy to edit', onClick: async () => { const nid = await call('copyBha', id, { wellId: b.well_id }); toast('Copied as a new draft'); onDone(nid); bhaDialog(nid, { wellId, bitDepthM, casing, onDone }); return true; } }] : []),
+      ...(id && b.status === 'Approved' && can('edit') ? [{ label: 'Copy as a new draft', onClick: async () => { const nid = await call('copyBha', id, { wellId: b.well_id }); toast('Copied as a new draft'); onDone(nid); bhaDialog(nid, { wellId, bitDepthM, casing, onDone }); return true; } }] : []),
       'spacer', { label: 'Close' },
       ...(!ro ? [{ label: 'Save', cls: 'primary', onClick: async (mm) => {
         const head = readFields($('#bf', mm.body));
@@ -360,7 +372,8 @@ async function mountReportSections(host, o) {
   const so = { ...so0, shakers: so0.shakers.map((u) => ({ ...u, screens: (u.screens || []).map((x) => ({ ...x })) })), equipment: so0.equipment.map((u) => ({ ...u, screens: (u.screens || []).map((x) => ({ ...x })) })), fromConfig: false };
   let solidsCheck = so0.check;
   // Product inventory: the day's transactions; stock, cost and volume added come back from the checks.
-  const iv = { ...in0, tx: in0.tx.map((t) => ({ ...t })), sub: 'consumption' };
+  const cpMix = (m) => ({ ...m, transfers: (m.transfers || []).map((t) => ({ ...t })) });
+  const iv = { ...in0, tx: in0.tx.map((t) => ({ ...t })), mixes: (in0.mixes || []).map(cpMix), sub: 'consumption' };
   let invCheck = in0.check;
   // Daily and cumulative cost: products consumed (13.0) and whole mud received (14.0).
   const costOut = () => { if (o.onCost) o.onCost(invCheck.totals.daily_cost + flCheck.totals.fluid_cost, iv.cost_before + fl.cost_before); };
@@ -368,7 +381,9 @@ async function mountReportSections(host, o) {
   const fl = { ...fl0, tx: fl0.tx.map(cpTx), measured: { ...fl0.measured }, roles: { ...(fl0.roles || {}) }, base_roles: { ...(fl0.base_roles || {}) }, equal: { add: ((fl0.equal || {}).add || []).map((g) => ({ ...g, pits: [...g.pits] })), remove: [...((fl0.equal || {}).remove || [])] }, sub: 'receipt' };
   let flCheck = fl0.check;
   fl.check = flCheck;
-  const flPayload = () => ({ tx: fl.tx, measured: fl.measured, include_treatment: fl.include_treatment, fill_loc: fl.fill_loc, roles: fl.roles, equal: fl.equal });
+  // The mixes of 13.0 go with the fluid lines: their water, base fluid and transfers are 14.0 lines.
+  const flPayload = () => ({ tx: fl.tx, measured: fl.measured, include_treatment: fl.include_treatment, fill_loc: fl.fill_loc, roles: fl.roles, equal: fl.equal, mixes: iv.mixes });
+  fl.mixView = () => ({ mixes: iv.mixes, check: invCheck });
   // Well geometry as typed in 1.0 to 5.0, for the hole volume.
   const geoPayload = () => ({ md_m: st.s2.md_m, bit_depth_m: st.s2.bit_depth_m, bha_id: st.s2.bha_id, casing: st.casing, openhole: st.openhole, bit_size_mm: st.bit.size_mm, well_fluids: st.well_fluids });
   const volOut = () => { if (o.onVolume) o.onVolume(`${dv(flCheck.totals.circulating_m3, 'volume', 1) || '0'} ${ul('volume')}`); };
@@ -568,7 +583,7 @@ async function mountReportSections(host, o) {
       const bha = st.s2.bha_id ? await call('getBha', st.s2.bha_id, { bitDepthM: st.s2.bit_depth_m ?? st.s2.md_m }) : null;
       st.bha = bha;
       // A draft BHA is edited right here; the changes are saved with the report (Save report).
-      const editable = !!bha && bha.status !== 'Approved' && can('edit');
+      const editable = !!bha && can('edit');
       if (st.bhaEdit && (!bha || st.bhaEdit.id !== bha.id)) st.bhaEdit = null;
       if (editable && !st.bhaEdit) st.bhaEdit = { ...bha, comps: bha.components.map((c) => ({ ...c })), dirty: false };
       const ed = editable ? st.bhaEdit : null;
@@ -577,7 +592,7 @@ async function mountReportSections(host, o) {
         { k: 'bit_depth_m', label: 'Bit depth (blank = MD)', type: 'number', q: 'depth' },
       ], st.s2)}</div>
       <div class="toolbar">${can('edit') ? '<button class="btn" id="newBha">+ New BHA</button><button class="btn" id="cpBha">Copy a saved BHA</button><button class="btn" id="impT">Import BHA from Excel, PDF or picture</button>' : ''}<button class="btn" id="tplB">Download template</button>${bha ? '<button class="btn" id="edBha">Open BHA (schematic, approve)</button>' : ''}</div>
-      ${bha ? `<div style="margin:8px 0">${pill(bha.status)} ${bha.source ? `<span class="tag">${esc(bha.source)}</span>` : ''} ${ed ? `<span class="muted">Draft: add components from the database below, or type them in; the changes are saved with the report.${ed.dirty ? ' <b>Not saved yet.</b>' : ''}</span>` : bha.status === 'Approved' ? '<span class="muted">Approved: it cannot be changed. "Open BHA" → "Copy to edit" makes a new draft.</span>' : ''}</div><div id="dsGrid"></div><div id="dsKpi"></div>`
+      ${bha ? `<div style="margin:8px 0">${pill(bha.status)} ${bha.source ? `<span class="tag">${esc(bha.source)}</span>` : ''} ${ed ? `<span class="muted">${bha.status === 'Approved' ? 'Approved, and can still be changed' : 'Draft'}: add components from the database below, or type them in; the changes are saved with the report.${ed.dirty ? ' <b>Not saved yet.</b>' : ''}</span>` : ''}</div><div id="dsGrid"></div><div id="dsKpi"></div>`
         : '<div class="empty">No BHA on this report. Pick one above, start a new one, copy a saved one, or import a BHA tally.</div>'}
       <details style="margin-top:14px"><summary class="muted">Import from Excel, PDF or picture: how it works, and the import history</summary>
         <div class="formrow" style="margin-top:8px">${fields([{ k: 'bha_name', label: 'Name for the imported BHA', cls: 'wide' }, { k: 'bha_hole', label: 'Hole size (to check ODs)', type: 'number', q: 'hole_size' }], { bha_name: `BHA report #${data.report.report_no}`, bha_hole: st.openhole.hole_size_mm })}</div>
@@ -740,7 +755,7 @@ async function mountReportSections(host, o) {
         const fresh = await call('getReportSolids', o.id, { fromConfig: true });
         const keep = (list, id) => new Map(list.map((u) => [u[id], u]));
         const ks = keep(so.shakers, 'shaker_id'); const ke = keep(so.equipment, 'equip_id');
-        const carry = (u, old) => (old ? { ...u, hours: old.hours, ooc_pct: old.ooc_pct, uf_kgm3: old.uf_kgm3, of_kgm3: old.of_kgm3, screens: old.screens && old.screens.length ? old.screens : u.screens } : u);
+        const carry = (u, old) => (old ? { ...u, hours: old.hours, ooc_pct: old.ooc_pct, retort: old.retort || null, uf_kgm3: old.uf_kgm3, of_kgm3: old.of_kgm3, screens: old.screens && old.screens.length ? old.screens : u.screens } : u);
         so.shakers = fresh.shakers.map((u) => carry(u, ks.get(u.shaker_id)));
         so.equipment = fresh.equipment.map((u) => carry(u, ke.get(u.equip_id)));
         so.fromConfig = true; so.config_changed = false;
@@ -751,7 +766,7 @@ async function mountReportSections(host, o) {
   let ivTmr;
   // The fluids are checked again after a product change too: treatment products add volume to their pit.
   const checkFluids = async () => { try { flCheck = await call('validateReportFluids', o.id, flPayload(), { inventoryTx: iv.tx, geometry: geoPayload() }); fl.check = flCheck; } catch (e) { /* shown */ } volOut(); };
-  const revalInv = () => new Promise((res) => { clearTimeout(ivTmr); ivTmr = setTimeout(async () => { try { invCheck = await call('validateReportInventory', o.id, iv.tx); } catch (e) { /* shown */ } await checkFluids(); showCheck(); costOut(); res(); }, 250); });
+  const revalInv = () => new Promise((res) => { clearTimeout(ivTmr); ivTmr = setTimeout(async () => { try { invCheck = await call('validateReportInventory', o.id, iv.tx, { mixes: iv.mixes }); } catch (e) { /* shown */ } await checkFluids(); showCheck(); costOut(); res(); }, 250); });
   tabs['2.13'] = () => {
     renderCalc = () => {};
     inventoryTab(body, iv, {
@@ -781,7 +796,7 @@ async function mountReportSections(host, o) {
   // after a change to it; a report with unsaved changes on screen is saved first.
   const reloadLines = async () => {
     const [i2, f2] = await Promise.all([call('getReportInventory', o.id), call('getReportFluids', o.id)]);
-    iv.tx = i2.tx.map((t) => ({ ...t })); iv.saved = i2.saved;
+    iv.tx = i2.tx.map((t) => ({ ...t })); iv.mixes = (i2.mixes || []).map(cpMix); iv.saved = i2.saved;
     fl.tx = f2.tx.map(cpTx); fl.measured = { ...f2.measured }; fl.include_treatment = f2.include_treatment; fl.fill_loc = f2.fill_loc; fl.saved = f2.saved;
     fl.roles = { ...(f2.roles || {}) }; fl.base_roles = { ...(f2.base_roles || {}) };
     fl.equal = { add: ((f2.equal || {}).add || []).map((g) => ({ ...g, pits: [...g.pits] })), remove: [...((f2.equal || {}).remove || [])] };
@@ -792,7 +807,7 @@ async function mountReportSections(host, o) {
     afterChange: async (res) => {
       if (res.report_id === o.id) await reloadLines();
       fl.histCount = null;
-      invCheck = await call('validateReportInventory', o.id, iv.tx);
+      invCheck = await call('validateReportInventory', o.id, iv.tx, { mixes: iv.mixes });
       await checkFluids(); showCheck(); costOut();
       await tabs[tab]();
     },
@@ -839,7 +854,7 @@ async function mountReportSections(host, o) {
   const validate = async () => {
     [check, mudCheck, pumpCheck] = await Promise.all([call('validateReportS2', o.id, payload()), call('validateReportMud', o.id, mudPayload()), call('validateReportPumps', o.id, pumpPayload(), { fromConfig: pu.refresh })]);
     solidsCheck = await call('validateReportSolids', o.id, solidsPayload(), { flowM3min: flowNow() });
-    invCheck = await call('validateReportInventory', o.id, iv.tx);
+    invCheck = await call('validateReportInventory', o.id, iv.tx, { mixes: iv.mixes });
     await checkFluids();
     hydCheck = await call('validateReportHydraulics', o.id, await hydData(), hydLive());
     showCheck(); renderCalc();
@@ -859,7 +874,7 @@ async function mountReportSections(host, o) {
     pu.refresh = false; pu.saved = true;
     const sv = await call('saveReportSolids', o.id, solidsPayload(), { strict, flowM3min: p.totals.flow_m3min });
     so.fromConfig = false; so.saved = true;
-    const ivs = await call('saveReportInventory', o.id, iv.tx, { strict });
+    const ivs = await call('saveReportInventory', o.id, iv.tx, { strict, mixes: iv.mixes });
     iv.saved = true;
     if (ivs.skipped) toast(`${ivs.skipped} product line${ivs.skipped > 1 ? 's were' : ' was'} not saved: no product or quantity (13.0 Product inventory)`, true);
     // After the products: the treatment volume is read from the saved 13.0 lines.
@@ -964,6 +979,13 @@ function solidsTab(body, so, cb) {
     ? `<td class="scr"><input data-sg="${grp}" data-si="${i}" data-sd="${d}" value="${esc((u.screens[d] || {}).mesh || '')}" title="${esc((u.screens[d] || {}).api_number ? `API ${u.screens[d].api_number}` : `Deck ${d + 1}`)}" placeholder="–" ${ro ? 'readonly' : ''}></td>`
     : '<td class="scr na"></td>')).join('');
   const inp = (grp, i, k, val, q, extra = '') => `<input data-ug="${grp}" data-ui="${i}" data-uk="${k}" ${q ? `data-q="${q}"` : ''} type="number" min="0" step="any" value="${esc(q ? dn(val, q) : n(val))}" ${ro ? 'readonly' : ''} ${extra}>`;
+  // Oil on cuttings: typed, or worked out from a retort test (the button opens it).
+  const oocCell = (grp, i, u) => {
+    const r = u.retort && window.OOC ? OOC.calc(u.retort) : null;
+    const byRetort = !!(r && r.ok);
+    return `<span style="display:inline-flex;gap:4px;align-items:center">${byRetort ? `<input type="number" value="${esc(String(+Number(dn(r.oil_wet_pct, 'percent')).toFixed(2)))}" readonly title="From the retort test: ${esc(r.oil_wet_gkg.toFixed(1))} g/kg wet${r.oil_dry_gkg !== null ? `, ${r.oil_dry_gkg.toFixed(1)} g/kg dry cuttings` : ''}">` : inp(grp, i, 'ooc_pct', u.ooc_pct, 'percent', 'max="100"')}
+      <button class="btn sm ${byRetort ? 'primary' : u.retort ? 'danger' : ''}" type="button" data-ret="${grp}:${i}" title="${byRetort ? 'Worked out from the retort test: open it' : u.retort ? 'Retort test not complete' : 'Work it out from a retort test'}">Retort</button></span>`;
+  };
   const cats = [...new Set(so.equipment.map((u) => u.category))];
   if (!so.shakers.length && !so.equipment.length) {
     body.innerHTML = `${secHead('2.12')}<div class="empty">No solids control equipment in the well configuration yet. Add shakers, mud cleaners, desanders, desilters, degassers, centrifuges and mud coolers in Well management → Solids control equipment; they appear here.</div>`;
@@ -977,7 +999,7 @@ function solidsTab(body, so, cb) {
       <th class="num">${uh('Capacity', 'flow_rate')}</th><th class="num">Hours run</th><th class="num">${uh('Oil on cuttings', 'percent')}</th></tr></thead>
       <tbody>${so.shakers.map((u, i) => `<tr data-i="${i}"><td class="unit">${info(u)}</td>${screenCells(u, 'shakers', i)}
         <td class="num ro">${esc(dv(u.rated_capacity_m3min, 'flow_rate', 0) || '–')}</td>
-        <td class="num in">${inp('shakers', i, 'hours', u.hours, null, 'max="24"')}</td><td class="num in">${inp('shakers', i, 'ooc_pct', u.ooc_pct, 'percent', 'max="100"')}</td></tr>`).join('')}</tbody></table></div>`
+        <td class="num in">${inp('shakers', i, 'hours', u.hours, null, 'max="24"')}</td><td class="num in">${oocCell('shakers', i, u)}</td></tr>`).join('')}</tbody></table></div>`
     : '<div class="empty">No shale shakers in the well configuration.</div>'}
     <h3>Other solids control equipment</h3>
     ${so.equipment.length ? `<div class="checks"><table class="edit solids-table" id="soEq"><thead><tr><th>Equipment</th><th>Category</th><th>Screens (mesh)</th><th class="num">Units</th>
@@ -990,13 +1012,14 @@ function solidsTab(body, so, cb) {
           <td class="num ro">${esc(n(u.units))}</td>
           <td class="num in">${inp('equipment', i, 'hours', u.hours, null, 'max="24"')}</td>
           ${dens ? `<td class="num in">${inp('equipment', i, 'uf_kgm3', u.uf_kgm3, 'mud_weight')}</td><td class="num in">${inp('equipment', i, 'of_kgm3', u.of_kgm3, 'mud_weight')}</td><td class="num calc" data-dd="${i}"></td>` : '<td class="na"></td><td class="na"></td><td class="na"></td>'}
-          <td class="num in">${u.category === 'Mud Cleaner' || u.category === 'Centrifuge' ? inp('equipment', i, 'ooc_pct', u.ooc_pct, 'percent', 'max="100"') : ''}</td></tr>`;
+          <td class="num in">${u.category === 'Mud Cleaner' || u.category === 'Centrifuge' ? oocCell('equipment', i, u) : ''}</td></tr>`;
       }).join('')).join('')}</tbody></table></div>`
     : '<div class="empty">No mud cleaners, desanders, desilters, degassers, centrifuges or mud coolers in the well configuration.</div>'}
     <p class="muted" style="margin-top:8px">Grey cells come from Well management → Solids control equipment. Screens start from the previous report${so.prev_report_no ? ` (#${esc(so.prev_report_no)})` : ''}, or from the configuration, and can be changed when screens are replaced.</p>
     <ul class="hint" style="line-height:1.6">
       <li>Shaker load = circulating rate (11.0 Mud pumps) ÷ rated capacity of the shakers running (hours run above 0). Above 100 % a warning is shown.</li>
       <li>UF − OF = underflow density − overflow density: the weight the unit takes out of the mud. An underflow lighter than the overflow is flagged.</li>
+      <li>Oil on cuttings: type it, or press Retort and enter the retort test (EPA 40 CFR 435 Appendix 7, from API RP 13B-2): wet cuttings = B − A, dry solids = E − A, oil = D − (C + water), or oil volume × base fluid SG; oil on cuttings = oil ÷ wet cuttings × 100 (% by weight, wet basis). The dry basis (g/kg dry cuttings) and the mass balance (0.95 to 1.05) are shown with it.</li>
     </ul>`;
   solidsRefresh(body, so, c);
   $$('[data-uk]', body).forEach((el) => el.addEventListener('input', () => {
@@ -1012,6 +1035,53 @@ function solidsTab(body, so, cb) {
     cb.changed();
   }));
   if ($('#soRefresh')) $('#soRefresh').onclick = () => cb.refresh();
+  $$('[data-ret]', body).forEach((b) => { b.onclick = () => { const [g, i] = b.dataset.ret.split(':'); retortDialog(so[g][Number(i)], ro, () => { cb.changed(); solidsTab(body, so, cb); }); }; });
+}
+
+// Retort test for oil on cuttings (src/services/ooc.js does the sums, the same as the checks on the server).
+function retortDialog(u, ro, done) {
+  const r0 = { method: 'weight', ...(u.retort || {}) };
+  const F = [['a_g', 'A · empty retort assembly (cup, lid, steel wool)', 'g'], ['b_g', 'B · retort assembly + wet cuttings', 'g'], ['e_g', 'E · retort assembly + dry cuttings (after retorting, cooled)', 'g']];
+  const W = [['c_g', 'C · empty liquid receiver', 'g'], ['d_g', 'D · receiver + oil and water recovered', 'g']];
+  const V = [['oil_ml', 'Oil recovered (read on the receiver)', 'mL'], ['oil_sg', 'Base fluid SG', '']];
+  const row = ([k, l, unit]) => `<tr><td>${esc(l)}</td><td class="num"><span class="qty"><input data-rk="${k}" type="number" step="any" min="0" value="${esc(r0[k] ?? '')}" ${ro ? 'readonly' : ''} style="width:110px"><span class="u">${esc(unit)}</span></span></td></tr>`;
+  const m = openModal({
+    title: `Oil on cuttings · retort test · ${u.name || u.code || ''}`, size: 'medium',
+    body: `<div class="toolbar" style="gap:14px;margin:0 0 8px"><label class="check-line"><input type="radio" name="rtm" value="weight" ${r0.method !== 'volume' ? 'checked' : ''} ${ro ? 'disabled' : ''}> Oil by weight (receiver C and D)</label>
+        <label class="check-line"><input type="radio" name="rtm" value="volume" ${r0.method === 'volume' ? 'checked' : ''} ${ro ? 'disabled' : ''}> Oil by volume × base fluid SG</label></div>
+      <table class="data compact"><tbody>${F.map(row).join('')}<tr id="rtW"><td colspan="2" style="padding:0"><table class="data compact" style="margin:0"><tbody>${W.map(row).join('')}</tbody></table></td></tr>
+        <tr id="rtV"><td colspan="2" style="padding:0"><table class="data compact" style="margin:0"><tbody>${V.map(row).join('')}</tbody></table></td></tr>
+        ${row(['water_ml', 'V · water recovered', 'mL'])}</tbody></table>
+      <div id="rtOut" style="margin-top:10px"></div>
+      <p class="hint">EPA 40 CFR 435 Subpart A, Appendix 7 (from API RP 13B-2). Wet cuttings Mw = B − A; dry solids Md = E − A; oil Mo = D − (C + V) (water 1 g/mL), or oil volume × base fluid SG. Oil on cuttings = Mo ÷ Mw × 100 % by weight (wet basis); on dry cuttings = Mo ÷ Md × 1000 g/kg. Mass balance (Md + Mo + V) ÷ Mw must be 0.95 to 1.05, else repeat the test.</p>`,
+    buttons: [
+      ...(!ro && u.retort ? [{ label: 'Remove retort test', cls: 'danger', onClick: () => { u.retort = null; done(); return true; } }] : []),
+      'spacer', { label: ro ? 'Close' : 'Cancel' },
+      ...(ro ? [] : [{ label: 'Use this result', cls: 'primary', onClick: () => {
+        const r = read(); const c = OOC.calc(r);
+        if (!c.ok) { toast(`Retort test: ${c.errors.join('; ')}`, true); return false; }
+        u.retort = r; u.ooc_pct = +c.oil_wet_pct.toFixed(6); done(); return true;
+      } }]),
+    ],
+  });
+  const read = () => { const r = { method: ($('input[name="rtm"]:checked', m.body) || {}).value || 'weight' }; $$('[data-rk]', m.body).forEach((el) => { r[el.dataset.rk] = el.value === '' ? null : Number(el.value); }); return r; };
+  const f = (v, d = 2) => (v === null || v === undefined ? '–' : Number(v).toFixed(d));
+  const show = () => {
+    const r = read();
+    $('#rtW', m.body).style.display = r.method === 'volume' ? 'none' : '';
+    $('#rtV', m.body).style.display = r.method === 'volume' ? '' : 'none';
+    const c = OOC.calc(r);
+    $('#rtOut', m.body).innerHTML = c.ok ? `<div class="pump-kpis">
+        <div class="kpi"><div class="k">Oil on cuttings (wet)</div><div class="v">${f(c.oil_wet_pct)} <small>% wt</small></div><div class="s">${f(c.oil_wet_gkg, 1)} g/kg wet cuttings</div></div>
+        <div class="kpi"><div class="k">Oil on dry cuttings</div><div class="v">${f(c.oil_dry_gkg, 1)} <small>g/kg</small></div><div class="s">${f(c.oil_dry_pct)} % of the dry solids</div></div>
+        <div class="kpi"><div class="k">Sample</div><div class="v">${f(c.wet_g)} <small>g wet</small></div><div class="s">oil ${f(c.oil_g)} g · water ${f(c.water_g)} g (${f(c.water_pct, 1)} %) · solids ${f(c.dry_g)} g (${f(c.solids_pct, 1)} %)</div></div>
+        <div class="kpi"><div class="k">Mass balance</div><div class="v ${c.balance < 0.95 || c.balance > 1.05 ? 'bad' : ''}">${f(c.balance, 3)}</div><div class="s">(solids + oil + water) ÷ wet; 0.95 to 1.05</div></div></div>
+        ${c.warnings.map((w) => `<div class="notice warn">${esc(w)}</div>`).join('')}`
+      : `<div class="muted">${esc(c.errors.length ? `To work it out: ${c.errors.join('; ')}.` : 'Enter the retort weights.')}</div>`;
+  };
+  $$('[data-rk], input[name="rtm"]', m.body).forEach((el) => el.addEventListener('input', show));
+  $$('input[name="rtm"]', m.body).forEach((el) => el.addEventListener('change', show));
+  show();
 }
 
 // Calculated cells and the figures above the tables.
@@ -1023,7 +1093,8 @@ function solidsRefresh(body, so, c) {
   $('#soKpis', body).innerHTML = `
     <div class="kpi"><div class="k">Shakers running</div><div class="v">${t.shakers_running} <small>of ${t.shakers}</small></div><div class="s">${t.shaker_hours ? `${esc(String(+t.shaker_hours.toFixed(2)))} shaker hours` : 'Enter the hours run'}</div></div>
     <div class="kpi"><div class="k">Shaker load</div><div class="v ${t.load > 1 ? 'bad' : ''}">${esc(loadTxt)}</div><div class="s">${t.flow_m3min ? `${esc(dv(t.flow_m3min, 'flow_rate', 0))} ${esc(ul('flow_rate'))} over ${t.capacity_known ? `${esc(dv(t.shaker_capacity_m3min, 'flow_rate', 0))} ${esc(ul('flow_rate'))}` : 'capacity not set'}` : 'No circulating rate in 11.0 Mud pumps'}</div></div>
-    <div class="kpi"><div class="k">Other equipment running</div><div class="v">${t.equipment_running} <small>of ${t.equipment}</small></div><div class="s">hours run above 0</div></div>`;
+    <div class="kpi"><div class="k">Other equipment running</div><div class="v">${t.equipment_running} <small>of ${t.equipment}</small></div><div class="s">hours run above 0</div></div>
+    <div class="kpi"><div class="k">Oil on cuttings</div><div class="v">${t.ooc_avg_pct === null || t.ooc_avg_pct === undefined ? '–' : `${esc(String(+Number(dn(t.ooc_avg_pct, 'percent')).toFixed(2)))} <small>${esc(ul('percent'))}</small>`}</div><div class="s">${t.ooc_units ? `average of ${t.ooc_units} unit${t.ooc_units > 1 ? 's' : ''}, wet basis${t.ooc_dry_avg_gkg !== null && t.ooc_dry_avg_gkg !== undefined ? ` · ${t.ooc_dry_avg_gkg.toFixed(1)} g/kg dry` : ''}` : 'type it, or press Retort'}</div></div>`;
 }
 
 // 13.0 Product inventory. Opening stock (from the earlier reports) → receipts, consumption, transfers out and
@@ -1036,7 +1107,7 @@ function secLinkSel(attr, ixAttr, i, cur, d, ro) {
   const gone = cur && !list.some((x) => x.id === Number(cur));
   return `<select ${attr}="section_id" ${ixAttr}="${i}" ${ro ? 'disabled' : ''} title="Interval / section for the RECAP"><option value="">Report section${rep ? ` (${esc(rep.label)})` : ''}</option>${list.map((x) => `<option value="${x.id}" ${Number(cur) === x.id ? 'selected' : ''}>${esc(x.label)}${x.mud_system ? ` · ${esc(x.mud_system)}` : ''}</option>`).join('')}${gone ? `<option value="${esc(cur)}" selected>Removed section</option>` : ''}</select>`;
 }
-const INV_SUBS = [['receipt', 'Receipts', '+ Add receipt'], ['consumption', 'Consumption', '+ Add consumption'], ['transfer_out', 'Transfers out', '+ Add transfer out'], ['adjustment', 'Adjustments', '+ Add adjustment']];
+const INV_SUBS = [['receipt', 'Receipts', '+ Add receipt'], ['consumption', 'Consumption', '+ Add consumption'], ['mix', 'Mixing', '+ Add a mix'], ['transfer_out', 'Transfers out', '+ Add transfer out'], ['adjustment', 'Adjustments', '+ Add adjustment']];
 function inventoryTab(body, iv, cb) {
   const c = cb.getCheck();
   const ro = !can('edit');
@@ -1083,7 +1154,9 @@ function inventoryTab(body, iv, cb) {
     if (!Array.isArray(t.dist)) t.dist = t.pit_id ? [{ pit_id: t.pit_id, qty: t.qty }] : [];
     if (!t.system) { const k = t.dist.map((d) => tankOf(d.pit_id)).find(Boolean); t.system = k ? k.system : 'active'; }
   }
-  const sysSel = (i, t) => `<select data-isys="${i}" class="fl-role ${esc(t.system || '')}" ${ro ? 'disabled' : ''}>${SYS.map(([v, l]) => `<option value="${v}" ${t.system === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+  const mixes = iv.mixes || (iv.mixes = []);
+  const mixOf = (id) => mixes.find((m) => m.id === id);
+  const sysSel = (i, t) => `<select data-isys="${i}" class="fl-role ${esc(t.mix_id ? 'mix' : t.system || '')}" ${ro ? 'disabled' : ''}>${SYS.map(([v, l]) => `<option value="${v}" ${!t.mix_id && t.system === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}${mixes.length ? `<optgroup label="Mixing">${mixes.map((m) => `<option value="mix:${esc(m.id)}" ${t.mix_id === m.id ? 'selected' : ''}>${esc(m.name)}${tankOf(m.tank) ? ` · ${esc(tankOf(m.tank).name)}` : ''}</option>`).join('')}</optgroup>` : ''}${t.mix_id && !mixOf(t.mix_id) ? '<option value="" selected>Removed mix: choose again</option>' : ''}</select>`;
   const vIn = (m3) => { const v = dn(m3, 'volume'); return v === '' || v === null || v === undefined ? '' : String(+Number(v).toFixed(4)); };
   const q4 = (v) => (v === null || v === undefined || Number.isNaN(v) ? '' : String(+Number(v).toFixed(4)));
   const putQ = (t) => t.dist.reduce((a, d) => a + (Number(d.qty) || 0), 0);
@@ -1102,6 +1175,10 @@ function inventoryTab(body, iv, cb) {
   };
   const ivDistRow = (t, i) => {
     const p = prod(t.product_id); const uv = unitVol(p);
+    if (t.mix_id) {
+      const m = mixOf(t.mix_id); const k = m ? tankOf(m.tank) : null;
+      return `<tr class="fl-dist" data-ix="${i}"><td></td><td colspan="7"><div class="fl-dist-box"><span class="fl-dist-h">${m ? `Into the mix <b>${esc(m.name)}</b>: all of it goes into ${k ? `<b>${esc(k.name)}</b>` : 'its tank (choose the mix tank under Mixing)'}${uv && Number(t.qty) > 0 ? ` · ${esc(vol3(Number(t.qty) * uv))}` : ''}` : 'The mix of this line has been removed: choose where it is added.'}</span> <button class="btn sm" type="button" data-gomix="1">Open Mixing</button></div></td><td></td></tr>`;
+    }
     const sysName = (SYS.find((x) => x[0] === t.system) || [null, ''])[1];
     return `<tr class="fl-dist" data-ix="${i}"><td></td><td colspan="7"><div class="fl-dist-box"><span class="fl-dist-h">Distribute the volume added into tanks of the ${esc(sysName.toLowerCase())}</span>
       <table class="compact fl-dist-t"><thead><tr><th>Tank</th><th class="num">${uv ? uh('Volume', 'volume') : `Quantity${p && p.unit ? ` (${esc(p.unit)})` : ''}`}</th><th class="num">${uv ? `Quantity${p && p.unit ? ` (${esc(p.unit)})` : ''}` : ''}</th><th class="num">Share</th><th></th></tr></thead><tbody>
@@ -1113,16 +1190,17 @@ function inventoryTab(body, iv, cb) {
         <span data-ivdsum="${i}">${ivDistState(t)}</span>${uv ? '' : ' <span class="muted small">No pack size or density for this product: split by quantity.</span>'}</div></div></td><td></td></tr>`;
   };
   const sub = iv.sub;
-  const L = lines(sub);
+  const L = sub === 'mix' ? [] : lines(sub);
+  const cnt = (k) => (k === 'mix' ? mixes.length : lines(k).length);
   body.innerHTML = `${secHead('2.13', `<span class="muted sec-sub">${cat.length} products · opening stock ${iv.prev_report_no ? `from report #${esc(iv.prev_report_no)}` : 'is zero (first report)'}</span>`)}
     ${iv.legacy ? '<div class="notice">The product lines of this report were entered on the old product usage screen: they are shown here as receipts, consumption and transfers out. Choose fresh mix or treatment, the system (Active or Reserve) and its tanks for each consumption, then save.</div>' : ''}
     ${!cat.length ? '<div class="notice">No products for this well yet. Assign products in Well management → Master inventory (or import the product list).</div>' : ''}
     <div class="inv-flow" id="ivFlow"></div>
     <div class="pump-kpis" id="ivKpis"></div>
-    <div class="seg" id="ivSub">${INV_SUBS.map(([k, l]) => `<button data-isub="${k}" class="${k === sub ? 'on' : ''}">${esc(l)} <span class="cnt">${lines(k).length}</span></button>`).join('')}</div>
-    <div class="checks"><table class="edit inv-table" id="ivT"><thead><tr>${head[sub]}</tr></thead><tbody>
-      ${L.map(([t, i]) => `<tr data-ix="${i}" ${sub === 'consumption' ? 'class="fl-rc"' : ''}>${row[sub](t, i)}</tr>${sub === 'consumption' ? ivDistRow(t, i) : ''}`).join('') || `<tr><td colspan="9" class="empty">No ${esc(INV_SUBS.find((x) => x[0] === sub)[1].toLowerCase())} on this report.</td></tr>`}</tbody></table></div>
-    ${ro ? '' : `<div class="toolbar" style="margin-top:8px"><button class="btn sm primary" id="ivAdd" ${cat.length ? '' : 'disabled'}>${esc(INV_SUBS.find((x) => x[0] === sub)[2])}</button></div>`}
+    <div class="seg" id="ivSub">${INV_SUBS.map(([k, l]) => `<button data-isub="${k}" class="${k === sub ? 'on' : ''}">${esc(l)} <span class="cnt">${cnt(k)}</span></button>`).join('')}</div>
+    ${sub === 'mix' ? mixPanelHtml(iv, tanks, ro) : `<div class="checks"><table class="edit inv-table" id="ivT"><thead><tr>${head[sub]}</tr></thead><tbody>
+      ${L.map(([t, i]) => `<tr data-ix="${i}" ${sub === 'consumption' ? 'class="fl-rc"' : ''}>${row[sub](t, i)}</tr>${sub === 'consumption' ? ivDistRow(t, i) : ''}`).join('') || `<tr><td colspan="9" class="empty">No ${esc(INV_SUBS.find((x) => x[0] === sub)[1].toLowerCase())} on this report.</td></tr>`}</tbody></table></div>`}
+    ${ro || sub === 'mix' ? '' : `<div class="toolbar" style="margin-top:8px"><button class="btn sm primary" id="ivAdd" ${cat.length ? '' : 'disabled'}>${esc(INV_SUBS.find((x) => x[0] === sub)[2])}</button></div>`}
     <h3>Stock: opening to closing</h3>
     <div class="checks" id="ivStock"></div>
     <h3>Volume added to the mud by products</h3>
@@ -1132,11 +1210,14 @@ function inventoryTab(body, iv, cb) {
       <li>Volume added: a product packed by volume (drum, tote: "55 gal drum") adds its volume; a product packed by weight ("100 lb sack", "25 kg") adds weight ÷ density, with the density from the product's density or SG × 1000. Pack size and SG come from Well management → Master inventory.</li>
       <li>Added to: a consumption goes into the Active system or the Reserve system. Then share the volume it adds over the tanks or pits of that system that are in service (Mud pit configuration and the 14.0 tank status): type the volume (or quantity) for each tank, or use Split evenly / Split by tank volume. The whole quantity must be shared before a validated save. Each tank gets its share of the product, so the concentrations in 14.0 and the DMR follow: the Active system is one mixed volume, each Reserve tank keeps its own concentration.</li>
       <li>Cost = quantity consumed × unit price (the well's price, else the master price). The price is kept with each saved line. Daily and cumulative cost at the top of the report follow the consumption.</li>
+      <li>Mixing: set the volume to mix, put the products into the mix (Consumption → Added to: the mix), type the water and the base fluid; volume mixed = weighting material + products + water + base fluid (weight ÷ density, or the liquid volume). The water and base fluid are received into the mix tank in 14.0 and each transfer is a pit-to-pit transfer in 14.0, so the tank volumes, the concentrations and the DMR follow. A mix tank of the Active system is part of the one circulating volume; mix in a Reserve tank to keep the new mud apart until it is transferred.</li>
       <li>Interval / section: the hole section a consumption is for, used by the RECAP (interval cumulative usage). Left on "Report section", the line follows the hole section of the report.</li>
     </ul>`;
   inventoryRefresh(body, iv, c);
   $$('[data-isub]', body).forEach((b) => { b.onclick = () => { iv.sub = b.dataset.isub; inventoryTab(body, iv, cb); }; });
-  if ($('#ivAdd', body)) $('#ivAdd', body).onclick = () => {
+  if (sub === 'mix') bindMixPanel(body, iv, tanks, cb);
+  $$('[data-gomix]', body).forEach((b) => { b.onclick = () => { iv.sub = 'mix'; inventoryTab(body, iv, cb); }; });
+  if ($('#ivAdd', body) && sub !== 'mix') $('#ivAdd', body).onclick = () => {
     const last = [...iv.tx].reverse().find((t) => t.tx_type === sub);
     const nt = { tx_type: sub, sub_type: last ? last.sub_type : T[sub].subs[0], product_id: null, qty: null, section_id: sub === 'consumption' && last ? last.section_id || null : null, reference: null, remarks: null };
     if (sub === 'consumption') {
@@ -1162,7 +1243,7 @@ function inventoryTab(body, iv, cb) {
         if (k === 'product_id') { cb.changed(true); return; }
         if (k === 'qty') {
           if (t.dist.length === 1) t.dist[0].qty = t.qty;
-          refreshDist(Number(el.dataset.ix));
+          if (!t.mix_id) refreshDist(Number(el.dataset.ix));
         }
       }
       cb.changed(false);
@@ -1181,6 +1262,15 @@ function inventoryTab(body, iv, cb) {
   };
   $$('[data-isys]', body).forEach((el) => { el.addEventListener('change', () => {
     const t = iv.tx[Number(el.dataset.isys)];
+    if (el.value.startsWith('mix:')) {
+      // Into a mix: the whole quantity goes into its tank, in its system.
+      const m = mixOf(el.value.slice(4));
+      t.mix_id = m.id; t.system = m.system; t.sub_type = t.sub_type || 'Fresh mix';
+      t.dist = m.tank ? [{ pit_id: m.tank, qty: t.qty }] : [];
+      cb.changed(true); return;
+    }
+    if (!el.value) return;
+    t.mix_id = null;
     t.system = el.value;
     // Tanks of the other system are taken off; a system with one tank in service takes the whole quantity.
     t.dist = t.dist.filter((d) => { const x = tankOf(d.pit_id); return x && x.system === t.system; });
@@ -1223,9 +1313,159 @@ function inventoryTab(body, iv, cb) {
   void stockOf; void fq; void money; void pitSel;
 }
 
+// 13.0 Mixing: a volume of new mud built in one tank. Volume mixed = weighting material + products (from the
+// consumption put into the mix) + water + base fluid; then transferred to tanks of the Active or Reserve system. The
+// figures come back from the server checks (src/stage2/mixing.js); the water, base fluid and transfers are 14.0 lines.
+const MIX_SYS = [['active', 'Active system'], ['reserve', 'Reserve system']];
+let mixSeq = 0;
+const newMixId = () => `m${Date.now().toString(36)}${(mixSeq++).toString(36)}`;
+function mixPanelHtml(iv, tanks, ro) {
+  const mixes = iv.mixes;
+  const vIn = (m3) => { if (m3 === null || m3 === undefined || m3 === '') return ''; const v = dn(m3, 'volume'); return v === '' || v === null || v === undefined ? '' : String(+Number(v).toFixed(4)); };
+  const tankName = (x) => `${x.name}${x.code ? ` · ${x.code}` : ''}${x.pit_type ? ` (${x.pit_type})` : ''}`;
+  const tankSel = (attr, cur, list, ph) => `<select ${attr} ${ro ? 'disabled' : ''}><option value="">${esc(ph)}</option>${list.map((x) => `<option value="${x.id}" ${Number(cur) === x.id ? 'selected' : ''} ${x.status === 'Out of service' && Number(cur) !== x.id ? 'disabled' : ''}>${esc(tankName(x))}${x.status === 'Out of service' ? ' – out of service' : ''}</option>`).join('')}</select>`;
+  const destSel = (k, j, m, cur) => {
+    const grp = (sys, label) => { const list = tanks.filter((x) => x.system === sys && x.id !== Number(m.tank)); return list.length ? `<optgroup label="${esc(label)}">${list.map((x) => `<option value="${x.id}" ${Number(cur) === x.id ? 'selected' : ''} ${x.status === 'Out of service' && Number(cur) !== x.id ? 'disabled' : ''}>${esc(tankName(x))}${x.status === 'Out of service' ? ' – out of service' : ''}</option>`).join('')}</optgroup>` : ''; };
+    return `<select data-mxtk="${k}:${j}" ${ro ? 'disabled' : ''}><option value="">Tank…</option>${grp('active', 'Active system')}${grp('reserve', 'Reserve system')}</select>`;
+  };
+  const vol = (k, key, v) => `<span class="qty"><input data-mxk="${key}" data-mx="${k}" type="number" step="any" min="0" value="${esc(vIn(v))}" ${ro ? 'readonly' : ''} placeholder="0"><span class="u">${esc(ul('volume'))}</span></span>`;
+  const card = (m, k) => {
+    const inSys = tanks.filter((x) => x.system === m.system);
+    const extra = m.tank && !inSys.some((x) => x.id === Number(m.tank)) ? tanks.filter((x) => x.id === Number(m.tank)) : [];
+    return `<div class="panel mix-card" data-mixcard="${k}">
+      <div class="toolbar" style="gap:10px;align-items:flex-end;flex-wrap:wrap;margin:0 0 8px">
+        <div class="field"><label>Mix</label><input data-mxs="name" data-mx="${k}" value="${esc(m.name || '')}" ${ro ? 'readonly' : ''} style="width:160px"></div>
+        <div class="field"><label>Mixed in</label><select data-mxs="system" data-mx="${k}" class="fl-role ${esc(m.system)}" ${ro ? 'disabled' : ''}>${MIX_SYS.map(([v, l]) => `<option value="${v}" ${m.system === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
+        <div class="field"><label>Mix tank</label>${tankSel(`data-mxs="tank" data-mx="${k}"`, m.tank, [...inSys, ...extra], inSys.length ? 'Choose the tank…' : `No ${m.system} tanks`)}</div>
+        <div class="field"><label>Volume to mix</label>${vol(k, 'target_m3', m.target_m3)}</div>
+        <span class="spacer"></span>${ro ? '' : `<button class="btn sm danger" type="button" data-mxrm="${k}">Remove mix</button>`}
+      </div>
+      <div style="display:grid;grid-template-columns:minmax(260px,1fr) minmax(320px,1.3fr);gap:14px;align-items:start">
+        <div>
+          <table class="data compact mix-calc"><tbody>
+            <tr><td>Weighting material <span class="muted small">(13.0 consumption into this mix)</span></td><td class="num calc" data-mxv="${k}:weight_m3"></td></tr>
+            <tr><td>Products <span class="muted small">(13.0 consumption into this mix)</span></td><td class="num calc" data-mxv="${k}:product_m3"></td></tr>
+            <tr><td>Water</td><td class="num in">${vol(k, 'water_m3', m.water_m3)}</td></tr>
+            <tr><td>Base fluid</td><td class="num in">${vol(k, 'base_m3', m.base_m3)}</td></tr>
+            <tr class="tot"><td><b>Volume mixed</b></td><td class="num calc" data-mxv="${k}:mixed_m3"></td></tr>
+            <tr><td>Volume to mix</td><td class="num calc" data-mxv="${k}:target_m3"></td></tr>
+            <tr><td>Difference (mixed − to mix)</td><td class="num calc" data-mxv="${k}:diff_m3"></td></tr>
+          </tbody></table>
+          <div class="toolbar" style="gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px">
+            <span class="small">Oil : water</span><input data-mxn="owr_oil" data-mx="${k}" type="number" min="0" step="any" value="${esc(m.owr_oil ?? '')}" placeholder="80" style="width:56px" ${ro ? 'readonly' : ''}>
+            <span>:</span><input data-mxn="owr_water" data-mx="${k}" type="number" min="0" step="any" value="${esc(m.owr_water ?? '')}" placeholder="20" style="width:56px" ${ro ? 'readonly' : ''}>
+            ${ro ? '' : `<button class="btn sm" type="button" data-mxup="${k}" title="Water and base fluid for what is left of the volume to mix after the products and weighting material, split by the oil : water ratio">Make up to volume to mix</button>`}
+          </div>
+          <div class="muted small" data-mxowr="${k}"></div>
+        </div>
+        <div>
+          <div class="fl-dist-h" style="margin-bottom:4px">Products in this mix</div>
+          <div data-mxp="${k}"></div>
+          ${ro ? '' : `<button class="btn sm" type="button" data-mxprod="${k}" style="margin-top:6px">+ Add a product to this mix</button>`}
+        </div>
+      </div>
+      <div class="fl-dist-h" style="margin:10px 0 4px">Transfer the mixed mud from ${esc(((tanks.find((x) => x.id === Number(m.tank))) || {}).name || 'the mix tank')} to tanks of the Active or Reserve system</div>
+      <table class="compact fl-dist-t"><thead><tr><th>To tank</th><th class="num">${uh('Volume', 'volume')}</th><th></th></tr></thead><tbody>
+        ${(m.transfers || []).map((t, j) => `<tr><td>${destSel(k, j, m, t.to)}</td><td class="num"><span class="qty"><input data-mxtv="${k}:${j}" type="number" step="any" min="0" value="${esc(vIn(t.volume_m3))}" ${ro ? 'readonly' : ''} placeholder="0"><span class="u">${esc(ul('volume'))}</span></span></td>
+          <td>${ro ? '' : `<button class="x" type="button" data-mxtrm="${k}:${j}" title="Remove this transfer">×</button>`}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No transfer yet: the mixed mud stays in the mix tank.</td></tr>'}
+      </tbody></table>
+      <div class="fl-dist-foot">${ro ? '' : `<button class="btn sm" type="button" data-mxtadd="${k}">+ Transfer</button>`}<span data-mxtsum="${k}"></span></div>
+    </div>`;
+  };
+  return `<div id="mixBox">${mixes.length ? mixes.map(card).join('') : '<div class="empty">No mix on this report. Add a mix, set the volume to mix and the mix tank, then put the products into it from Consumption (Added to: the mix).</div>'}
+    ${ro ? '' : '<div class="toolbar" style="margin-top:8px"><button class="btn sm primary" id="mixAdd" type="button">+ Add a mix</button></div>'}</div>`;
+}
+function bindMixPanel(body, iv, tanks, cb) {
+  const mixes = iv.mixes;
+  if ($('#mixAdd', body)) $('#mixAdd', body).onclick = () => {
+    const sys = 'active';
+    const inSys = tanks.filter((x) => x.system === sys && x.status !== 'Out of service');
+    mixes.push({ id: newMixId(), name: `Mix ${mixes.length + 1}`, system: sys, tank: inSys.length === 1 ? inSys[0].id : null, target_m3: null, water_m3: null, base_m3: null, owr_oil: null, owr_water: null, transfers: [] });
+    cb.changed(true);
+  };
+  // Consumption lines of a mix follow its tank and system.
+  const follow = (m) => { for (const t of iv.tx) if (t.tx_type === 'consumption' && t.mix_id === m.id) { t.system = m.system; t.dist = m.tank ? [{ pit_id: m.tank, qty: t.qty }] : []; } };
+  $$('[data-mxs]', body).forEach((el) => el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => {
+    const m = mixes[Number(el.dataset.mx)]; const k = el.dataset.mxs;
+    if (k === 'name') { m.name = el.value; cb.changed(false); return; }
+    if (k === 'system') { m.system = el.value; const t = tanks.find((x) => x.id === Number(m.tank)); if (t && t.system !== m.system) m.tank = null; const inSys = tanks.filter((x) => x.system === m.system && x.status !== 'Out of service'); if (!m.tank && inSys.length === 1) m.tank = inSys[0].id; }
+    if (k === 'tank') { m.tank = el.value ? Number(el.value) : null; m.transfers = (m.transfers || []).filter((t) => t.to !== m.tank); }
+    follow(m);
+    cb.changed(true);
+  }));
+  $$('[data-mxk]', body).forEach((el) => el.addEventListener('input', () => {
+    const m = mixes[Number(el.dataset.mx)];
+    m[el.dataset.mxk] = el.value === '' ? null : cv(el.value, 'volume');
+    cb.changed(false);
+  }));
+  $$('[data-mxn]', body).forEach((el) => el.addEventListener('input', () => { mixes[Number(el.dataset.mx)][el.dataset.mxn] = el.value === '' ? null : Number(el.value); cb.changed(false); }));
+  $$('[data-mxrm]', body).forEach((b) => { b.onclick = () => {
+    const m = mixes[Number(b.dataset.mxrm)];
+    const n = iv.tx.filter((t) => t.mix_id === m.id).length;
+    if (!askDelete(`the mix "${m.name}"${n ? ` (its ${n} product line${n > 1 ? 's' : ''} stay in Consumption: choose where they are added)` : ''}`)) return;
+    mixes.splice(Number(b.dataset.mxrm), 1);
+    cb.changed(true);
+  }; });
+  $$('[data-mxup]', body).forEach((b) => { b.onclick = () => {
+    const k = Number(b.dataset.mxup); const m = mixes[k];
+    const r = ((cb.getCheck().mixes) || []).find((x) => x.id === m.id);
+    if (!(m.target_m3 > 0)) { toast('Enter the volume to mix first.', true); return; }
+    const solids = r ? r.weight_m3 + r.product_m3 : 0;
+    const left = m.target_m3 - solids;
+    if (!(left > 0)) { toast('The products and weighting material already make up the volume to mix.', true); return; }
+    const oil = m.owr_oil; const water = m.owr_water;
+    if (oil !== null && oil !== undefined && water !== null && water !== undefined && oil + water > 0) { m.base_m3 = left * oil / (oil + water); m.water_m3 = left * water / (oil + water); }
+    else if (m.base_m3 > 0 && !(m.water_m3 > 0)) m.base_m3 = left;
+    else if (m.water_m3 > 0 && !(m.base_m3 > 0)) m.water_m3 = left;
+    else { toast('Type the oil : water ratio (for example 80 : 20), or type only the water or only the base fluid.', true); return; }
+    cb.changed(true);
+  }; });
+  $$('[data-mxprod]', body).forEach((b) => { b.onclick = () => {
+    const m = mixes[Number(b.dataset.mxprod)];
+    iv.tx.push({ tx_type: 'consumption', sub_type: 'Fresh mix', product_id: null, qty: null, section_id: null, reference: null, remarks: null, mix_id: m.id, system: m.system, dist: m.tank ? [{ pit_id: m.tank, qty: null }] : [] });
+    iv.sub = 'consumption';
+    cb.changed(true).then(() => { const sels = $('#ivT [data-ik="product_id"]', body); if (sels.length) sels[sels.length - 1].focus(); });
+  }; });
+  $$('[data-mxtadd]', body).forEach((b) => { b.onclick = () => {
+    const m = mixes[Number(b.dataset.mxtadd)];
+    const r = ((cb.getCheck().mixes) || []).find((x) => x.id === m.id);
+    const moved = (m.transfers || []).reduce((a, t) => a + (Number(t.volume_m3) || 0), 0);
+    const left = r ? r.mixed_m3 - moved : 0;
+    (m.transfers || (m.transfers = [])).push({ to: null, volume_m3: left > 1e-9 ? left : null });
+    cb.changed(true);
+  }; });
+  $$('[data-mxtrm]', body).forEach((b) => { b.onclick = () => { const [k, j] = b.dataset.mxtrm.split(':').map(Number); mixes[k].transfers.splice(j, 1); cb.changed(true); }; });
+  $$('[data-mxtk]', body).forEach((el) => el.addEventListener('change', () => { const [k, j] = el.dataset.mxtk.split(':').map(Number); mixes[k].transfers[j].to = el.value ? Number(el.value) : null; cb.changed(false); }));
+  $$('[data-mxtv]', body).forEach((el) => el.addEventListener('input', () => { const [k, j] = el.dataset.mxtv.split(':').map(Number); mixes[k].transfers[j].volume_m3 = el.value === '' ? null : cv(el.value, 'volume'); cb.changed(false); }));
+}
+// Calculated figures of the mixes, from the checks.
+function mixRefresh(body, iv, c) {
+  if (!$('#mixBox', body)) return;
+  const v3 = (m3) => (m3 === null || m3 === undefined ? '–' : `${dv(m3, 'volume', 2) || '0'} ${ul('volume')}`);
+  const fq = (v) => (+Number(v).toFixed(3)).toLocaleString('en-US', { maximumFractionDigits: 3 });
+  (iv.mixes || []).forEach((m, k) => {
+    const r = (c.mixes || []).find((x) => x.id === m.id);
+    if (!r) return;
+    for (const key of ['weight_m3', 'product_m3', 'mixed_m3', 'target_m3', 'diff_m3']) {
+      const td = $(`[data-mxv="${k}:${key}"]`, body); if (!td) continue;
+      const v = r[key];
+      td.innerHTML = key === 'mixed_m3' ? `<b>${esc(v3(v))}</b>` : key === 'diff_m3' && v !== null ? `${v > 0 ? '+' : v < 0 ? '−' : ''}${esc(v3(Math.abs(v)))}` : esc(v3(v));
+      if (key === 'diff_m3') td.classList.toggle('warn', v !== null && Math.abs(v) > 1e-3);
+    }
+    const ow = $(`[data-mxowr="${k}"]`, body);
+    if (ow) ow.textContent = r.owr ? `Liquids put in: base fluid ${r.owr.oil_pct.toFixed(1)} % : water ${r.owr.water_pct.toFixed(1)} %` : '';
+    const p = $(`[data-mxp="${k}"]`, body);
+    if (p) p.innerHTML = r.lines.length ? `<table class="data compact"><thead><tr><th>Product</th><th class="num">Quantity</th><th class="num">${uh('Volume', 'volume')}</th></tr></thead><tbody>${r.lines.map((l) => `<tr><td>${esc(l.name)}${l.weighting ? ' <span class="tag">weighting</span>' : ''}</td><td class="num">${esc(fq(l.qty))} ${esc(l.unit || '')}</td><td class="num ${l.volume_m3 === null ? 'warn' : ''}" title="${esc(l.reason || '')}">${l.volume_m3 === null ? 'not counted' : esc(dv(l.volume_m3, 'volume', 3))}</td></tr>`).join('')}</tbody></table>`
+      : '<div class="muted small">No products yet. In Consumption, choose this mix under "Added to", or use the button below.</div>';
+    const s = $(`[data-mxtsum="${k}"]`, body);
+    if (s) s.innerHTML = `<span class="fl-dist-sum ${r.transferred_m3 > r.mixed_m3 + 1e-3 ? 'warn' : 'ok'}">Transferred ${esc(v3(r.transferred_m3))} of ${esc(v3(r.mixed_m3))} mixed · left in the mix tank ${esc(v3(Math.max(0, r.left_m3)))}${r.left_m3 < -1e-3 ? ` · ${esc(v3(-r.left_m3))} more than mixed` : ''}</span>`;
+  });
+}
+
 // Calculated cells, the figures, the stock table and the volume by pit, without redrawing the inputs.
 function inventoryRefresh(body, iv, c) {
   if (!$('#ivKpis', body)) return;
+  mixRefresh(body, iv, c);
   const fq = (v) => (v === null || v === undefined ? '' : (+Number(v).toFixed(3)).toLocaleString('en-US', { maximumFractionDigits: 3 }));
   const money = (v) => (v === null || v === undefined ? '–' : Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
   const t = c.totals;
@@ -1291,6 +1531,24 @@ const FL_CONC_UNITS = { 'kg/m3': ['kg/m³', 1], 'lb/bbl': ['lb/bbl', 2.853010174
 // The big button that opens the Active inventory (13.0 and 14.0).
 const invButton = () => '<button class="btn inv-big" data-goinv type="button" title="Products and fluids on location: Active system and Reserve pits"><span class="inv-ic" aria-hidden="true">▤</span><span class="inv-tx"><b>View active inventory</b><small>Active system · Reserve pits · Products</small></span></button>';
 const flMoney = (v) => (v === null || v === undefined ? '' : Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+// 14.0: the lines that come from the mixes of 13.0 (water and base fluid into the mix tank, transfers out of it). They
+// are changed under 13.0 → Mixing.
+function mixNotice(fl, pits) {
+  const mv = fl.mixView ? fl.mixView() : null;
+  if (!mv || !mv.mixes.length) return '';
+  const name = (id) => ((pits.find((p) => p.id === Number(id) || p.key === String(id))) || {}).name || 'tank not chosen';
+  const v = (m3) => `${dv(m3 || 0, 'volume', 2) || '0'} ${ul('volume')}`;
+  const rows = mv.mixes.map((m) => {
+    const r = ((mv.check && mv.check.mixes) || []).find((x) => x.id === m.id) || {};
+    const parts = [];
+    if (m.water_m3 > 0) parts.push(`water ${v(m.water_m3)}`);
+    if (m.base_m3 > 0) parts.push(`base fluid ${v(m.base_m3)}`);
+    if (r.product_m3 || r.weight_m3) parts.push(`products ${v((r.product_m3 || 0) + (r.weight_m3 || 0))}`);
+    const tr = (m.transfers || []).filter((t) => t.to && t.volume_m3 > 0).map((t) => `${v(t.volume_m3)} to ${esc(name(t.to))}`);
+    return `<li><b>${esc(m.name)}</b> in ${esc(name(m.tank))}: ${esc(parts.join(' + ') || 'nothing yet')}${r.mixed_m3 !== undefined ? ` = <b>${esc(v(r.mixed_m3))}</b> mixed` : ''}${tr.length ? `; transferred ${tr.join(', ')}` : ''}</li>`;
+  }).join('');
+  return `<div class="notice"><b>Mixing (13.0 Product inventory)</b>: booked here as water and base fluid received into the mix tank and pit-to-pit transfers; change them under 13.0 → Mixing.<ul style="margin:4px 0 0 18px">${rows}</ul></div>`;
+}
 function fluidsTab(body, fl, cb) {
   const c = cb.getCheck();
   const ro = !can('edit');
@@ -1416,6 +1674,7 @@ function fluidsTab(body, fl, cb) {
   body.innerHTML = `${secHead('2.14', `<span class="muted sec-sub">${pits.length} pits and the hole · opening ${fl.prev_report_no ? `from report #${esc(fl.prev_report_no)}` : 'from the initial pit volumes (first report)'}</span><span class="spacer"></span>${invButton()}`)}
     <div class="bal-bar"><button class="btn primary bal-btn" id="flBalBtn" type="button">✓ Check volume balance</button><span id="flBalChip"></span><span class="muted small">Checks every pit and the hole, the total on location, transfers, receipts, measured volumes and the fluid stock for any discrepancy.</span></div>
     <div id="flBal"></div>
+    ${mixNotice(fl, pits)}
     ${lg ? `<div class="notice">Volumes typed on the old screen for this report (${esc(fl.legacy_unit)}): active ${esc(fmtN(lg.active))}, reserve ${esc(fmtN(lg.reserve))}, hole ${esc(fmtN(lg.hole))}. Enter the day's movements below, or the measured volume of each pit; saving replaces the old figures.</div>` : ''}
     ${!pits.length ? '<div class="notice">No mud pits for this well yet. Add them in Well management → Mud pit configuration (type, size and initial volume).</div>' : ''}
     ${!fluids.length ? '<div class="notice">No fluids in the fluid master of this well yet. Add the whole mud formulations in Well management → OBM Master and assign them to the well: they are offered here with their price.</div>' : ''}

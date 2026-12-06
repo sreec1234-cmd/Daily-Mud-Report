@@ -25,8 +25,8 @@ CREATE TABLE tx_undo_log (
 CREATE INDEX idx_undo_well ON tx_undo_log(well_id);
 `;
 const KINDS = ['product', 'fluid'];
-const FL_COLS = ['tx_type', 'sub_type', 'from_loc', 'to_loc', 'volume_m3', 'reference', 'remarks', 'fluid_id', 'fluid_label', 'unit_price', 'price_unit_m3', 'section_id', 'grp', 'grp_total_m3', 'conc_json'];
-const IV_COLS = ['tx_type', 'sub_type', 'product_id', 'qty', 'pit_id', 'pit_label', 'reference', 'unit_price', 'remarks', 'section_id', 'grp', 'system'];
+const FL_COLS = ['tx_type', 'sub_type', 'from_loc', 'to_loc', 'volume_m3', 'reference', 'remarks', 'fluid_id', 'fluid_label', 'unit_price', 'price_unit_m3', 'section_id', 'grp', 'grp_total_m3', 'conc_json', 'mix_id'];
+const IV_COLS = ['tx_type', 'sub_type', 'product_id', 'qty', 'pit_id', 'pit_label', 'reference', 'unit_price', 'remarks', 'section_id', 'grp', 'system', 'mix_id'];
 const pick = (t, cols) => Object.fromEntries(cols.map((k) => [k, t[k] === undefined ? null : t[k]]));
 
 const methods = {
@@ -93,6 +93,7 @@ const methods = {
     const table = kind === 'fluid' ? 'report_fluid_tx' : 'report_inventory_tx';
     const t = this._get(`SELECT * FROM ${table} WHERE id = ?`, [txId]);
     if (!t) throw new Error('This transaction is no longer on its report (it was changed or undone). Refresh the history.');
+    if (kind === 'fluid' && t.mix_id) throw new Error('This line comes from a mix of 13.0 Product inventory (water, base fluid or a transfer of the mixed mud): change it under 13.0 → Mixing.');
     const report = this._get('SELECT * FROM reports WHERE id = ?', [t.report_id]);
     const cols = kind === 'fluid' ? FL_COLS : IV_COLS;
     return this._tx(() => {

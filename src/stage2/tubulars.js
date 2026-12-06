@@ -123,7 +123,95 @@ const TOOLS = [
   ['Non-magnetic drill collar (NMDC)', 'Non-mag drill collar', [30, 30, 30, 30], ''],
   ['Pony drill collar', 'Pony drill collar', [10, 10, 10, 10], 'Short drill collar.'],
 ];
+// ---------- Stabilizer, crossover, drilling jar and sub databases (version 24) ----------
+const toolRow = (type, description, odIn, idIn, lengthFt, connection, note) => {
+  const odMm = odIn * IN; const idMm = idIn * IN;
+  return { component_type: type, description, od_mm: odMm, id_mm: idMm, weight_kgm: (area(odMm) - area(idMm)) * STEEL, length_m: lengthFt * 0.3048, connection,
+    category: 'Downhole tool', source: TOOLS_SOURCE, capacity_m3m: area(idMm), displacement_m3m: area(odMm) - area(idMm),
+    notes: `Typical values; replace with the vendor's data sheet.${note ? ` ${note}` : ''}` };
+};
+// Stabilizers by hole size: [hole, body OD in, ID in, connection, length ft of a near-bit / string stabilizer].
+const STAB_HOLES = [
+  ['6', 4.75, 2.25, 'NC38 (3-1/2" IF)', 5], ['6-1/8', 4.75, 2.25, 'NC38 (3-1/2" IF)', 5],
+  ['8-1/2', 6.5, 2.8125, 'NC46 (4" IF)', 6], ['8-1/2', 6.75, 2.8125, 'NC50 (4-1/2" IF)', 6], ['9-7/8', 6.75, 2.8125, 'NC50 (4-1/2" IF)', 6],
+  ['10-5/8', 8, 2.8125, '6-5/8" REG', 7], ['12-1/4', 8, 2.8125, '6-5/8" REG', 7], ['12-1/4', 9.5, 3, '7-5/8" REG', 7.5],
+  ['14-3/4', 9.5, 3, '7-5/8" REG', 7.5], ['16', 9.5, 3, '7-5/8" REG', 7.5], ['17-1/2', 9.5, 3, '7-5/8" REG', 8],
+  ['22', 9.5, 3, '7-5/8" REG', 8], ['26', 9.5, 3, '7-5/8" REG', 8.5],
+];
+const fracIn = (v) => { const w = Math.floor(v + 1e-9); const f = v - w; if (f < 1e-6) return String(w); const n = Math.round(f * 16); const g = (a, b) => (b ? g(b, a % b) : a); const d = g(n, 16); return `${w ? `${w}-` : ''}${n / d}/${16 / d}`; };
+function stabilizerRows() {
+  const out = [];
+  for (const [hole, od, id, conn, len] of STAB_HOLES) {
+    const body = `${fracIn(od)}" body`;
+    const gauge = `Blade OD (gauge) ${hole} in; OD here is the body, ID the bore.`;
+    out.push(toolRow('Stabilizer', `${hole}" near-bit stabilizer (${body})`, od, id, len, `${conn} box x box`, `Integral blade, bit box x box. ${gauge}`));
+    out.push(toolRow('Stabilizer', `${hole}" string stabilizer (${body})`, od, id, len + 1, `${conn} box x pin`, `Integral blade. ${gauge}`));
+    out.push(toolRow('Stabilizer', `${hole}" replaceable sleeve stabilizer (${body})`, od, id, len + 1, `${conn} box x pin`, `Sleeve type. ${gauge}`));
+    out.push(toolRow('Stabilizer', `${hole}" 3-point roller reamer (${body})`, od, id, len + 2, `${conn} box x pin`, `Cutter OD (gauge) ${hole} in; OD here is the body.`));
+  }
+  return out;
+}
+// Rotary shouldered connections: [name, usual OD in, usual ID in].
+const CONN = {
+  NC26: ['NC26 (2-3/8" IF)', 3.375, 1.75], NC31: ['NC31 (2-7/8" IF)', 4.125, 2], NC38: ['NC38 (3-1/2" IF)', 4.75, 2.25], NC40: ['NC40 (4" FH)', 5.25, 2.25],
+  NC46: ['NC46 (4" IF)', 6.25, 2.8125], NC50: ['NC50 (4-1/2" IF)', 6.625, 2.8125], FH55: ['5-1/2" FH', 7, 3], FH65: ['6-5/8" FH', 8, 3.25],
+  R35: ['3-1/2" REG', 4.25, 1.5], R45: ['4-1/2" REG', 5.5, 2.25], R65: ['6-5/8" REG', 7.75, 2.8125], R75: ['7-5/8" REG', 9.5, 3], R85: ['8-5/8" REG', 11, 3],
+};
+const XO_PAIRS = [['NC26', 'NC31'], ['NC31', 'NC38'], ['NC31', 'R35'], ['NC38', 'NC40'], ['NC38', 'NC46'], ['NC38', 'NC50'], ['NC38', 'R35'], ['NC38', 'R45'],
+  ['NC40', 'NC46'], ['NC46', 'NC50'], ['NC46', 'R45'], ['NC46', 'R65'], ['NC50', 'FH55'], ['NC50', 'FH65'], ['NC50', 'R45'], ['NC50', 'R65'], ['NC50', 'R75'],
+  ['FH55', 'FH65'], ['FH55', 'R65'], ['FH55', 'R75'], ['FH65', 'R65'], ['FH65', 'R75'], ['R65', 'R75'], ['R65', 'R85'], ['R75', 'R85']];
+function crossoverRows() {
+  const out = [];
+  for (const [a, b] of XO_PAIRS) {
+    const [na, oa, ia] = CONN[a]; const [nb, ob, ib] = CONN[b];
+    const od = Math.max(oa, ob); const id = Math.min(ia, ib);
+    const note = `OD of the larger connection (${fracIn(od)} in), bore of the smaller (${fracIn(id)} in).`;
+    out.push(toolRow('Crossover', `Crossover sub ${na} box x ${nb} pin`, od, id, 3, `${na} box x ${nb} pin`, note));
+    out.push(toolRow('Crossover', `Crossover sub ${na} pin x ${nb} box`, od, id, 3, `${na} pin x ${nb} box`, note));
+  }
+  return out;
+}
+// Drilling jars and accelerators: [OD label, OD in, ID in, connection, length ft].
+const JAR_SIZES = [['4-1/4', 4.25, 2, 'NC31 (2-7/8" IF)', 29], ['4-3/4', 4.75, 2.25, 'NC38 (3-1/2" IF)', 31], ['6-1/4', 6.25, 2.75, 'NC46 (4" IF)', 31],
+  ['6-1/2', 6.5, 2.75, 'NC46 (4" IF)', 31], ['6-3/4', 6.75, 2.75, 'NC50 (4-1/2" IF)', 32], ['7-3/4', 7.75, 3, '6-5/8" REG', 32], ['8', 8, 3, '6-5/8" REG', 32], ['9-1/2', 9.5, 3, '7-5/8" REG', 33]];
+function jarRows() {
+  const out = [];
+  for (const [l, od, id, conn, len] of JAR_SIZES) {
+    out.push(toolRow('Jar', `${l}" hydraulic drilling jar`, od, id, len, conn, 'Hydraulic, double acting.'));
+    out.push(toolRow('Jar', `${l}" hydro-mechanical drilling jar`, od, id, len, conn, 'Hydraulic up, mechanical down.'));
+    out.push(toolRow('Jar', `${l}" mechanical drilling jar`, od, id, len - 2, conn, 'Mechanical latch, set at surface.'));
+    out.push(toolRow('Accelerator', `${l}" jar accelerator`, od, id, len - 1, conn, 'Placed above the jar.'));
+  }
+  return out;
+}
+// Subs and shock subs: [OD label, OD in, ID in, connection, shock sub length ft].
+const SUB_SIZES = [['4-3/4', 4.75, 2.25, 'NC38 (3-1/2" IF)', 11], ['6-1/2', 6.5, 2.8125, 'NC46 (4" IF)', 12], ['6-3/4', 6.75, 2.8125, 'NC50 (4-1/2" IF)', 12],
+  ['8', 8, 2.8125, '6-5/8" REG', 13], ['9-1/2', 9.5, 3, '7-5/8" REG', 13], ['11', 11, 3, '8-5/8" REG', 14]];
+function subRows() {
+  const out = [];
+  for (const [l, od, id, conn, shock] of SUB_SIZES) {
+    out.push(toolRow('Sub', `${l}" bit sub (box x box)`, od, id, 3, `${conn} box x bit box`, 'Bit box x box; bored for a float valve when ordered.'));
+    out.push(toolRow('Float sub', `${l}" float sub (bored for float)`, od, id, 3, `${conn} box x pin`, 'Holds the float valve.'));
+    out.push(toolRow('Sub', `${l}" circulating sub (ball drop)`, od, id, 4, `${conn} box x pin`, 'Ball / dart operated.'));
+    out.push(toolRow('Sub', `${l}" multi-cycle circulating sub`, od, id, 6, `${conn} box x pin`, 'Opened and closed several times.'));
+    out.push(toolRow('Sub', `${l}" saver sub`, od, id, 2, `${conn} box x pin`, ''));
+    out.push(toolRow('Sub', `${l}" drill pipe filter sub`, od, id, 4, `${conn} box x pin`, 'Screen basket in the bore.'));
+    out.push(toolRow('Sub', `${l}" pump-out sub`, od, id, 3, `${conn} box x pin`, ''));
+    out.push(toolRow('Sub', `${l}" orienting (UBHO) sub`, od, id, 3, `${conn} box x pin`, 'Universal bottom hole orienting sub.'));
+    out.push(toolRow('Shock sub', `${l}" shock sub (drilling)`, od, id, shock, `${conn} box x pin`, 'Absorbs axial vibration; placed above the bit or near-bit stabilizer.'));
+  }
+  return out;
+}
+const extraToolRows = () => [...stabilizerRows(), ...crossoverRows(), ...jarRows(), ...subRows()];
+// Groups of the "Add from the database" picker and the Drill String Master filter.
+const TOOL_GROUPS = [['Stabilizer', 'Stabilizers', ['Stabilizer']], ['Crossover', 'Crossovers', ['Crossover']], ['Jar', 'Drilling jars', ['Jar', 'Accelerator']],
+  ['Sub', 'Subs / shock subs', ['Sub', 'Shock sub', 'Float sub']]];
+
 function toolRows() {
+  const seen = new Set();
+  return [...baseToolRows(), ...extraToolRows()].filter((r) => { if (seen.has(r.description)) return false; seen.add(r.description); return true; });
+}
+function baseToolRows() {
   const out = [];
   for (const [name, type, lengths, note] of TOOLS) {
     TOOL_SIZES.forEach(([label, od, id, conn], i) => {
@@ -187,6 +275,11 @@ function migrateV22(mdb) {
   loadDrillString(mdb, toolRows(), 'system');
 }
 
+// Version 24: the stabilizer, crossover, drilling jar and sub databases.
+function migrateV24(mdb) {
+  loadDrillString(mdb, extraToolRows(), 'system');
+}
+
 const methods = {
   // Loads the tubular database again (casing into the Casing Master; drill pipe, HWDP and drill collars into the
   // Drill String Master). Rows already there only have their empty fields filled.
@@ -213,4 +306,4 @@ const methods = {
 };
 const perms = { loadTubularDatabase: 'edit', loadDownholeTools: 'edit', tubularDatabaseInfo: 'read' };
 
-module.exports = { methods, perms, V22_SQL, SI_UNITS_V22, migrateV22, categoryOf, frac, odText, tubularRows, casingRows, toolRows, TUBULAR_TYPES, TUBULAR_SOURCE, TOOLS_SOURCE };
+module.exports = { TOOL_GROUPS, extraToolRows, stabilizerRows, crossoverRows, jarRows, subRows, migrateV24, methods, perms, V22_SQL, SI_UNITS_V22, migrateV22, categoryOf, frac, odText, tubularRows, casingRows, toolRows, TUBULAR_TYPES, TUBULAR_SOURCE, TOOLS_SOURCE };

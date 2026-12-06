@@ -130,15 +130,27 @@ test('BHA import: tally read and validated against the master, stored bit first,
   const r = db.getReportS2(reportId);
   assert.equal(r.bha.id, res.target_id);
   near(r.s2.md_m, 2000, 1e-9);
-  // Approval locks it; a copy is a new draft.
+  // An approved BHA can still be changed (it stays approved); a copy is a new draft.
   db.approveBha(b.id);
-  assert.throws(() => db.saveBha({ id: b.id, name: 'x', components: [] }), /approved/);
+  const ap = db.getBha(b.id);
+  db.saveBha({ ...ap, name: 'Edited after approval', row_version: ap.row_version, components: ap.components.map((c) => (c.seq === 2 ? { ...c, length_m: 2 } : c)) });
+  const ed = db.getBha(b.id);
+  assert.equal(ed.status, 'Approved'); assert.equal(ed.name, 'Edited after approval'); assert.equal(ed.components[1].length_m, 2);
+  assert.equal(ed.components.length, 8);
   const copy = db.copyBha(b.id, { wellId });
   assert.equal(db.getBha(copy).status, 'Draft');
   assert.equal(db.getBha(copy).components.length, 8);
   // An approved BHA's import cannot be undone.
   const hist = db.listImportHistory({ module: 'bha' });
   assert.throws(() => db.undoImport(hist[0].id), /approved/);
+  // An approved BHA on a report is deleted only with force; the report is then left with no BHA.
+  assert.throws(() => db.deleteBha(b.id), /on 1 daily report/);
+  assert.equal(db.bhaReports(b.id).length, 1);
+  assert.deepEqual(db.deleteBha(b.id, { force: true }), { deleted: true, reports: 1 });
+  assert.equal(db.getReportS2(reportId).s2.bha_id, null);
+  assert.equal(db.getBha(copy).status, 'Draft');
+  db.approveBha(copy);
+  assert.equal(db.deleteBha(copy).deleted, true);
 });
 
 test('BHA import validation: missing names and dimensions, duplicates, sequence, units, unrecognised tools', async () => {
@@ -251,7 +263,7 @@ test('report Stage 2: casing, open hole, bit, time and parameters saved, calcula
 
 test('a version 4 database upgrades to version 5 with the SI profile given the new units', async () => {
   const db = await adminDb();
-  assert.equal(db._scalar('PRAGMA user_version'), 23);
+  assert.equal(db._scalar('PRAGMA user_version'), 24);
   const si = db._scalar("SELECT id FROM unit_profiles WHERE kind = 'si'");
   const items = db._profileItems(si);
   assert.deepEqual([items.force, items.linear_weight, items.area], ['kN', 'kg/m', 'mm2']);

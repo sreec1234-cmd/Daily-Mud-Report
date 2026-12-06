@@ -6,6 +6,7 @@
 // copy of the equipment it was entered with, like the mud pumps.
 const { num, isBlank } = require('../stage1/core');
 const { sectionName } = require('./sections');
+const OOC = require('../services/ooc');
 
 const SECTION = '2.12';
 const SCREENED = ['Mud Cleaner'];
@@ -47,6 +48,12 @@ function evaluateSolids(d, { flowM3min = null } = {}) {
     if (h !== null && (h < 0 || h > 24)) errors.push({ section: SECTION, message: `${label}: hours run must be 0 to 24.` });
     const o = num(u.ooc_pct);
     if (o !== null && (o < 0 || o > 100)) errors.push({ section: SECTION, message: `${label}: oil on cuttings must be 0 to 100 %.` });
+    // Oil on cuttings worked out from the retort test.
+    if (u.retort) {
+      const r = OOC.calc(u.retort);
+      for (const m of r.errors) errors.push({ section: SECTION, message: `${label}, oil on cuttings retort: ${m}.` });
+      for (const m of r.warnings) warnings.push({ section: SECTION, message: `${label}, oil on cuttings retort: ${m}.` });
+    }
     if (h > 0 && u.status && u.status !== 'Active') warnings.push({ section: SECTION, message: `${label} is "${u.status}" in the well configuration but ran ${h} h on this report.` });
     if (u.number_of_screens !== null && u.number_of_screens !== undefined && (u.screens || []).filter((x) => x.mesh || x.api_number).length > u.number_of_screens) {
       errors.push({ section: SECTION, message: `${label}: more screens than its ${u.number_of_screens} screen decks.` });
@@ -62,13 +69,22 @@ function evaluateSolids(d, { flowM3min = null } = {}) {
   if (flowM3min > 0 && capKnown && flowM3min > shakerCap + 1e-9) {
     warnings.push({ section: SECTION, message: `The circulating rate (11.0 Mud pumps) is above the rated capacity of the shakers running (${(flowM3min / shakerCap * 100).toFixed(0)} %).` });
   }
+  const retort = (u) => (u.retort ? OOC.calc(u.retort) : null);
   const rows = (d.equipment || []).map((u) => {
     const uf = num(u.uf_kgm3); const of = num(u.of_kgm3);
-    return { delta_kgm3: uf !== null && of !== null ? uf - of : null };
+    return { delta_kgm3: uf !== null && of !== null ? uf - of : null, retort: retort(u) };
   });
+  const shakerRows = (d.shakers || []).map((u) => ({ retort: retort(u) }));
+  // Average oil on cuttings of the units with a value (wet basis), and on dry cuttings where a retort gives it.
+  const oocs = all.map((u) => num(u.ooc_pct)).filter((v) => v !== null);
+  const drys = [...rows, ...shakerRows].map((x) => (x.retort && x.retort.ok ? x.retort.oil_dry_gkg : null)).filter((v) => v !== null);
   return {
     equipment: rows,
+    shakers: shakerRows,
     totals: {
+      ooc_avg_pct: oocs.length ? oocs.reduce((a, v) => a + v, 0) / oocs.length : null,
+      ooc_dry_avg_gkg: drys.length ? drys.reduce((a, v) => a + v, 0) / drys.length : null,
+      ooc_units: oocs.length,
       shakers: (d.shakers || []).length,
       shakers_running: runShakers.length,
       shaker_hours: runShakers.reduce((a, u) => a + num(u.hours), 0),
@@ -140,6 +156,9 @@ const methods = {
       const x = (inputs || []).find((y) => Number(y[id]) === u[id]) || {};
       const out = { ...u };
       for (const k of INPUT) out[k] = num(x[k]);
+      // A retort test gives the oil on cuttings (wet basis); a typed value is kept when there is no complete test.
+      out.retort = OOC.clean(x.retort);
+      if (out.retort) { const r = OOC.calc(out.retort); if (r.ok) out.ooc_pct = +r.oil_wet_pct.toFixed(6); }
       if (screened(u)) out.screens = scr(x.screens || u.screens);
       if (!DENSITY.includes(u.category)) { out.uf_kgm3 = null; out.of_kgm3 = null; }
       return out;

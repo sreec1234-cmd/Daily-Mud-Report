@@ -10,6 +10,7 @@
 // mass ÷ density (density from the product's density, else SG × 1000).
 const { num, isBlank, str } = require('../stage1/core');
 const { sectionName } = require('./sections');
+const MIX = require('./mixing');
 
 const SECTION = '2.13';
 const TYPES = {
@@ -239,7 +240,17 @@ function evaluateInventory(catalog, tx, pits = []) {
   };
 }
 
-const TX_COLS = ['tx_type', 'sub_type', 'product_id', 'qty', 'pit_id', 'pit_label', 'reference', 'unit_price', 'remarks', 'section_id', 'grp', 'system'];
+const TX_COLS = ['tx_type', 'sub_type', 'product_id', 'qty', 'pit_id', 'pit_label', 'reference', 'unit_price', 'remarks', 'section_id', 'grp', 'system', 'mix_id'];
+// The checks of 13.0 with the mixes: consumption put into a mix goes into its tank; the mixes are worked out and their
+// checks added.
+function evaluateWithMixes(catalog, tx, pits, mixes) {
+  const res = evaluateInventory(catalog, MIX.bindMixLines(tx, mixes), pits);
+  const products = new Map(catalog.map((p) => [p.product_id, p]));
+  const m = MIX.evaluateMixes(mixes, tx, products, addedBy, pits);
+  res.mixes = m.mixes; res.mix_totals = m.totals;
+  res.errors.push(...m.errors); res.warnings.push(...m.warnings);
+  return res;
+}
 
 const methods = {
   // Products of the well (assigned ones, and any with stock or a transaction), with the opening stock before this report.
@@ -285,34 +296,40 @@ const methods = {
     }
     const catalog = this._inventoryCatalog(report);
     const pits = this._inventoryPits(report.well_id);
+    const mixes = MIX.parseMixes(saved ? saved.mixes_json : null);
     const cum = this._scalar(`SELECT COALESCE(SUM(u.used * COALESCE(u.unit_price, p.unit_price)), 0) FROM product_usage u JOIN products p ON p.id = u.product_id JOIN reports r ON r.id = u.report_id
       WHERE r.well_id = ? AND (r.report_date < ? OR (r.report_date = ? AND r.report_no < ?))`, [report.well_id, report.report_date, report.report_date, report.report_no]) || 0;
     const prev = this._get('SELECT report_no FROM reports WHERE well_id = ? AND (report_date < ? OR (report_date = ? AND report_no < ?)) ORDER BY report_date DESC, report_no DESC LIMIT 1', [report.well_id, report.report_date, report.report_date, report.report_no]);
     return {
-      tx, catalog, pits, legacy, saved: !!saved, sections: this._recapSections(report.well_id), report_section_id: report.section_id || null, cost_before: cum, prev_report_no: prev ? prev.report_no : null,
+      tx, mixes, catalog, pits, legacy, saved: !!saved, sections: this._recapSections(report.well_id), report_section_id: report.section_id || null, cost_before: cum, prev_report_no: prev ? prev.report_no : null,
       options: { types: TYPES, pack_units: PACK_UNITS }, updated_at: saved ? saved.updated_at : null, updated_by: saved ? saved.updated_by : null,
-      check: evaluateInventory(catalog, tx, pits),
+      check: evaluateWithMixes(catalog, tx, pits, mixes),
     };
   },
 
-  validateReportInventory(reportId, tx) {
+  // mixes: the mixes as on screen; not given, the saved ones.
+  validateReportInventory(reportId, tx, { mixes } = {}) {
     const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
     if (!report) throw new Error('Report not found.');
-    return evaluateInventory(this._inventoryCatalog(report), (tx || []).map(cleanTx), this._inventoryPits(report.well_id));
+    return evaluateWithMixes(this._inventoryCatalog(report), (tx || []).map(cleanTx), this._inventoryPits(report.well_id), mixes === undefined ? this._savedMixes(reportId) : MIX.cleanMixes(mixes));
+  },
+  _savedMixes(reportId) {
+    return MIX.parseMixes((this._get('SELECT mixes_json FROM report_inventory WHERE report_id = ?', [reportId]) || {}).mixes_json);
   },
 
-  saveReportInventory(reportId, txIn, { strict = false } = {}) {
+  saveReportInventory(reportId, txIn, { strict = false, mixes: mixesIn } = {}) {
     const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
     if (!report) throw new Error('Report not found.');
     // Incomplete lines (no product or quantity) are checked by Validate & save; a plain save keeps the complete ones.
-    const all = (txIn || []).map(cleanTx);
+    const mixes = mixesIn === undefined ? this._savedMixes(reportId) : MIX.cleanMixes(mixesIn);
+    const all = MIX.bindMixLines((txIn || []).map(cleanTx), mixes);
     const typed = all.filter(complete);
     // A consumption split over tanks is kept as one line per tank.
     const tx = expandInvTx(typed).filter((t) => t.tx_type !== 'consumption' || (num(t.qty) || 0) !== 0);
     const skipped = all.length - tx.length;
     const catalog = this._inventoryCatalog(report);
     const pits = this._inventoryPits(report.well_id);
-    const res = evaluateInventory(catalog, strict ? all : typed, pits);
+    const res = evaluateWithMixes(catalog, strict ? all : typed, pits, mixes);
     if (strict && res.errors.length) throw new Error(`Correct these before saving: ${res.errors.map((e) => `[${sectionName(e.section)}] ${e.message}`).join(' ')}`);
     return this._tx(() => {
       this._run('DELETE FROM report_inventory_tx WHERE report_id = ?', [reportId]);
@@ -326,7 +343,7 @@ const methods = {
         const pit = pits.find((x) => x.id === t.pit_id);
         this._run(`INSERT INTO report_inventory_tx(report_id, seq, ${TX_COLS.join(', ')}) VALUES (?, ?, ${TX_COLS.map(() => '?').join(', ')})`,
           [reportId, i + 1, t.tx_type, t.sub_type, t.product_id, t.qty, pit ? pit.id : null, pit ? `${pit.name}${pit.pit_type ? ` (${pit.pit_type})` : ''}` : t.pit_label, t.reference, price, t.remarks, secOk(t.section_id),
-            t.tx_type === 'consumption' ? t.grp || null : null, t.tx_type === 'consumption' && SYSTEMS.includes(t.system) ? t.system : null]);
+            t.tx_type === 'consumption' ? t.grp || null : null, t.tx_type === 'consumption' && SYSTEMS.includes(t.system) ? t.system : null, t.tx_type === 'consumption' ? t.mix_id || null : null]);
       });
       // Day totals per product for the report list, dashboard and costs (one line per product).
       this._run('DELETE FROM product_usage WHERE report_id = ?', [reportId]);
@@ -346,12 +363,12 @@ const methods = {
         const price = g.used ? g.cost / g.used : (priceOf.get(pid) ?? null);
         this._run('INSERT INTO product_usage(report_id, product_id, received, used, returned, unit_price) VALUES (?,?,?,?,?,?)', [reportId, pid, g.received, g.used, g.returned, price]);
       }
-      this._run(`INSERT INTO report_inventory(report_id, updated_at, updated_by) VALUES (?, datetime('now','localtime'), ?)
-        ON CONFLICT(report_id) DO UPDATE SET updated_at = excluded.updated_at, updated_by = excluded.updated_by`, [reportId, this._user()]);
+      this._run(`INSERT INTO report_inventory(report_id, updated_at, updated_by, mixes_json) VALUES (?, datetime('now','localtime'), ?, ?)
+        ON CONFLICT(report_id) DO UPDATE SET updated_at = excluded.updated_at, updated_by = excluded.updated_by, mixes_json = excluded.mixes_json`, [reportId, this._user(), mixes.length ? JSON.stringify(mixes) : null]);
       this._run("UPDATE reports SET updated_at = datetime('now','localtime') WHERE id = ?", [reportId]);
       this._audit({ well_id: report.well_id, module: 'dmr', action: strict ? 'validate-save-inventory' : 'save-inventory', entity: 'reports', entity_id: reportId,
-        details: { transactions: tx.length, daily_cost: res.totals.daily_cost, errors: res.errors.length } });
-      return { saved: true, skipped, ...res };
+        details: { transactions: tx.length, mixes: mixes.length, daily_cost: res.totals.daily_cost, errors: res.errors.length } });
+      return { saved: true, skipped, mixes, ...res };
     });
   },
 };
@@ -361,10 +378,10 @@ function cleanTx(t) {
     tx_type: t.tx_type, sub_type: str(t.sub_type), product_id: num(t.product_id), qty: num(t.qty), pit_id: num(t.pit_id), pit_label: str(t.pit_label),
     reference: str(t.reference), unit_price: num(t.unit_price), remarks: str(t.remarks),
     section_id: t.tx_type === 'consumption' ? num(t.section_id) || null : null,
-    ...(t.tx_type === 'consumption' ? { grp: str(t.grp), system: SYSTEMS.includes(t.system) ? t.system : null } : {}),
+    ...(t.tx_type === 'consumption' ? { grp: str(t.grp), system: SYSTEMS.includes(t.system) ? t.system : null, mix_id: str(t.mix_id) } : {}),
     ...(t.tx_type === 'consumption' && Array.isArray(t.dist) ? { dist: t.dist.map((d) => ({ pit_id: num(d && d.pit_id), qty: num(d && d.qty) })) } : {}),
   };
 }
 
 const perms = { getReportInventory: 'read', validateReportInventory: 'read', saveReportInventory: 'edit' };
-module.exports = { methods, perms, V10_SQL, V20_SQL, expandInvTx, collapseInvTx, SYSTEMS, evaluateInventory, parsePack, packOf, productPack, addedBy, SECTION, TYPES, PACK_UNITS };
+module.exports = { evaluateWithMixes, methods, perms, V10_SQL, V20_SQL, expandInvTx, collapseInvTx, SYSTEMS, evaluateInventory, parsePack, packOf, productPack, addedBy, SECTION, TYPES, PACK_UNITS };

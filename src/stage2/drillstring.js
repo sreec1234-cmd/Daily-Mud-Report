@@ -136,7 +136,7 @@ const methods = {
       if (id) {
         const cur = this._get('SELECT * FROM bha WHERE id = ?', [id]);
         if (!cur) throw new Error('BHA not found.');
-        if (cur.status === 'Approved') throw new Error('This BHA is approved and cannot be changed. Copy it to make a new BHA.');
+        // An approved BHA can be changed: it stays approved, and the change is in the audit log with who made it.
         this._checkVersion('bha', id, b.row_version);
         this._run(`UPDATE bha SET name = ?, bha_no = ?, hole_size_mm = ?, purpose = ?, notes = ?, updated_at = datetime('now','localtime'), updated_by = ?, row_version = row_version + 1 WHERE id = ?`,
           [String(b.name).trim(), num(b.bha_no), num(b.hole_size_mm), str(b.purpose), str(b.notes), this._user(), id]);
@@ -145,7 +145,8 @@ const methods = {
       }
       this._writeComponents(id, comps);
       const wellId = this._scalar('SELECT well_id FROM bha WHERE id = ?', [id]);
-      this._audit({ well_id: wellId, module: 'bha', action: b.id ? 'update' : 'create', entity: 'bha', entity_id: id, details: { name: b.name, components: comps.length } });
+      const wasApproved = b.id ? this._scalar('SELECT status FROM bha WHERE id = ?', [id]) === 'Approved' : false;
+      this._audit({ well_id: wellId, module: 'bha', action: b.id ? (wasApproved ? 'update-approved' : 'update') : 'create', entity: 'bha', entity_id: id, details: { name: b.name, components: comps.length } });
       return id;
     });
   },
@@ -185,17 +186,23 @@ const methods = {
       return newId;
     });
   },
-  deleteBha(id) {
+  // Approved BHAs can be deleted too. A BHA on daily reports is deleted only with force: those reports are left with
+  // no BHA (their drill string section shows none until another is chosen).
+  deleteBha(id, { force = false } = {}) {
     return this._tx(() => {
       const b = this._get('SELECT * FROM bha WHERE id = ?', [id]);
       if (!b) throw new Error('BHA not found.');
-      const used = this._scalar('SELECT COUNT(*) FROM report_s2 WHERE bha_id = ?', [id]);
-      if (used) throw new Error(`This BHA is on ${used} daily report${used === 1 ? '' : 's'} and cannot be deleted.`);
-      if (b.status === 'Approved' && b.well_id) throw new Error('An approved BHA cannot be deleted.');
+      const reports = this._all('SELECT r.report_no FROM report_s2 s JOIN reports r ON r.id = s.report_id WHERE s.bha_id = ? ORDER BY r.report_date, r.report_no', [id]);
+      if (reports.length && !force) throw new Error(`This BHA is on ${reports.length} daily report${reports.length === 1 ? '' : 's'} (#${reports.map((r) => r.report_no).join(', #')}). Delete it anyway to leave those reports with no BHA.`);
+      this._run('UPDATE report_s2 SET bha_id = NULL WHERE bha_id = ?', [id]);
       this._run('DELETE FROM bha WHERE id = ?', [id]);
-      this._audit({ well_id: b.well_id, module: 'bha', action: 'delete', entity: 'bha', entity_id: id, details: { name: b.name } });
-      return true;
+      this._audit({ well_id: b.well_id, module: 'bha', action: 'delete', entity: 'bha', entity_id: id, details: { name: b.name, status: b.status, reports: reports.map((r) => r.report_no) } });
+      return { deleted: true, reports: reports.length };
     });
+  },
+  // Reports a BHA is on (for the delete question).
+  bhaReports(id) {
+    return this._all('SELECT r.id, r.report_no, r.report_date FROM report_s2 s JOIN reports r ON r.id = s.report_id WHERE s.bha_id = ? ORDER BY r.report_date, r.report_no', [id]);
   },
 };
 
@@ -313,6 +320,6 @@ const importSpecs = {
 
 const perms = {
   listDrillStringMaster: 'read', saveDrillStringMaster: 'edit', setDrillStringStatus: 'edit',
-  listBhas: 'read', getBha: 'read', saveBha: 'edit', approveBha: 'approve', copyBha: 'edit', deleteBha: 'edit',
+  listBhas: 'read', getBha: 'read', saveBha: 'edit', approveBha: 'approve', copyBha: 'edit', deleteBha: 'edit', bhaReports: 'read',
 };
 module.exports = { methods, perms, importSpecs, BHA_FIELDS, MASTER_FIELDS };
