@@ -137,6 +137,9 @@ const STAB_HOLES = [
   ['10-5/8', 8, 2.8125, '6-5/8" REG', 7], ['12-1/4', 8, 2.8125, '6-5/8" REG', 7], ['12-1/4', 9.5, 3, '7-5/8" REG', 7.5],
   ['14-3/4', 9.5, 3, '7-5/8" REG', 7.5], ['16', 9.5, 3, '7-5/8" REG', 7.5], ['17-1/2', 9.5, 3, '7-5/8" REG', 8],
   ['22', 9.5, 3, '7-5/8" REG', 8], ['26', 9.5, 3, '7-5/8" REG', 8.5],
+  ['4-3/4', 3.5, 1.5, 'NC26 (2-3/8" IF)', 4], ['5-7/8', 4.125, 2, 'NC31 (2-7/8" IF)', 5], ['6-1/8', 4.125, 2, 'NC31 (2-7/8" IF)', 5],
+  ['8-1/2', 6.25, 2.8125, 'NC46 (4" IF)', 6], ['12-1/4', 8.25, 2.8125, '6-5/8" REG', 7], ['16', 8, 2.8125, '6-5/8" REG', 7.5],
+  ['17-1/2', 11, 3, '8-5/8" REG', 8.5], ['22', 11, 3, '8-5/8" REG', 8.5], ['26', 11, 3, '8-5/8" REG', 9], ['36', 9.5, 3, '7-5/8" REG', 9], ['36', 11, 3, '8-5/8" REG', 9.5],
 ];
 const fracIn = (v) => { const w = Math.floor(v + 1e-9); const f = v - w; if (f < 1e-6) return String(w); const n = Math.round(f * 16); const g = (a, b) => (b ? g(b, a % b) : a); const d = g(n, 16); return `${w ? `${w}-` : ''}${n / d}/${16 / d}`; };
 function stabilizerRows() {
@@ -160,6 +163,11 @@ const CONN = {
 const XO_PAIRS = [['NC26', 'NC31'], ['NC31', 'NC38'], ['NC31', 'R35'], ['NC38', 'NC40'], ['NC38', 'NC46'], ['NC38', 'NC50'], ['NC38', 'R35'], ['NC38', 'R45'],
   ['NC40', 'NC46'], ['NC46', 'NC50'], ['NC46', 'R45'], ['NC46', 'R65'], ['NC50', 'FH55'], ['NC50', 'FH65'], ['NC50', 'R45'], ['NC50', 'R65'], ['NC50', 'R75'],
   ['FH55', 'FH65'], ['FH55', 'R65'], ['FH55', 'R75'], ['FH65', 'R65'], ['FH65', 'R75'], ['R65', 'R75'], ['R65', 'R85'], ['R75', 'R85']];
+const BODY_SIZES = [['3-1/8', 3.125, 1.25, '2-3/8" REG'], ['3-1/2', 3.5, 1.5, 'NC26 (2-3/8" IF)'], ['4-1/8', 4.125, 2, 'NC31 (2-7/8" IF)'],
+  ['4-3/4', 4.75, 2.25, 'NC38 (3-1/2" IF)'], ['5', 5, 2.25, 'NC38 (3-1/2" IF)'], ['6-1/4', 6.25, 2.8125, 'NC46 (4" IF)'], ['6-1/2', 6.5, 2.8125, 'NC46 (4" IF)'],
+  ['6-3/4', 6.75, 2.8125, 'NC50 (4-1/2" IF)'], ['7', 7, 2.8125, 'NC50 (4-1/2" IF)'], ['7-1/4', 7.25, 2.8125, '5-1/2" REG'], ['7-3/4', 7.75, 2.8125, '6-5/8" REG'],
+  ['8', 8, 2.8125, '6-5/8" REG'], ['8-1/4', 8.25, 2.8125, '6-5/8" REG'], ['9', 9, 3, '7-5/8" REG'], ['9-1/2', 9.5, 3, '7-5/8" REG'], ['9-3/4', 9.75, 3, '7-5/8" REG'],
+  ['10', 10, 3, '7-5/8" REG'], ['11', 11, 3, '8-5/8" REG'], ['11-1/4', 11.25, 3, '8-5/8" REG'], ['12', 12, 3, '8-5/8" REG']];
 function crossoverRows() {
   const out = [];
   for (const [a, b] of XO_PAIRS) {
@@ -169,11 +177,14 @@ function crossoverRows() {
     out.push(toolRow('Crossover', `Crossover sub ${na} box x ${nb} pin`, od, id, 3, `${na} box x ${nb} pin`, note));
     out.push(toolRow('Crossover', `Crossover sub ${na} pin x ${nb} box`, od, id, 3, `${na} pin x ${nb} box`, note));
   }
+  for (const [l, od, id, conn] of BODY_SIZES) {
+    out.push(toolRow('Crossover', `${l}" crossover sub (X/O), ${l}" body`, od, id, 3, `${conn} x per string`, `Body turned to ${l} in, the drill collar OD; connections per string.`));
+  }
   return out;
 }
 // Drilling jars and accelerators: [OD label, OD in, ID in, connection, length ft].
-const JAR_SIZES = [['4-1/4', 4.25, 2, 'NC31 (2-7/8" IF)', 29], ['4-3/4', 4.75, 2.25, 'NC38 (3-1/2" IF)', 31], ['6-1/4', 6.25, 2.75, 'NC46 (4" IF)', 31],
-  ['6-1/2', 6.5, 2.75, 'NC46 (4" IF)', 31], ['6-3/4', 6.75, 2.75, 'NC50 (4-1/2" IF)', 32], ['7-3/4', 7.75, 3, '6-5/8" REG', 32], ['8', 8, 3, '6-5/8" REG', 32], ['9-1/2', 9.5, 3, '7-5/8" REG', 33]];
+const JAR_SIZES = [['3-3/8', 3.375, 1.5, 'NC26 (2-3/8" IF)', 25], ['4-1/4', 4.25, 2, 'NC31 (2-7/8" IF)', 29], ['4-3/4', 4.75, 2.25, 'NC38 (3-1/2" IF)', 31], ['6-1/4', 6.25, 2.75, 'NC46 (4" IF)', 31],
+  ['6-1/2', 6.5, 2.75, 'NC46 (4" IF)', 31], ['6-3/4', 6.75, 2.75, 'NC50 (4-1/2" IF)', 32], ['7', 7, 2.75, 'NC50 (4-1/2" IF)', 32], ['7-3/4', 7.75, 3, '6-5/8" REG', 32], ['8', 8, 3, '6-5/8" REG', 32], ['9-1/2', 9.5, 3, '7-5/8" REG', 33]];
 function jarRows() {
   const out = [];
   for (const [l, od, id, conn, len] of JAR_SIZES) {
@@ -185,8 +196,7 @@ function jarRows() {
   return out;
 }
 // Subs and shock subs: [OD label, OD in, ID in, connection, shock sub length ft].
-const SUB_SIZES = [['4-3/4', 4.75, 2.25, 'NC38 (3-1/2" IF)', 11], ['6-1/2', 6.5, 2.8125, 'NC46 (4" IF)', 12], ['6-3/4', 6.75, 2.8125, 'NC50 (4-1/2" IF)', 12],
-  ['8', 8, 2.8125, '6-5/8" REG', 13], ['9-1/2', 9.5, 3, '7-5/8" REG', 13], ['11', 11, 3, '8-5/8" REG', 14]];
+const SUB_SIZES = BODY_SIZES.map(([l, od, id, conn]) => [l, od, id, conn, od < 4.5 ? 10 : od < 6.5 ? 11 : od < 8 ? 12 : od < 10 ? 13 : 14]);
 function subRows() {
   const out = [];
   for (const [l, od, id, conn, shock] of SUB_SIZES) {
@@ -279,6 +289,7 @@ function migrateV22(mdb) {
 function migrateV24(mdb) {
   loadDrillString(mdb, extraToolRows(), 'system');
 }
+const migrateV25 = migrateV24;
 
 const methods = {
   // Loads the tubular database again (casing into the Casing Master; drill pipe, HWDP and drill collars into the
@@ -306,4 +317,4 @@ const methods = {
 };
 const perms = { loadTubularDatabase: 'edit', loadDownholeTools: 'edit', tubularDatabaseInfo: 'read' };
 
-module.exports = { TOOL_GROUPS, extraToolRows, stabilizerRows, crossoverRows, jarRows, subRows, migrateV24, methods, perms, V22_SQL, SI_UNITS_V22, migrateV22, categoryOf, frac, odText, tubularRows, casingRows, toolRows, TUBULAR_TYPES, TUBULAR_SOURCE, TOOLS_SOURCE };
+module.exports = { TOOL_GROUPS, extraToolRows, stabilizerRows, crossoverRows, jarRows, subRows, migrateV24, migrateV25, BODY_SIZES, methods, perms, V22_SQL, SI_UNITS_V22, migrateV22, categoryOf, frac, odText, tubularRows, casingRows, toolRows, TUBULAR_TYPES, TUBULAR_SOURCE, TOOLS_SOURCE };
