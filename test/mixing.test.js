@@ -184,3 +184,33 @@ test('first report: a mix into a calculated hole fills the whole hole; rows with
   assert.match(chk.errors.map((e) => e.message).join(' | '), /choose the tank it goes to/);
   void bar; void MXT;
 });
+
+test('each tank ends at exactly the volume typed, even before the mix balances; the hole from the Active system', async () => {
+  const { db, bar, emu, MXT, A2, R1, r1 } = await setup();
+  const vBar = 200 * 100 * LB / 4200; const vEmu = 4 * 55 * 0.003785411784;
+  const target = 2000 * BBL; const up = MIX.makeUp(target, vBar + vEmu, { oil: 80, water: 20 });
+  const toA2 = 60 * BBL; const toR1 = 900 * BBL; const toHole = 500 * BBL; // 1,460 of 2,000 bbl put in: not balanced
+  const mixes = [{ id: 'ex', name: 'Exact', system: 'active', target_m3: target, water_m3: up.water_m3, base_m3: up.base_m3,
+    transfers: [{ to: A2, volume_m3: toA2 }, { to: R1, volume_m3: toR1 }, { to: 'hole', via: 'active', volume_m3: toHole }] }];
+  const tx = [{ tx_type: 'receipt', sub_type: 'Purchase', product_id: bar, qty: 500 }, { tx_type: 'receipt', sub_type: 'Purchase', product_id: emu, qty: 10 },
+    { tx_type: 'consumption', sub_type: 'Fresh mix', product_id: bar, qty: 200, mix_id: 'ex' }, { tx_type: 'consumption', sub_type: 'Fresh mix', product_id: emu, qty: 4, mix_id: 'ex' }];
+  const chk = db.validateReportInventory(r1, tx, { mixes });
+  assert.equal(chk.mixes[0].balanced, false);
+  assert.ok(!chk.errors.some((e) => /hole is filled from/.test(e.message)), 'the Active system needs no pit');
+  // 14.0 as on screen: Active 2 = 20 + 60 bbl, Reserve 1 = 5 + 900 bbl exactly; the hole share goes through the fill pit.
+  const v = db.validateReportFluids(r1, { tx: [], mixes, fill_loc: String(MXT) }, { inventoryTx: tx });
+  const L = (k) => v.locations.find((l) => l.key === String(k));
+  near(L(A2).closing_m3, 20 + toA2, 1e-9); near(L(R1).closing_m3, 5 + toR1, 1e-9); near(L(MXT).closing_m3, 0, 1e-9); near(L('hole').closing_m3, toHole, 1e-9);
+  // Balanced and saved: the saved report books the same exact volumes, the barite split by the same shares.
+  const bal = [{ ...mixes[0], transfers: [{ to: A2, volume_m3: toA2 }, { to: R1, volume_m3: target - toA2 - toHole }, { to: 'hole', via: 'active', volume_m3: toHole }] }];
+  db.saveReportInventory(r1, tx, { strict: true, mixes: bal, fillLoc: String(MXT) });
+  const f = db.saveReportFluids(r1, { tx: [], mixes: db.getReportInventory(r1).mixes, fill_loc: String(MXT) }, { strict: true });
+  assert.equal(f.errors.length, 0, JSON.stringify(f.errors));
+  const back = db.getReportFluids(r1);
+  const B = (k) => back.check.locations.find((l) => l.key === String(k));
+  near(B(A2).closing_m3, 20 + toA2, 1e-9); near(B(R1).closing_m3, 5 + target - toA2 - toHole, 1e-9); near(B(MXT).closing_m3, 0, 1e-9); near(B('hole').closing_m3, toHole, 1e-9);
+  assert.equal(db.getReportInventory(r1).mixes[0].transfers[2].via, 'active');
+  const q = db._all("SELECT pit_id, SUM(qty) q FROM report_inventory_tx WHERE report_id = ? AND product_id = ? AND tx_type = 'consumption' GROUP BY pit_id", [r1, bar]);
+  near(q.reduce((a, x) => a + x.q, 0), 200, 1e-9);
+  near(q.find((x) => x.pit_id === A2).q, 200 * toA2 / target, 1e-9);
+});

@@ -243,10 +243,14 @@ function evaluateInventory(catalog, tx, pits = []) {
 const TX_COLS = ['tx_type', 'sub_type', 'product_id', 'qty', 'pit_id', 'pit_label', 'reference', 'unit_price', 'remarks', 'section_id', 'grp', 'system', 'mix_id'];
 // The checks of 13.0 with the mixes: consumption put into a mix goes into its tank; the mixes are worked out and their
 // checks added.
-function evaluateWithMixes(catalog, tx, pits, mixes) {
-  const res = evaluateInventory(catalog, MIX.bindMixLines(tx, mixes), pits);
+// holePit: the pit a hole filled from the Active system goes through (the 14.0 fill pit). The volume mixed is worked
+// out first, so each tank of a mix gets exactly the volume typed for it (MIX.shares).
+function evaluateWithMixes(catalog, tx, pits, mixesIn, holePit = null) {
   const products = new Map(catalog.map((p) => [p.product_id, p]));
-  const m = MIX.evaluateMixes(mixes, tx, products, addedBy, pits);
+  const rm = MIX.resolveHole(mixesIn, holePit);
+  const m = MIX.evaluateMixes(rm, tx, products, addedBy, pits);
+  const mixes = MIX.withMixed(rm, m.mixes);
+  const res = evaluateInventory(catalog, MIX.bindMixLines(tx, mixes), pits);
   res.mixes = m.mixes; res.mix_totals = m.totals;
   res.errors.push(...m.errors); res.warnings.push(...m.warnings);
   return res;
@@ -273,6 +277,23 @@ const methods = {
         opening: (open.get(p.id) || {}).opening || 0, cum_used_before: ((open.get(p.id) || {}).cum_used || 0),
       };
     });
+  },
+  // The pit that fills the hole on this report (14.0): the fill pit given or saved, else the first Active pit.
+  _holePit(report, fillLoc) {
+    const pits = this._inventoryPits(report.well_id);
+    const ok = (k) => (k !== null && k !== undefined && pits.some((p) => String(p.id) === String(k)) ? Number(k) : null);
+    const saved = (this._get('SELECT fill_loc FROM report_fluid WHERE report_id = ?', [report.id]) || {}).fill_loc;
+    const def = pits.find((p) => p.pit_type === 'Active') || pits.find((p) => p.pit_type === 'Suction') || pits[0];
+    return ok(fillLoc) || ok(saved) || (def ? def.id : null);
+  },
+  // Mixes ready to book in 14.0: the hole of the Active system through its pit, and the volume mixed worked out from
+  // the 13.0 lines (as on screen, else as saved), so each tank gets exactly the volume typed for it.
+  _mixesReady(report, mixes, { tx = null, fillLoc = null } = {}) {
+    const rm = MIX.resolveHole(mixes, this._holePit(report, fillLoc));
+    if (!rm.length) return rm;
+    const lines = Array.isArray(tx) ? tx.map(cleanTx) : this._all("SELECT * FROM report_inventory_tx WHERE report_id = ? AND tx_type = 'consumption'", [report.id]).map((t) => Object.fromEntries(TX_COLS.map((k) => [k, t[k]])));
+    const products = new Map(this._inventoryCatalog(report).map((p) => [p.product_id, p]));
+    return MIX.withMixed(rm, MIX.evaluateMixes(rm, lines, products, addedBy, this._inventoryPits(report.well_id)).mixes);
   },
   _inventoryPits(wellId) {
     return this._all("SELECT id, pit_code, name, pit_type, status FROM mud_pits WHERE well_id = ? AND deleted_at IS NULL ORDER BY CASE pit_type WHEN 'Active' THEN 0 WHEN 'Suction' THEN 1 WHEN 'Reserve' THEN 2 ELSE 3 END, sort, id", [wellId]);
@@ -303,33 +324,35 @@ const methods = {
     return {
       tx, mixes, catalog, pits, legacy, saved: !!saved, sections: this._recapSections(report.well_id), report_section_id: report.section_id || null, cost_before: cum, prev_report_no: prev ? prev.report_no : null,
       options: { types: TYPES, pack_units: PACK_UNITS }, updated_at: saved ? saved.updated_at : null, updated_by: saved ? saved.updated_by : null,
-      check: evaluateWithMixes(catalog, tx, pits, mixes),
+      check: evaluateWithMixes(catalog, tx, pits, mixes, this._holePit(report)),
     };
   },
 
   // mixes: the mixes as on screen; not given, the saved ones.
-  validateReportInventory(reportId, tx, { mixes } = {}) {
+  validateReportInventory(reportId, tx, { mixes, fillLoc = null } = {}) {
     const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
     if (!report) throw new Error('Report not found.');
-    return evaluateWithMixes(this._inventoryCatalog(report), (tx || []).map(cleanTx), this._inventoryPits(report.well_id), mixes === undefined ? this._savedMixes(reportId) : MIX.cleanMixes(mixes));
+    return evaluateWithMixes(this._inventoryCatalog(report), (tx || []).map(cleanTx), this._inventoryPits(report.well_id), mixes === undefined ? this._savedMixes(reportId) : MIX.cleanMixes(mixes), this._holePit(report, fillLoc));
   },
   _savedMixes(reportId) {
     return MIX.parseMixes((this._get('SELECT mixes_json FROM report_inventory WHERE report_id = ?', [reportId]) || {}).mixes_json);
   },
 
-  saveReportInventory(reportId, txIn, { strict = false, mixes: mixesIn } = {}) {
+  saveReportInventory(reportId, txIn, { strict = false, mixes: mixesIn, fillLoc = null } = {}) {
     const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
     if (!report) throw new Error('Report not found.');
     // Incomplete lines (no product or quantity) are checked by Validate & save; a plain save keeps the complete ones.
-    const mixes = mixesIn === undefined ? this._savedMixes(reportId) : MIX.cleanMixes(mixesIn);
-    const all = MIX.bindMixLines((txIn || []).map(cleanTx), mixes);
+    const mixes0 = mixesIn === undefined ? this._savedMixes(reportId) : MIX.cleanMixes(mixesIn);
+    // Kept with the volume mixed, so 14.0 books each tank at exactly the volume typed for it.
+    const mixes = this._mixesReady(report, mixes0, { tx: txIn || [], fillLoc }).map((m, i) => ({ ...mixes0[i], mixed_m3: m.mixed_m3 }));
+    const all = MIX.bindMixLines((txIn || []).map(cleanTx), this._mixesReady(report, mixes, { tx: txIn || [], fillLoc }));
     const typed = all.filter(complete);
     // A consumption split over tanks is kept as one line per tank.
     const tx = expandInvTx(typed).filter((t) => t.tx_type !== 'consumption' || (num(t.qty) || 0) !== 0);
     const skipped = all.length - tx.length;
     const catalog = this._inventoryCatalog(report);
     const pits = this._inventoryPits(report.well_id);
-    const res = evaluateWithMixes(catalog, strict ? all : typed, pits, mixes);
+    const res = evaluateWithMixes(catalog, strict ? all : typed, pits, mixes, this._holePit(report, fillLoc));
     if (strict && res.errors.length) throw new Error(`Correct these before saving: ${res.errors.map((e) => `[${sectionName(e.section)}] ${e.message}`).join(' ')}`);
     return this._tx(() => {
       this._run('DELETE FROM report_inventory_tx WHERE report_id = ?', [reportId]);

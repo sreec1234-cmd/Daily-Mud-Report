@@ -534,14 +534,17 @@ const methods = {
   validateReportFluids(reportId, data, { inventoryTx = null, geometry = null } = {}) {
     const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
     if (!report) throw new Error('Report not found.');
+    const clean = this._cleanFluidData(report, data, { inventoryTx });
     // The consumption of a mix as on screen goes into the tanks of the mix (its share of the volume mixed).
-    const invTx = Array.isArray(inventoryTx) && data && Array.isArray(data.mixes) ? MIX.bindMixLines(inventoryTx, data.mixes) : inventoryTx;
-    return this._fluidEval(report, this._cleanFluidData(report, data), { invTx, geometry });
+    const invTx = Array.isArray(inventoryTx) && Array.isArray(clean.mixes) ? MIX.bindMixLines(inventoryTx, clean.mixes) : inventoryTx;
+    return this._fluidEval(report, clean, { invTx, geometry });
   },
 
   // Fluid lines: the fluid label, unit price (master price unless typed) and price unit come from the fluid master.
-  _cleanFluidData(report, d) {
-    const x = cleanData(d);
+  // inventoryTx: the 13.0 lines as on screen (the volume of each mix is worked out from them), else the saved ones.
+  _cleanFluidData(report, d, { inventoryTx = null } = {}) {
+    const dd = d && d.mixes !== undefined && this._mixesReady ? { ...d, mixes: this._mixesReady(report, d.mixes, { tx: inventoryTx, fillLoc: d.fill_loc }) } : d;
+    const x = cleanData(dd);
     const cat = new Map(this._fluidCatalog(report).map((f) => [f.id, f]));
     // A line linked to a hole section of this well; no link = the report's hole section.
     const secIds = new Set(this.listSections(report.well_id).map((s) => s.id));

@@ -21,6 +21,7 @@ const { num, str } = require('../stage1/core');
 const SECTION = '2.13';
 const SYSTEMS = ['active', 'reserve'];
 const TOL = 1e-3; // m3 (1 litre): volume mixed against the volume to mix
+const ACTIVE = 'active'; // a hole filled from the Active system (the 14.0 fill pit)
 const HOLE = 'hole';
 
 const V24_SQL = `
@@ -50,9 +51,11 @@ function cleanMixes(list) {
       remarks: str(m.remarks),
       mud_type: str(m.mud_type),
       mw_kgm3: num(m.mw_kgm3),
+      // Volume mixed as last worked out (products need the catalog): each tank then gets exactly the volume typed.
+      mixed_m3: num(m.mixed_m3),
       transfers: (Array.isArray(m.transfers) ? m.transfers : []).filter((t) => t && (t.to === HOLE || num(t.to) || num(t.volume_m3) !== null)).map((t) => {
         const c = { volume_m3: num(t.volume_m3), mud_type: str(t.mud_type), mw_kgm3: num(t.mw_kgm3) };
-        return t.to === HOLE ? { to: HOLE, ...c, auto: !!t.auto, via: num(t.via) } : { to: num(t.to), ...c };
+        return t.to === HOLE ? { to: HOLE, ...c, auto: !!t.auto, via: t.via === ACTIVE ? ACTIVE : num(t.via) } : { to: num(t.to), ...c };
       }),
     };
   });
@@ -62,12 +65,22 @@ function parseMixes(json) {
   try { return cleanMixes(JSON.parse(json)); } catch (e) { return []; }
 }
 
+// The hole filled from the Active system (via 'active'): its share goes through the pit that fills the hole in 14.0
+// (holePit: the fill pit of the report, else the first Active pit), so no Active pit has to be chosen.
+function resolveHole(mixes, holePit) {
+  return cleanMixes(mixes).map((m) => ({ ...m, transfers: m.transfers.map((t) => (t.to === HOLE && t.via === ACTIVE ? { ...t, via: num(holePit), via_system: true } : t)) }));
+}
+
 // Where the mud of a mix without a mix tank goes: each destination with its pit (for the hole: the pit it is filled
-// from) and its share f of the volume distributed. Destinations without a pit or a volume are left out (flagged).
+// from) and its share f of the volume mixed. Each tank receives exactly the volume typed for it: water, base fluid and
+// products in proportion f = volume of the tank ÷ volume mixed (water + base fluid + products = volume mixed). When
+// more is typed than mixed, the shares are scaled down to what was mixed (flagged). Destinations without a pit or a
+// volume are left out (flagged).
 function shares(m) {
-  const ds = m.transfers.filter((t) => t.to && t.volume_m3 > 0 && t.to !== m.tank).map((t) => ({ t, pit: t.to === HOLE ? t.via : t.to, v: t.volume_m3 })).filter((d) => d.pit);
+  const ds = m.transfers.filter((t) => t.to && t.volume_m3 > 0 && t.to !== m.tank).map((t) => ({ t, pit: t.to === HOLE ? t.via : t.to, v: t.volume_m3 })).filter((d) => d.pit && d.pit !== ACTIVE);
   const S = ds.reduce((a, d) => a + d.v, 0);
-  return S > 0 ? ds.map((d) => ({ ...d, f: d.v / S })) : [];
+  const D = Math.max(S, m.mixed_m3 > 0 ? m.mixed_m3 : 0);
+  return S > 0 ? ds.map((d) => ({ ...d, f: d.v / D })) : [];
 }
 
 // The 14.0 lines of the mixes: water and base fluid received into each tank (its share), and the hole share moved
@@ -98,8 +111,8 @@ function mixFluidLines(mixes) {
   return out;
 }
 
-// Consumption lines put into a mix: the quantity is split over its tanks in proportion to their share (the last tank
-// takes what is left, so the parts add up exactly); a mix saved with a mix tank: all of it into that tank.
+// Consumption lines put into a mix: the quantity is split over its tanks in proportion to their share (the parts add up
+// exactly to the share of the volume mixed that is put in); a mix saved with a mix tank: all of it into that tank.
 function bindMixLines(tx, mixes) {
   const byId = new Map(cleanMixes(mixes).map((m) => [m.id, m]));
   return (tx || []).map((t) => {
@@ -112,7 +125,8 @@ function bindMixLines(tx, mixes) {
     const byPit = new Map();
     for (const d of sh) byPit.set(Number(d.pit), (byPit.get(Number(d.pit)) || 0) + d.f);
     const list = [...byPit]; let put = 0;
-    const dist = list.map(([pit, f], k) => { const x = k === list.length - 1 ? q - put : q * f; put += x; return { pit_id: pit, qty: x }; });
+    const tot = list.reduce((a, [, f]) => a + f, 0); const all = Math.abs(tot - 1) <= 1e-9 ? 1 : tot;
+    const dist = list.map(([pit, f], k) => { const x = k === list.length - 1 ? q * all - put : q * f; put += x; return { pit_id: pit, qty: x }; });
     return { ...t, system: m.system, dist };
   });
 }
@@ -164,7 +178,7 @@ function evaluateMixes(mixesIn, tx, products, addedBy, pits = []) {
     m.transfers.forEach((t, j) => {
       const n = `${label}, transfer ${j + 1}`;
       if (!t.to) errors.push({ section: SECTION, message: `${n}: choose the tank it goes to.` });
-      else if (t.to === HOLE && !m.tank && !t.via) errors.push({ section: SECTION, message: `${n}: choose the pit the hole is filled from.` });
+      else if (t.to === HOLE && !m.tank && !t.via) errors.push({ section: SECTION, message: t.via_system ? `${n}: no Active pit on this well to fill the hole from.` : `${n}: choose the pit the hole is filled from (or the Active system).` });
       else if (t.to === HOLE && !m.tank && pits.length && !pitName(t.via)) errors.push({ section: SECTION, message: `${n}: the pit the hole is filled from is not on this well.` });
       else if (t.to === m.tank) errors.push({ section: SECTION, message: `${n}: the tank is the mix tank itself.` });
       else if (pits.length && !pitName(t.to)) errors.push({ section: SECTION, message: `${n}: the tank is not on this well.` });
@@ -209,4 +223,10 @@ function makeUp(target, solidsAndProducts, { oil = null, water = null, haveBase 
   return null;
 }
 
-module.exports = { HOLE, V24_SQL, SECTION, cleanMixes, parseMixes, mixFluidLines, bindMixLines, shares, evaluateMixes, makeUp, newMixId, isWeight };
+// The mixes with their volume mixed as worked out by evaluateMixes (so shares() puts exactly the typed volumes).
+function withMixed(mixes, evaluated) {
+  const by = new Map((evaluated || []).map((r) => [r.id, r.mixed_m3]));
+  return cleanMixes(mixes).map((m) => (by.has(m.id) ? { ...m, mixed_m3: by.get(m.id) } : m));
+}
+
+module.exports = { HOLE, ACTIVE, V24_SQL, SECTION, cleanMixes, parseMixes, mixFluidLines, bindMixLines, shares, resolveHole, withMixed, evaluateMixes, makeUp, newMixId, isWeight };
