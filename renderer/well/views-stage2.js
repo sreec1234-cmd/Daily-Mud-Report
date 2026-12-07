@@ -1297,9 +1297,22 @@ const MUD_TYPES = ['OBM', 'SBM', 'WBM', 'Spud mud', 'KCl polymer', 'Salt saturat
 // into, else the first Active tank.
 // The hole is filled from the Active system by default: its share goes through the pit that fills the hole in 14.0.
 function mixVia() { return 'active'; }
-// The hole row of a mix: the calculated hole fill rounded up to a whole number (bbl or m³ as shown), so the rows add up
-// to the volume mixed without decimals; the hole takes its exact volume from the 14.0 fill pit, which keeps the fraction.
-const mixHoleVol = (v) => (Number(v) > 0 ? cv(Math.ceil(Number(dn(v, 'volume')) - 1e-6), 'volume') : 0);
+// The hole row of a mix: the calculated hole fill rounded to the nearest whole number (bbl or m³ as shown), so the rows
+// add up to the volume mixed without decimals; the hole takes its exact volume from the 14.0 fill pit, which keeps (or
+// gives) the fraction, less than half a unit: the fill pit still ends at the whole number typed in 13.0. Rounded up when
+// the fill pit holds too little to give the fraction (spare_m3: its opening and what the mixes put into it).
+const mixHoleVol = (v, spare = Infinity) => {
+  if (!(Number(v) > 0)) return 0;
+  const d = Number(dn(v, 'volume'));
+  const near = cv(Math.round(d), 'volume');
+  return near >= v - 1e-9 || spare >= v - near - 1e-9 ? near : cv(Math.ceil(d - 1e-6), 'volume');
+};
+// What the 14.0 fill pit holds for the hole fraction: its opening and the mix rows into it (not the hole rows).
+const mixFillSpare = (mixes, tanks, fi) => {
+  const fp = tanks.find((x) => x.key === (fi || {}).fill_loc);
+  if (!fp) return 0;
+  return (Number(fp.opening_m3) || 0) + (mixes || []).reduce((a, m) => a + (m.transfers || []).filter((t) => t.to !== 'hole' && Number(t.to) === fp.id).reduce((b, t) => b + (Number(t.volume_m3) || 0), 0), 0);
+};
 // The pit the hole of the Active system goes through: the 14.0 fill pit.
 const mixFillPit = (tanks, fi) => tanks.find((x) => x.key === (fi || {}).fill_loc) || null;
 function mixPanelHtml(iv, tanks, ro) {
@@ -1454,7 +1467,7 @@ function bindMixPanel(body, iv, tanks, cb) {
   const toHole = (m, t) => {
     const fi = fiNow();
     t.to = 'hole'; t.auto = !!fi.auto; t.via = t.via || mixVia(m, tanks, fi);
-    if (t.auto) { t.volume_m3 = mixHoleVol(fi.hole_fill_m3); if (t.via && t.via !== 'active' && cb.setFill) cb.setFill(String(t.via)); }
+    if (t.auto) { t.volume_m3 = mixHoleVol(fi.hole_fill_m3, mixFillSpare(mixes, tanks, fi)); if (t.via && t.via !== 'active' && cb.setFill) cb.setFill(String(t.via)); }
   };
   $$('[data-mxhole]', body).forEach((b) => { b.onclick = () => {
     const m = mixes[Number(b.dataset.mxhole)];
@@ -1537,7 +1550,7 @@ function mixChecks(m, r, fi, tanks) {
   const ah = rows.find((t) => t.to === 'hole' && t.auto);
   if (ah) {
     const fillName = (tanks.find((x) => x.key === fi.fill_loc) || {}).name;
-    add(ah.via === 'active' ? 'Hole: calculated hole fill taken from the Active system' : 'Hole: calculated hole fill taken from the pit chosen', ah.via === 'active' ? !!fillName : !!ah.via && fi.fill_loc === String(ah.via), `hole row ${V(Number(ah.volume_m3) || 0)} (rounded up), hole fill ${V(fi.hole_fill_m3 || 0)} from ${ah.via === 'active' ? 'the Active system, through ' : ''}${fillName || 'no pit'} (14.0)`);
+    add(ah.via === 'active' ? 'Hole: calculated hole fill taken from the Active system' : 'Hole: calculated hole fill taken from the pit chosen', ah.via === 'active' ? !!fillName : !!ah.via && fi.fill_loc === String(ah.via), `hole row ${V(Number(ah.volume_m3) || 0)} (rounded), hole fill ${V(fi.hole_fill_m3 || 0)} from ${ah.via === 'active' ? 'the Active system, through ' : ''}${fillName || 'no pit'} (14.0)`);
   }
   if (fi.balance) {
     const bad = fi.balance.checks.filter((x) => !x.ok);
@@ -1591,7 +1604,7 @@ function mixRefresh(body, iv, c) {
     // The hole fill of a calculated hole follows 1.0 to 5.0 (14.0): kept up to date on its row.
     (m.transfers || []).forEach((t, j) => {
       if (t.to !== 'hole' || !t.auto || fi.hole_fill_m3 === null || fi.hole_fill_m3 === undefined) return;
-      const v = mixHoleVol(fi.hole_fill_m3);
+      const v = mixHoleVol(fi.hole_fill_m3, mixFillSpare(iv.mixes, iv.flTanks || [], fi));
       if (Math.abs((Number(t.volume_m3) || 0) - v) > 1e-9) { t.volume_m3 = v; const inp = $(`[data-mxtv="${k}:${j}"]`, body); if (inp) inp.value = String(+Number(dn(v, 'volume')).toFixed(4)); if (iv.cbRef && iv.cbRef.changed) setTimeout(() => iv.cbRef.changed(false), 0); }
     });
     const bar = $(`[data-mxbar="${k}"]`, body); if (bar) bar.innerHTML = mixBar(m, r);
@@ -1611,7 +1624,7 @@ function mixRefresh(body, iv, c) {
       const fpN = (mixFillPit(iv.flTanks || [], fi) || {}).name;
       const pitN = (id) => (id === 'active' ? `the Active system${fpN ? ` (through ${fpN}, the 14.0 fill pit)` : ''}` : ((iv.flTanks || []).find((x) => x.id === Number(id)) || {}).name);
       hn.innerHTML = !ht ? '' : fi.auto
-        ? `<div class="hint small" style="margin:6px 0">Hole volume calculated from 1.0 to 5.0: <b>${esc(v3(fi.hole_calc_m3))}</b>. ${fi.hole_from_mix ? 'First report: the hole is filled from this mix, so it starts empty' : `In the hole at the start: ${esc(v3(fi.hole_open_m3))}`}; filled today <b>${esc(v3(fi.hole_fill_m3 > 0 ? fi.hole_fill_m3 : 0))}</b> from ${esc(pitN(ht.via) || 'the pit chosen')}.${fi.hole_fill_m3 > 0 && Math.abs(mixHoleVol(fi.hole_fill_m3) - fi.hole_fill_m3) > 1e-9 ? ` The hole row is rounded up to <b>${esc(v3(mixHoleVol(fi.hole_fill_m3)))}</b> so the rows add up to the volume mixed without decimals; the ${esc(v3(mixHoleVol(fi.hole_fill_m3) - fi.hole_fill_m3))} left over stays in ${esc(fpN || 'the fill pit')}.` : ''}${!fi.hole_from_mix && !(fi.hole_fill_m3 > 1e-6) ? ' The hole is already full: only new hole (deeper MD, bigger hole, less pipe) takes mud from the mix.' : ''}</div>`
+        ? `<div class="hint small" style="margin:6px 0">Hole volume calculated from 1.0 to 5.0: <b>${esc(v3(fi.hole_calc_m3))}</b>. ${fi.hole_from_mix ? 'First report: the hole is filled from this mix, so it starts empty' : `In the hole at the start: ${esc(v3(fi.hole_open_m3))}`}; filled today <b>${esc(v3(fi.hole_fill_m3 > 0 ? fi.hole_fill_m3 : 0))}</b> from ${esc(pitN(ht.via) || 'the pit chosen')}.${(() => { const hv = Number(ht.volume_m3) || 0; const r = hv - (fi.hole_fill_m3 || 0); return fi.hole_fill_m3 > 0 && Math.abs(r) > 1e-9 ? ` The hole row is rounded to <b>${esc(v3(hv))}</b> so the rows add up to the volume mixed without decimals; the ${esc(v3(Math.abs(r)))} difference ${r > 0 ? 'stays in' : 'comes from'} ${esc(fpN || 'the fill pit')}.` : ''; })()}${!fi.hole_from_mix && !(fi.hole_fill_m3 > 1e-6) ? ' The hole is already full: only new hole (deeper MD, bigger hole, less pipe) takes mud from the mix.' : ''}</div>`
         : `<div class="notice small" style="margin:6px 0">Hole volume not calculated: ${esc(fi.hole_reason || 'no well geometry')}. Complete it to have the hole volume worked out, or type the volume put into the hole.</div>`;
     }
   });
@@ -1836,6 +1849,29 @@ function fluidsTab(body, fl, cb) {
         <td>${roleSel(d.to_loc)}</td><td>${ro || t.dist.length < 2 ? '' : `<button class="x" data-drm="${i}:${j}" title="Remove this tank">×</button>`}</td></tr>`).join('')}</tbody></table>
       <div class="fl-dist-foot">${ro ? '' : `<button class="btn sm" data-dadd="${i}" type="button">+ Tank</button><button class="btn sm" data-dsplit="even:${i}" type="button" title="The same volume into every ${sys} tank in service">Split evenly</button><button class="btn sm" data-dsplit="vol:${i}" type="button" title="Into every ${sys} tank in service, in proportion to its volume at the start of the day">Split by tank volume</button>`}<span data-dsum="${i}">${distState(t)}</span></div></div></td><td></td></tr>`;
   };
+  // A loss from the Active or the Reserve system: the user takes it from tanks of that system.
+  const lossSys = (t) => (t.tx_type === 'loss' && typeof t.from_loc === 'string' && t.from_loc.startsWith('sys:') ? t.from_loc.slice(4) : null);
+  const lossTanks = (sys) => locs.filter((l) => l.kind === 'pit' && roleOf(l.key) === sys && l.status !== 'Out of service');
+  const ldSum = (t) => (t.dist || []).reduce((a, d) => a + (Number(d.volume_m3) || 0), 0);
+  const ldState = (t) => {
+    const tot = Number(t.volume_m3) || 0; const s = ldSum(t); const left = tot - s;
+    const ok = Math.abs(left) < 1e-6 && tot > 0;
+    const msg = Math.abs(left) < 1e-6 ? (tot > 0 ? 'all taken from tanks' : '') : left > 0 ? `${vol(left, 3)} still to take from a tank` : `${vol(-left, 3)} too much`;
+    return `<span class="fl-dist-sum ${ok ? 'ok' : 'warn'}">Taken ${esc(vol(s, 3) || '0')} of ${esc(vol(tot, 3) || '0')}${msg ? ` · ${esc(msg)}` : ''}</span>`;
+  };
+  const lossDistRow = (t, i) => {
+    const sys = lossSys(t);
+    if (!sys) return '';
+    if (!Array.isArray(t.dist)) t.dist = [{ from_loc: null, volume_m3: t.volume_m3 ?? null }];
+    const list = lossTanks(sys); const sysName = sys === 'active' ? 'Active' : 'Reserve';
+    const after = (k) => { const l = locs.find((x) => x.key === k); return l ? vol(l.closing_m3) : ''; };
+    const tankSelL = (j, cur) => `<select data-ldk="from_loc" data-ldx="${i}" data-ldj="${j}" ${ro ? 'disabled' : ''}><option value="">${list.length ? 'Tank…' : `No ${sysName} tanks`}</option>${list.map((l) => `<option value="${esc(l.key)}" ${cur === l.key ? 'selected' : ''}>${esc(l.name)}${l.code ? ` · ${esc(l.code)}` : ''}${l.pit_type ? ` (${esc(l.pit_type)})` : ''}</option>`).join('')}${cur && !list.some((l) => l.key === cur) ? `<option value="${esc(cur)}" selected>${esc((locs.find((l) => l.key === cur) || {}).name || 'Tank no longer on the well')} (not ${sysName})</option>` : ''}</select>`;
+    return `<tr class="fl-dist" data-fx="${i}"><td></td><td colspan="5"><div class="fl-dist-box"><span class="fl-dist-h">Take the loss from tanks of the ${sysName} system</span>
+      <table class="compact fl-dist-t"><thead><tr><th>Tank</th><th class="num">${uh('Volume lost', 'volume')}</th><th class="num">${uh('Closing', 'volume')}</th><th></th></tr></thead><tbody>
+      ${t.dist.map((d, j) => `<tr><td>${tankSelL(j, d.from_loc)}</td><td class="num"><span class="qty"><input data-ldk="volume_m3" data-ldx="${i}" data-ldj="${j}" type="number" step="any" min="0" value="${esc(dn(d.volume_m3, 'volume'))}" ${ro ? 'readonly' : ''} placeholder="0"><span class="u">${esc(ul('volume'))}</span></span></td>
+        <td class="num calc" data-ldc="${esc(d.from_loc || '')}">${esc(d.from_loc ? after(d.from_loc) : '')}</td><td>${ro || t.dist.length < 2 ? '' : `<button class="x" data-lrm="${i}:${j}" title="Remove this tank">×</button>`}</td></tr>`).join('')}</tbody></table>
+      <div class="fl-dist-foot">${ro ? '' : `<button class="btn sm" data-ladd="${i}" type="button">+ Tank</button><button class="btn sm" data-lsplit="${i}" type="button" title="Over every ${sysName} tank in service, in proportion to its volume">Split by tank volume</button>`}<span data-lsum="${i}">${ldState(t)}</span></div></div></td><td></td></tr>`;
+  };
   const secIn = (i, t) => `<td>${secLinkSel('data-fk', 'data-fx', i, t.section_id, fl, ro)}</td>`;
   const head = {
     receipt: `<th>Source</th><th>Fluid (fluid master)</th><th class="num">Volume received</th><th class="num">Unit price</th><th class="num">Cost</th><th>Interval / section</th><th>Reference (ticket)</th><th>Remarks</th><th></th>`,
@@ -1871,7 +1907,7 @@ function fluidsTab(body, fl, cb) {
     <div id="flOther"></div>
     <div class="seg" id="flSub">${FL_SUBS.map(([k, l]) => `<button data-fsub="${k}" class="${k === sub ? 'on' : ''}">${esc(l)} <span class="cnt" ${k === 'history' ? 'id="flHistCnt" title="Saved fluid lines of the well"' : ''}>${k === 'history' ? esc(fl.histCount ?? '…') : lines(k).length}</span></button>`).join('')}</div>
     ${sub === 'history' ? '<div id="flHist"></div>' : `<div class="checks"><table class="edit inv-table fl-table" id="flT"><thead><tr>${head[sub]}</tr></thead><tbody>
-      ${L.map(([t, i]) => `<tr data-fx="${i}" ${sub === 'receipt' ? 'class="fl-rc"' : ''}>${row[sub](t, i)}</tr>${sub === 'receipt' ? distRow(t, i) + concRow(t, i) : ''}`).join('') || `<tr><td colspan="11" class="empty">No ${esc(FL_SUBS.find((x) => x[0] === sub)[1].toLowerCase())} on this report.</td></tr>`}</tbody></table></div>
+      ${L.map(([t, i]) => `<tr data-fx="${i}" ${sub === 'receipt' ? 'class="fl-rc"' : ''}>${row[sub](t, i)}</tr>${sub === 'receipt' ? distRow(t, i) + concRow(t, i) : sub === 'loss' ? lossDistRow(t, i) : ''}`).join('') || `<tr><td colspan="11" class="empty">No ${esc(FL_SUBS.find((x) => x[0] === sub)[1].toLowerCase())} on this report.</td></tr>`}</tbody></table></div>
     ${ro ? '' : `<div class="toolbar" style="margin-top:8px"><button class="btn sm primary" id="flAdd">${esc(FL_SUBS.find((x) => x[0] === sub)[2])}</button></div>`}`}
     <label class="check-line"><input type="checkbox" id="flTreat" ${fl.include_treatment ? 'checked' : ''} ${ro ? 'disabled' : ''}><span>Count the volume of the products added in 13.0 Product inventory, fresh mix and treatment (<span id="flTreatV"></span>)</span></label>
     <h3>Volume by pit: opening to closing</h3>
@@ -1944,6 +1980,7 @@ function fluidsTab(body, fl, cb) {
       t.dist = [{ to_loc: k, volume_m3: null }];
     }
     if (sub === 'loss' && !last) { t.sub_type = 'Shakers / hydroclones'; t.from_loc = 'sys:active'; }
+    if (sub === 'loss' && String(t.from_loc || '').startsWith('sys:')) t.dist = [{ from_loc: null, volume_m3: null }];
     if (sub === 'loss' && last && last.from_loc && !String(last.from_loc).startsWith('sys:') && last.from_loc !== 'hole') t.from_loc = 'sys:active';
     if (sub !== 'receipt' && !t.fluid_id) t.fluid_label = last ? (last.fluid_id ? null : last.fluid_label || null) : ((locs.find((l) => l.system === 'active' && l.fluid_type) || {}).fluid_type || null);
     if (sub !== 'receipt' && last && last.fluid_id) t.fluid_id = last.fluid_id;
@@ -1968,7 +2005,15 @@ function fluidsTab(body, fl, cb) {
         if (t.dist.length === 1) { t.dist[0].volume_m3 = t.volume_m3; const e = $(`[data-dk="volume_m3"][data-dx="${el.dataset.fx}"][data-dj="0"]`, body); if (e) e.value = dn(t.volume_m3, 'volume'); }
         const s = $(`[data-dsum="${el.dataset.fx}"]`, body); if (s) s.innerHTML = distState(t);
       }
-      if (k === 'sub_type' && t.tx_type === 'loss' && fl.options.from_hole.includes(t.sub_type) && t.from_loc !== 'hole') { t.from_loc = 'hole'; cb.changed(true); return; }
+      if (k === 'sub_type' && t.tx_type === 'loss' && fl.options.from_hole.includes(t.sub_type) && t.from_loc !== 'hole') { t.from_loc = 'hole'; delete t.dist; cb.changed(true); return; }
+      if (k === 'from_loc' && t.tx_type === 'loss') {
+        if (lossSys(t)) { const list = lossTanks(lossSys(t)); t.dist = [{ from_loc: list.length === 1 ? list[0].key : null, volume_m3: t.volume_m3 ?? null }]; } else delete t.dist;
+        cb.changed(true); return;
+      }
+      if (k === 'volume_m3' && lossSys(t) && Array.isArray(t.dist)) {
+        if (t.dist.length === 1) { t.dist[0].volume_m3 = t.volume_m3; const e = $(`[data-ldk="volume_m3"][data-ldx="${el.dataset.fx}"][data-ldj="0"]`, body); if (e) e.value = dn(t.volume_m3, 'volume'); }
+        const s = $(`[data-lsum="${el.dataset.fx}"]`, body); if (s) s.innerHTML = ldState(t);
+      }
       cb.changed(false);
     });
   });
@@ -2050,6 +2095,39 @@ function fluidsTab(body, fl, cb) {
     cb.changed(true);
   }; });
   $$('[data-drm]', body).forEach((b) => { b.onclick = () => { const [i, j] = b.dataset.drm.split(':').map(Number); fl.tx[i].dist.splice(j, 1); cb.changed(true); }; });
+  // A loss from the Active or the Reserve system: tanks and volumes taken from them.
+  $$('[data-ldk]', body).forEach((el) => {
+    el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => {
+      const t = fl.tx[Number(el.dataset.ldx)]; const d = t.dist[Number(el.dataset.ldj)];
+      if (el.dataset.ldk === 'from_loc') {
+        if (el.value && t.dist.some((x, j) => j !== Number(el.dataset.ldj) && x.from_loc === el.value)) { toast('This tank is already in the list: change its volume.', true); el.value = d.from_loc || ''; return; }
+        d.from_loc = el.value || null; cb.changed(true); return;
+      }
+      d.volume_m3 = cv(el.value, 'volume');
+      const s = $(`[data-lsum="${el.dataset.ldx}"]`, body); if (s) s.innerHTML = ldState(t);
+      cb.changed(false);
+    });
+  });
+  $$('[data-ladd]', body).forEach((b) => { b.onclick = () => {
+    const t = fl.tx[Number(b.dataset.ladd)]; const left = (Number(t.volume_m3) || 0) - ldSum(t);
+    const used = new Set(t.dist.map((d) => d.from_loc));
+    const next = lossTanks(lossSys(t)).find((l) => !used.has(l.key));
+    t.dist.push({ from_loc: next ? next.key : null, volume_m3: left > 1e-9 ? left : null });
+    cb.changed(true);
+  }; });
+  $$('[data-lrm]', body).forEach((b) => { b.onclick = () => { const [i, j] = b.dataset.lrm.split(':').map(Number); fl.tx[i].dist.splice(j, 1); cb.changed(true); }; });
+  $$('[data-lsplit]', body).forEach((b) => { b.onclick = () => {
+    const t = fl.tx[Number(b.dataset.lsplit)]; const list = lossTanks(lossSys(t));
+    if (!(Number(t.volume_m3) > 0)) { toast('Enter the volume lost first.', true); return; }
+    // Volume of each tank before this loss: its closing now plus what this line takes from it.
+    const w = list.map((l) => Math.max(0, (Number(l.closing_m3) || 0) + t.dist.filter((d) => d.from_loc === l.key).reduce((a, d) => a + (Number(d.volume_m3) || 0), 0)));
+    const W = w.reduce((a, v) => a + v, 0);
+    if (!(W > 0)) { toast('The tanks of this system are empty.', true); return; }
+    const take = list.map((l, k) => ({ l, w: w[k] })).filter((x) => x.w > 0);
+    let put = 0;
+    t.dist = take.map((x, k) => { const v = k === take.length - 1 ? Number(t.volume_m3) - put : +(Number(t.volume_m3) * x.w / W).toFixed(9); put += v; return { from_loc: x.l.key, volume_m3: v }; });
+    cb.changed(true);
+  }; });
   $$('[data-drole]', body).forEach((el) => { el.addEventListener('change', () => {
     const t = locs.find((l) => l.key === el.dataset.drole);
     for (const k of t && t.members ? t.members.map((m) => m.key) : [el.dataset.drole]) { if (el.value === (fl.base_roles[k] || null)) delete fl.roles[k]; else fl.roles[k] = el.value; }
@@ -2111,9 +2189,11 @@ function fluidsRefresh(body, fl, c) {
   for (const [k, v] of cost) { const td = $(`[data-fc="${k}"]`, body); if (td) td.textContent = v === null ? '' : flMoney(v); }
   // A loss from the Active or the Reserve system: how it is shared over the tanks.
   $$('[data-fsys]', body).forEach((el) => {
-    const g = Object.values(c.sys_losses || {}).find((x) => x.ui_ix === Number(el.dataset.fsys));
+    const g = Array.isArray((fl.tx[Number(el.dataset.fsys)] || {}).dist) ? null : Object.values(c.sys_losses || {}).find((x) => x.ui_ix === Number(el.dataset.fsys));
     el.textContent = g ? `taken from ${g.parts.map((p) => `${(locs.find((l) => l.key === p.key) || {}).name || p.key} ${vol(p.volume_m3, 2)}`).join(', ')} ${ul('volume')} (by tank volume)` : '';
   });
+  // Closing of each tank a loss is taken from, after the check.
+  $$('[data-ldc]', body).forEach((el) => { const l = locs.find((x) => x.key === el.dataset.ldc); el.textContent = l ? vol(l.closing_m3) : ''; });
   for (const l of locs) {
     const tr = $(`#flLoc tr[data-lk="${CSS.escape(l.key)}"]`, body);
     if (!tr) continue;

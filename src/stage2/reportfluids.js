@@ -66,9 +66,10 @@ function priceUnitM3(text) {
   const u = m[2].startsWith('gal') ? 'gal' : m[2].replace(/s$/, '');
   return size > 0 && VOL[u] ? size * VOL[u] : null;
 }
-// A loss from the Active or the Reserve system (from_loc 'sys:active' / 'sys:reserve'), not from one tank: it is split
-// over the tanks of that system in proportion to their volume, as lines of the group 'sysloss:…' (saved that way, so
-// the tank volumes of later reports follow), and shown again as one line.
+// A loss from the Active or the Reserve system (from_loc 'sys:active' / 'sys:reserve'): the user takes it from tanks of
+// that system (dist: [{ from_loc, volume_m3 }]); without a distribution it is split over the tanks in proportion to their
+// volume. Saved as one line per tank in the group 'sysloss:…' (so the tank volumes of later reports follow), and shown
+// again as one line with its distribution.
 const SYS_LOC = { 'sys:active': 'active', 'sys:reserve': 'reserve' };
 const isSysLoc = (k) => typeof k === 'string' && k.startsWith('sys:');
 const isSysPart = (t) => !!(t && typeof t.grp === 'string' && t.grp.startsWith('sysloss:'));
@@ -80,6 +81,15 @@ function splitSysLosses(locs, tx) {
     if (t.tx_type !== 'loss' || !SYS_LOC[t.from_loc]) return;
     const v = num(t.volume_m3); if (!(v > 0)) return;
     const sys = SYS_LOC[t.from_loc];
+    if (Array.isArray(t.dist)) {
+      const grp = `sysloss:${sys}:${Date.now().toString(36)}${(sysSeq++).toString(36)}`;
+      for (const d of t.dist) {
+        const q = num(d.volume_m3);
+        if (!d.from_loc || !(q > 0)) continue;
+        out.push({ ...t, dist: undefined, from_loc: String(d.from_loc), volume_m3: q, grp, grp_total_m3: v, ui_ix: t.ui_ix ?? i, sys_part: true });
+      }
+      return;
+    }
     const pits = locs.filter((l) => l.kind === 'pit' && l.system === sys && l.status !== 'Out of service');
     const w = pits.map((l) => Math.max(0, Number(l.closing_m3) || 0)); const W = w.reduce((a, x) => a + x, 0);
     if (!pits.length || !(W > 0)) return;
@@ -101,9 +111,11 @@ function collapseSysLosses(tx) {
     if (!isSysPart(t)) { out.push(t); continue; }
     if (seen.has(t.grp)) continue;
     const sys = t.grp.split(':')[1] === 'reserve' ? 'reserve' : 'active';
-    const r = { ...t, from_loc: `sys:${sys}`, volume_m3: t.grp_total_m3 !== null && t.grp_total_m3 !== undefined ? t.grp_total_m3 : t.volume_m3, grp: null, grp_total_m3: null };
-    seen.set(t.grp, r); out.push(r);
+    const r = { ...t, from_loc: `sys:${sys}`, volume_m3: t.grp_total_m3 !== null && t.grp_total_m3 !== undefined ? t.grp_total_m3 : t.volume_m3, grp: null, grp_total_m3: null, dist: [] };
+    delete r.id; seen.set(t.grp, r); out.push(r);
   }
+  // The tanks each loss is taken from.
+  for (const t of tx) if (isSysPart(t) && seen.has(t.grp)) seen.get(t.grp).dist.push({ from_loc: t.from_loc, volume_m3: t.volume_m3 });
   return out;
 }
 const adjVol = (t) => { const v = num(t.volume_m3); if (v === null) return null; return t.sub_type === 'Gain (influx)' ? Math.abs(v) : v; };
@@ -476,6 +488,26 @@ const methods = {
       const diff = g.total - g.sum;
       if (Math.abs(diff) > 1e-6) res.errors.push({ section: SECTION, message: `Line ${g.ui_ix + 1}, receipt: ${+g.sum.toFixed(3)} m³ of the ${+g.total.toFixed(3)} m³ received is put into tanks; ${diff > 0 ? `${+diff.toFixed(3)} m³ still to distribute` : `${+(-diff).toFixed(3)} m³ too much`}.` });
     }
+    // Losses from the Active or the Reserve system taken from tanks: tanks of that system, and the whole loss taken.
+    data.tx.forEach((t, i) => {
+      if (t.tx_type !== 'loss' || !SYS_LOC[t.from_loc] || !Array.isArray(t.dist)) return;
+      const sys = SYS_LOC[t.from_loc]; const n = `Line ${(t.ui_ix ?? i) + 1}, loss`; const sysName = sys === 'active' ? 'Active' : 'Reserve';
+      let sum = 0; const seenK = new Set();
+      for (const d of t.dist) {
+        const q = num(d.volume_m3);
+        if (!d.from_loc && q === null) continue;
+        const l = locs.find((x) => x.key === String(d.from_loc));
+        if (!d.from_loc) res.errors.push({ section: SECTION, message: `${n}: choose the tank the ${+(q || 0).toFixed(3)} m³ is taken from.` });
+        else if (!l || l.kind !== 'pit') res.errors.push({ section: SECTION, message: `${n}: the tank is not on this well.` });
+        else if (l.system !== sys) res.errors.push({ section: SECTION, message: `${n}: ${l.name} is not in the ${sysName} system on this report.` });
+        if (d.from_loc && seenK.has(String(d.from_loc))) res.errors.push({ section: SECTION, message: `${n}: ${(l || {}).name || 'a tank'} is listed twice.` });
+        if (d.from_loc) seenK.add(String(d.from_loc));
+        if (q !== null && q < 0) res.errors.push({ section: SECTION, message: `${n}: a volume taken from a tank cannot be negative.` });
+        sum += q > 0 ? q : 0;
+      }
+      const total = num(t.volume_m3) || 0; const diff = total - sum;
+      if (Math.abs(diff) > 1e-6) res.errors.push({ section: SECTION, message: `${n}: ${+sum.toFixed(3)} m³ of the ${+total.toFixed(3)} m³ lost is taken from tanks; ${diff > 0 ? `${+diff.toFixed(3)} m³ still to take from a tank of the ${sysName} system` : `${+(-diff).toFixed(3)} m³ too much`}.` });
+    });
     // Role changes made on this report.
     res.role_changes = locs.filter((l) => l.kind === 'pit' && l.system !== l.system_before).map((l) => ({ key: l.key, name: l.name, from: l.system_before, to: l.system }));
     // Fluids in the well that are not mud: other fluids over depth intervals (3.1) and cement behind casing (2.0).
@@ -658,6 +690,8 @@ function cleanTx(t) {
   if (T && !T.from) c.from_loc = null;
   if (T && !T.to) c.to_loc = null;
   if (c.tx_type === 'transfer' && c.from_loc && c.to_loc) c.sub_type = transferSub(c.from_loc, c.to_loc);
+  // A loss from the Active or the Reserve system: the tanks it is taken from, as typed.
+  if (c.tx_type === 'loss' && SYS_LOC[c.from_loc] && Array.isArray(t.dist)) c.dist = t.dist.filter((d) => d && (str(d.from_loc) || num(d.volume_m3) !== null)).map((d) => ({ from_loc: str(d.from_loc), volume_m3: num(d.volume_m3) }));
   // Without a fluid of the fluid master, fluid_label is the fluid type typed (OBM, Spud mud…).
   return c;
 }
