@@ -197,6 +197,24 @@ test('the inventory page lists the products used first, then the rest of the wel
   assert.match(cell, /<i\/>.*next/);
   const pv = db.previewDmr(r2);
   assert.equal(pv.pages.length, 2); assert.ok(pv.pages[0].html.includes('font-weight:bold') && pv.pages[0].html.includes('>barite<'));
+  // Lists, indent, alignment, strikethrough and sub / superscript: kept in the HTML, "• " / "1. " and spaces in Excel,
+  // one alignment for the cell, strike and vertAlign in the runs.
+  db.saveDmr(r2, { comments_html: '<div style="text-align: justify;">Mud H<sub>2</sub>O, <s>old</s> 10<sup>3</sup></div><ul style="text-align: justify;"><li>Pump</li><li>Shaker<ul><li>Screens</li></ul></li></ul><ol style="text-align: justify;"><li>Trip</li></ol><blockquote style="margin: 0 0 0 40px; border: none; padding: 0px;"><div style="text-align: justify;">Plan</div></blockquote>' });
+  const lm = db.getDmr(r2);
+  assert.equal(lm.comments, 'Mud H2O, old 103\n• Pump\n• Shaker\n    • Screens\n1. Trip\n    Plan');
+  assert.match(lm.comments_html, /<ul style="text-align:justify"><li>Pump<\/li>/); assert.match(lm.comments_html, /<sub>2<\/sub>/);
+  const lx = open(db.generateDmr(r2).bytes);
+  const lc = lx.wb.sheet('DMR').cell('AJ73');
+  assert.match(lc.body, /<strike\/>[\s\S]*>old</); assert.match(lc.body, /<vertAlign val="subscript"\/>[\s\S]*>2</); assert.match(lc.body, /<vertAlign val="superscript"\/>/);
+  assert.match(lc.body, /• Shaker\n {4}• Screens/);
+  const xfs = lx.wb.entries.find((e) => e.name === 'xl/styles.xml').data.toString('utf8').match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/)[1].match(/<xf\b[^>]*\/>|<xf\b[^>]*>[\s\S]*?<\/xf>/g);
+  assert.match(xfs[Number(lx.wb.sheet('DMR').style('AJ73'))], /<alignment\b[^>]*horizontal="justify"/);
+  const lp = db.previewDmr(r2).pages[0].html;
+  assert.ok(lp.includes('text-align:justify') && lp.includes('line-through') && lp.includes('vertical-align:sub'));
+  // Only a list (no font styles) is still formatting worth keeping.
+  db.saveDmr(r2, { comments_html: '<ul><li>a</li></ul>' });
+  assert.equal(db.getDmr(r2).comments_html, '<ul><li>a</li></ul>');
+  db.saveDmr(r2, { comments: 'Drilled to 1800 m.' });
   db.saveDmr(r2, { treatment: 'Treated with barite.' });
   assert.equal(db.getDmr(r2).treatment_html, null);
   db.saveDmr(r2, { engineering: [{ description: 'Mud Supervisor-1', qty: 1, rate: 300 }], services: [{ description: 'SCE package', qty: 1, rate: 20 }] });

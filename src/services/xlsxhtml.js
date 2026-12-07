@@ -80,7 +80,9 @@ function richHtml(body, theme) {
     const css = [
       /<rFont\b/.test(p) && `font-family:'${attr((/<rFont\b[^>]*>/.exec(p) || [''])[0], 'val')}',Arial,sans-serif`,
       /<sz\b/.test(p) && `font-size:${attr((/<sz\b[^>]*>/.exec(p) || [''])[0], 'val')}pt`,
-      /<b\/>/.test(p) && 'font-weight:bold', /<i\/>/.test(p) && 'font-style:italic', /<u\b/.test(p) && 'text-decoration:underline',
+      /<b\/>/.test(p) && 'font-weight:bold', /<i\/>/.test(p) && 'font-style:italic',
+      (/<u\b/.test(p) || /<strike\/>/.test(p)) && `text-decoration:${[/<u\b/.test(p) && 'underline', /<strike\/>/.test(p) && 'line-through'].filter(Boolean).join(' ')}`,
+      /<vertAlign val="superscript"/.test(p) && 'vertical-align:super', /<vertAlign val="subscript"/.test(p) && 'vertical-align:sub',
       /<color\b/.test(p) && colourOf((/<color\b[^>]*>/.exec(p) || [''])[0], theme) && `color:${colourOf((/<color\b[^>]*>/.exec(p) || [''])[0], theme)}`,
     ].filter(Boolean).join(';');
     return `<span style="${css}">${esc(t)}</span>`;
@@ -177,7 +179,7 @@ function sheetHtml(bytes, sheetName) {
       let rspan = 0; for (let k = r; k <= rr1; k++) if (rowPx(k)) rspan++;
       const v = content(c, r);
       const body = v && typeof v === 'object' ? richHtml(v.rich, theme) : esc(v);
-      const ha = xf.h === 'centerContinuous' ? 'center' : xf.h === 'fill' || xf.h === 'justify' || xf.h === 'distributed' ? 'left' : xf.h;
+      const ha = xf.h === 'centerContinuous' ? 'center' : xf.h === 'justify' || xf.h === 'distributed' ? 'justify' : xf.h === 'fill' ? 'left' : xf.h;
       const css = [
         fontCss(xf.font), xf.fill && `background:${xf.fill}`, ha && `text-align:${ha}`, `vertical-align:${xf.v === 'center' ? 'middle' : xf.v === 'top' ? 'top' : 'bottom'}`,
         bd.t && `border-top:${bd.t}`, bd.l && `border-left:${bd.l}`, bd.r && `border-right:${bd.r}`, bd.b && `border-bottom:${bd.b}`,

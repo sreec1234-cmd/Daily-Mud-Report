@@ -7,18 +7,30 @@
 
 const DMR_MAX = { engineering: 5, services: 9 };
 
-// A text box with formatting: font, size, bold, italic, underline and colour of the selected text (RichText runs).
+// A text box with formatting: font, size, bold, italic, underline, strikethrough, superscript / subscript and colour of
+// the selected text, bullet and numbered lists, alignment and indent of its paragraphs, undo / redo (RichText).
 function rtEditor(k, html, ro, placeholder, rows) {
   const opt = (v, l) => `<option value="${esc(v)}">${esc(l)}</option>`;
+  const btn = (cmd, label, title) => `<button type="button" class="btn sm" data-rtc="${cmd}" title="${esc(title)}">${label}</button>`;
   return `<div class="rt" data-rt="${k}">${ro ? '' : `<div class="rt-bar">
       <select data-rtc="font" title="Font">${opt('', 'Font')}${RichText.FONTS.map((f) => opt(f, f)).join('')}</select>
       <select data-rtc="size" title="Font size (pt)">${opt('', 'Size')}${RichText.SIZES.map((z) => opt(z, z)).join('')}</select>
-      <button type="button" class="btn sm" data-rtc="bold" title="Bold"><b>B</b></button><button type="button" class="btn sm" data-rtc="italic" title="Italic"><i>I</i></button><button type="button" class="btn sm" data-rtc="underline" title="Underline"><u>U</u></button>
-      <label class="rt-col" title="Font colour">A<input type="color" data-rtc="color" value="#C00000"></label>
-      <button type="button" class="btn sm" data-rtc="apply-color" title="Colour the selected text">Colour</button>
-      <button type="button" class="btn sm" data-rtc="clear" title="Plain text for the selection">Clear formatting</button></div>`}
+      <span class="rt-grp">${btn('bold', '<b>B</b>', 'Bold (Ctrl+B)')}${btn('italic', '<i>I</i>', 'Italic (Ctrl+I)')}${btn('underline', '<u>U</u>', 'Underline (Ctrl+U)')}${btn('strikeThrough', '<s>S</s>', 'Strikethrough')}${btn('superscript', 'X<sup>2</sup>', 'Superscript')}${btn('subscript', 'X<sub>2</sub>', 'Subscript')}</span>
+      <span class="rt-grp"><label class="rt-col" title="Font colour">A<input type="color" data-rtc="color" value="#C00000"></label>${btn('apply-color', 'Colour', 'Colour the selected text')}</span>
+      <span class="rt-grp">${btn('insertUnorderedList', ICON.ul, 'Bullet list')}${btn('insertOrderedList', ICON.ol, 'Numbered list')}${btn('outdent', ICON.outdent, 'Decrease indent (Shift+Tab)')}${btn('indent', ICON.indent, 'Increase indent (Tab)')}</span>
+      <span class="rt-grp">${btn('justifyLeft', ICON.left, 'Align left')}${btn('justifyCenter', ICON.center, 'Align centre')}${btn('justifyRight', ICON.right, 'Align right')}${btn('justifyFull', ICON.justify, 'Justify')}</span>
+      <span class="rt-grp">${btn('undo', '↶', 'Undo (Ctrl+Z)')}${btn('redo', '↷', 'Redo (Ctrl+Y)')}${btn('clear', 'Clear formatting', 'Plain text for the selection (lists and alignment stay)')}</span></div>`}
     <div class="rt-box" style="min-height:${rows * 1.5}em" ${ro ? '' : 'contenteditable="true"'} data-ph="${esc(placeholder)}">${html || ''}</div></div>`;
 }
+
+// Toolbar icons (lines of text drawn as SVG).
+const RT_ICON = (lines) => `<svg width="16" height="14" viewBox="0 0 16 14" aria-hidden="true" style="vertical-align:middle">${lines.map(([x1, x2], i) => `<line x1="${x1}" x2="${x2}" y1="${2 + i * 3.3}" y2="${2 + i * 3.3}" stroke="currentColor" stroke-width="1.6"/>`).join('')}</svg>`;
+const ICON = {
+  left: RT_ICON([[1, 15], [1, 10], [1, 15], [1, 8]]), center: RT_ICON([[1, 15], [4, 12], [1, 15], [5, 11]]),
+  right: RT_ICON([[1, 15], [6, 15], [1, 15], [8, 15]]), justify: RT_ICON([[1, 15], [1, 15], [1, 15], [1, 15]]),
+  ul: '<span style="font-size:13px">• ≡</span>', ol: '<span style="font-size:12px">1. ≡</span>',
+  indent: '<span style="font-size:13px">→≡</span>', outdent: '<span style="font-size:13px">←≡</span>',
+};
 
 // The selection in a formatted box, kept while a toolbar control has the focus.
 function rtKeep() {
@@ -35,14 +47,15 @@ function remarksTab(body, dm, cb) {
       ${rtEditor('treatment', dm.treatment_html, ro, 'Products added, treatment plan for the next 24 hours…', 8)}</div>
     <div class="panel flat"><div class="toolbar"><h3 style="margin:0">Daily operational remarks</h3><span class="spacer"></span>${ro ? '' : '<button class="btn sm" data-fill="comments">Fill from report</button>'}</div>
       ${rtEditor('comments', dm.comments_html, ro, 'Rig activities, operations for the next 24 hours…', 10)}</div>
-    <ul class="hint"><li>Select text, then choose a font, a size, bold / italic / underline or a colour. "Clear formatting" makes the selection plain.</li>
+    <ul class="hint"><li>Select text, then choose a font, a size, bold / italic / underline / strikethrough, superscript / subscript or a colour. "Clear formatting" makes the selection plain.</li>
+      <li>Bullets, numbering, indent (Tab / Shift+Tab) and alignment work on the paragraph the cursor is in. In the Excel DMR a list keeps its "•" / "1." and indents, and the box takes one alignment: the one of its paragraphs when they all have the same.</li>
       <li>"Fill from report" adds the products added and fluid moved (13.0, 14.0) or the time breakdown (9.0) of this report.</li></ul>`;
   if (ro) return;
   // The text in a box changed: keep its clean HTML and its plain text.
   const sync = (k) => {
     const box = $(`[data-rt="${k}"] .rt-box`, body);
     const runs = RichText.parse(box.innerHTML);
-    dm[k] = RichText.plain(runs); dm[`${k}_html`] = runs.length ? RichText.toHtml(runs) : '';
+    dm[k] = RichText.plain(runs); dm[`${k}_html`] = runs.length ? RichText.sanitize(box.innerHTML) : '';
     cb.changed();
   };
   const keep = rtKeep;
@@ -59,6 +72,12 @@ function remarksTab(body, dm, cb) {
       e.preventDefault();
       const t = (e.clipboardData || window.clipboardData).getData('text/plain');
       document.execCommand('insertText', false, t);
+    });
+    box.addEventListener('keydown', (e) => { // Tab / Shift+Tab: indent, or a list item one level in / out
+      if (e.key !== 'Tab' || e.ctrlKey || e.altKey || e.metaKey) return;
+      e.preventDefault();
+      document.execCommand(e.shiftKey ? 'outdent' : 'indent');
+      sync(k);
     });
     const run = (cmd, val) => {
       restore(box);

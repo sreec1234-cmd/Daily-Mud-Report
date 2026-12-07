@@ -195,7 +195,7 @@ const methods = {
       if (given) {
         const runs = RichText.parse(d[hk]);
         d[k] = runs.length ? RichText.plain(runs) : null;
-        d[hk] = runs.length && !RichText.isPlain(runs) ? RichText.toHtml(runs) : null;
+        d[hk] = runs.length && RichText.formatted(d[hk]) ? RichText.sanitize(d[hk]) : null;
       } else if (d0 && Object.prototype.hasOwnProperty.call(d0, k)) d[hk] = null;
     }
     const pp = num(d.pump_pressure_kpa); const bhct = num(d.bhct_c);
@@ -724,7 +724,12 @@ const methods = {
     }
     for (const [sheet, cells] of Object.entries(data.rich || {})) {
       const sh = wb.sheet(sheet);
-      for (const [ref, runs] of Object.entries(cells)) { const fo = wb.fontOf(sh.style(ref)); sh.setRich(ref, runs, fo); }
+      for (const [ref, runs] of Object.entries(cells)) {
+        const st = sh.style(ref);
+        sh.setRich(ref, runs, wb.fontOf(st));
+        // One alignment for all the paragraphs: the cell takes it (Excel aligns a whole cell, not a paragraph).
+        if (['left', 'center', 'right', 'justify'].includes(runs.align) && st !== null) sh.setStyle(ref, wb.alignVariant(st, runs.align));
+      }
     }
     for (const [sheet, refs] of Object.entries(data.marks || {})) {
       const sh = wb.sheet(sheet);

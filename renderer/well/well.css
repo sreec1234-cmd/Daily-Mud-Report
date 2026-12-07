@@ -483,6 +483,11 @@ select.cem-sel.yes { border-color: var(--ok); color: var(--ok); font-weight: 600
 .rt-col input[type=color] { width: 30px; height: 24px; padding: 0; border: none; background: none; }
 .rt-box { padding: 8px 10px; font-family: Arial, sans-serif; font-size: 10pt; line-height: 1.35; outline: none; white-space: pre-wrap; overflow-wrap: anywhere; background: #fff; color: #111; }
 .rt-box:empty::before { content: attr(data-ph); color: #999; }
+.rt-grp { display: inline-flex; gap: 2px; align-items: center; padding-right: 6px; margin-right: 2px; border-right: 1px solid var(--line); }
+.rt-grp:last-child { border-right: none; }
+.rt-box ul, .rt-box ol { margin: 2px 0; padding-left: 28px; white-space: normal; }
+.rt-box li { white-space: pre-wrap; }
+.rt-box blockquote { margin: 0 0 0 40px; border: none; padding: 0; }
 /* GENERATE DMR preview */
 .modal.dmr-prev { width: min(1500px, 100%); height: calc(100vh - 40px); }
 .dmr-prev-bar { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }

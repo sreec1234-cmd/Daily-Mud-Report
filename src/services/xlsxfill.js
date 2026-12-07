@@ -139,7 +139,7 @@ class Sheet {
     void col;
   }
 
-  // Rich text: runs [{ text, b, i, u, font, size, color }] over the cell's own font (base: { name, sz, color }).
+  // Rich text: runs [{ text, b, i, u, strike, va, font, size, color }] over the cell's own font (base: { name, sz, color }).
   setRich(ref, runs, base = {}) {
     const plainText = (runs || []).map((r) => r.text).join('');
     this.set(ref, plainText);
@@ -147,7 +147,7 @@ class Sheet {
     const c = this.cell(ref);
     const rPr = (r) => {
       const name = r.font || base.name; const sz = r.size || base.sz; const col = r.color ? `FF${r.color}` : base.color;
-      return `<rPr>${name ? `<rFont val="${xmlEsc(name)}"/>` : ''}${r.b || base.b ? '<b/>' : ''}${r.i || base.i ? '<i/>' : ''}${col ? `<color rgb="${col}"/>` : ''}${sz ? `<sz val="${sz}"/>` : ''}${r.u ? '<u/>' : ''}</rPr>`;
+      return `<rPr>${name ? `<rFont val="${xmlEsc(name)}"/>` : ''}${r.b || base.b ? '<b/>' : ''}${r.i || base.i ? '<i/>' : ''}${r.strike ? '<strike/>' : ''}${col ? `<color rgb="${col}"/>` : ''}${sz ? `<sz val="${sz}"/>` : ''}${r.u ? '<u/>' : ''}${r.va === 'superscript' || r.va === 'subscript' ? `<vertAlign val="${r.va}"/>` : ''}</rPr>`;
     };
     c.body = `<is>${runs.filter((r) => r.text).map((r) => `<r>${rPr(r)}<t xml:space="preserve">${xmlEsc(r.text)}</t></r>`).join('')}</is>`;
   }
@@ -224,6 +224,36 @@ class Workbook {
       return x
         .replace(fontsM[0], fontsM[0].replace(/<fonts\b[^>]*>/, (t) => t.replace(/count="\d+"/, `count="${fonts.length + 1}"`)).replace('</fonts>', `${font}</fonts>`))
         .replace(xfsM[0], xfsM[0].replace(/<cellXfs\b[^>]*>/, (t) => t.replace(/count="\d+"/, `count="${xfs.length + 1}"`)).replace('</cellXfs>', `${newXf}</cellXfs>`));
+    });
+    this._variants.set(key, out);
+    return out;
+  }
+
+  // A copy of cell style s with another horizontal alignment (left, center, right, justify); the other alignment
+  // settings (vertical, wrap) are kept. The index of the new style.
+  alignVariant(s, horizontal) {
+    const key = `a|${s}|${horizontal}`;
+    this._variants = this._variants || new Map();
+    if (this._variants.has(key)) return this._variants.get(key);
+    let out = s;
+    this.edit('xl/styles.xml', (x) => {
+      const xfsM = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(x);
+      if (!xfsM) return x;
+      const xfs = xfsM[1].match(/<xf\b[^>]*\/>|<xf\b[^>]*>[\s\S]*?<\/xf>/g) || [];
+      let xf = xfs[Number(s) || 0];
+      if (!xf) return x;
+      if (/<alignment\b/.test(xf)) {
+        xf = xf.replace(/<alignment\b[^>]*?\/?>/, (a) => {
+          const body = a.replace(/\s+horizontal="[^"]*"/, '').replace(/^<alignment/, `<alignment horizontal="${horizontal}"`);
+          return body;
+        });
+      } else {
+        xf = xf.replace(/\/>$/, `><alignment horizontal="${horizontal}"/></xf>`);
+        if (!/<alignment\b/.test(xf)) xf = xf.replace(/<xf\b([^>]*)>/, `<xf$1><alignment horizontal="${horizontal}"/>`);
+      }
+      if (!/applyAlignment=/.test(xf)) xf = xf.replace(/^<xf\b/, '<xf applyAlignment="1"');
+      out = xfs.length;
+      return x.replace(xfsM[0], xfsM[0].replace(/<cellXfs\b[^>]*>/, (t) => t.replace(/count="\d+"/, `count="${xfs.length + 1}"`)).replace('</cellXfs>', `${xf}</cellXfs>`));
     });
     this._variants.set(key, out);
     return out;
