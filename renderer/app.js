@@ -9,7 +9,8 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const blank = (v) => v === undefined || v === null || v === '';
 const n = (v) => (blank(v) || Number.isNaN(Number(v)) ? 0 : Number(v));
 const fmt = (v, d = 2) => (blank(v) ? '' : Number(v).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: d }));
-const money = (v) => Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// Costs with the decimals chosen for the well (Well configuration → Decimal), else 2.
+const money = (v) => fmtCost(Number(v || 0));
 
 let toastTimer;
 function toast(msg, isError = false) {

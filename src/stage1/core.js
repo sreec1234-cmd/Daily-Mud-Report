@@ -90,6 +90,9 @@ function migrateV17(mdb) {
 
 // Version 24: product mixing on the report (13.0 → 14.0), oil on cuttings by retort, and the stabilizer, crossover,
 // drilling jar and sub databases of the Drill String Master.
+function migrateV26(mdb) {
+  mdb.db.exec(require('../stage2/decimals').V26_SQL);
+}
 function migrateV25(mdb) {
   require('../stage2/tubulars').migrateV25(mdb);
 }
@@ -462,4 +465,4 @@ const CORE_PERMS = {
   listUsers: 'admin', listRoles: 'read', saveUser: 'admin', changeOwnPassword: 'read', auditLog: 'read',
 };
 
-module.exports = { revisioned, migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, migrateV7, migrateV8, migrateV9, migrateV10, migrateV11, migrateV12, migrateV13, migrateV14, migrateV15, migrateV16, migrateV17, migrateV18, migrateV19, migrateV20, migrateV21, migrateV22, migrateV23, migrateV24, migrateV25, coreMethods, CORE_PERMS, hashPassword, isBlank, num, str, nowIso, MODULES, ROLE_RANK, PERM_RANK };
+module.exports = { revisioned, migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, migrateV7, migrateV8, migrateV9, migrateV10, migrateV11, migrateV12, migrateV13, migrateV14, migrateV15, migrateV16, migrateV17, migrateV18, migrateV19, migrateV20, migrateV21, migrateV22, migrateV23, migrateV24, migrateV25, migrateV26, coreMethods, CORE_PERMS, hashPassword, isBlank, num, str, nowIso, MODULES, ROLE_RANK, PERM_RANK };

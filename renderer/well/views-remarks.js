@@ -34,7 +34,7 @@ function chargesTab(body, dm, cb) {
   const cur = dm.currency || '';
   const kind = dm.sub === 'services' ? 'services' : 'engineering';
   const ls = dm[kind];
-  const money = (v) => (v === null || v === undefined || v === '' || Number.isNaN(Number(v)) ? '' : Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  const money = (v) => fmtCost(v);
   const cost = (l) => (l.qty !== null && l.qty !== undefined && l.qty !== '' && l.rate !== null && l.rate !== undefined && l.rate !== '' ? Number(l.qty) * Number(l.rate) : null);
   const total = (k) => dm[k].reduce((s, l) => s + (cost(l) || 0), 0);
   const label = { engineering: 'Daily mud engineer service', services: 'Daily services' };

@@ -31,12 +31,53 @@ s1view('s1-config', async () => {
         <div class="issues">${m.not_applicable ? `Not applicable: ${esc(m.na_reason || '')}` : m.errors ? `${m.errors} to fix${m.warnings ? `, ${m.warnings} warnings` : ''}: ${esc(m.issues[0].message)}` : m.warnings ? `${m.warnings} warnings` : m.status === 'Not Started' ? 'No data yet' : 'All checks pass'}</div>
       </div>`).join('')}</div>`;
   $$('[data-mod]', h.body).forEach((c) => { c.onclick = () => go(MODULE_VIEW[c.dataset.mod]); });
-  h.body.insertAdjacentHTML('beforeend', '<div class="panel" id="logoPanel"></div>');
+  h.body.insertAdjacentHTML('beforeend', '<div class="panel" id="decPanel"></div><div class="panel" id="logoPanel"></div>');
+  decPanel($('#decPanel', h.body), S1.wellId);
   logoPanel($('#logoPanel', h.body), S1.wellId);
   $('#toVal').onclick = () => go('s1-validate');
   $('#runVal').disabled = !can('edit');
   $('#runVal').onclick = async () => { await call('runWellValidation', S1.wellId); toast('Validation recorded'); go('s1-config'); };
 }, 's1-config');
+
+// ---------- Decimal: how many decimals costs and volumes show (screens, RECAP, GENERATE DMR) ----------
+const DEC_KINDS = [
+  ['cost', 'Cost', 'Prices, costs and values (13.0, 14.0, services, RECAP, DMR)', 12345.6789, 'usual: 2 decimals (3 for KWD, BHD, OMR, JOD, TND, LYD, IQD)'],
+  ['volume', 'Volume', 'Volumes in bbl or m³ (pits, hole, mixing, receipts, losses, RECAP, DMR)', 1234.5678, 'usual: as the unit (bbl 1, m³ 2; DMR 2)'],
+];
+const decText = (d, usual) => (d === null || d === undefined ? `Usual (${usual})` : `${d} decimal${d === 1 ? '' : 's'}`);
+async function decPanel(el, wellId) {
+  const D = await call('getWellDecimals', wellId);
+  const ro = !can('edit');
+  const sample = (k, v, d) => (d === null || d === undefined ? '' : Number(v).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }));
+  el.innerHTML = `<div class="toolbar"><h2 style="margin:0">Decimal</h2><span class="muted small" style="margin-left:10px">How many decimals costs and volumes show on the screens, in the RECAP and in GENERATE DMR.</span><span class="spacer"></span>
+      ${ro ? '' : '<button class="btn primary" id="decBtn" type="button">Decimal…</button>'}</div>
+    <div class="kpis" style="margin:8px 0 0">${DEC_KINDS.map(([k, label, what, v]) => `<div class="kpi"><div class="k">${esc(label)}</div><div class="v">${esc(D[k] === null ? 'Usual' : `${D[k]} decimal${D[k] === 1 ? '' : 's'}`)}</div><div class="s">${esc(what)}${D[k] !== null ? ` · e.g. ${esc(sample(k, v, D[k]))}` : ''}</div></div>`).join('')}</div>`;
+  if (ro) return;
+  $('#decBtn', el).onclick = () => {
+    const opts = (k, cur, usual) => `<option value="" ${cur === null ? 'selected' : ''}>${esc(decText(null, usual))}</option>${[0, 1, 2, 3, 4].map((d) => `<option value="${d}" ${cur === d ? 'selected' : ''}>${esc(decText(d))}</option>`).join('')}`;
+    openModal({
+      title: 'Decimal', size: 'small',
+      body: `<p class="muted small" style="margin-top:0">Choose how many decimals this well shows. The figures are kept exact; only what is shown and printed is rounded.</p>
+        ${DEC_KINDS.map(([k, label, what, v, usual]) => `<div class="field" style="margin-bottom:12px"><label>${esc(label)} <span class="muted small">${esc(what)}</span></label>
+          <div style="display:flex;gap:10px;align-items:center"><select data-dec="${k}" style="min-width:220px">${opts(k, D[k], usual)}</select><span class="muted small">example: <b data-decx="${k}"></b></span></div></div>`).join('')}`,
+      buttons: [{ label: 'Cancel' }, 'spacer', { label: 'Save', cls: 'primary', onClick: async (m) => {
+        const val = Object.fromEntries($$('[data-dec]', m.body).map((s) => [s.dataset.dec, s.value === '' ? null : Number(s.value)]));
+        await call('saveWellDecimals', wellId, val);
+        await loadUnits(wellId);
+        toast('Decimals saved');
+        decPanel(el, wellId);
+      } }],
+      onOpen: (m) => {
+        const show = () => DEC_KINDS.forEach(([k, , , v]) => {
+          const s = $(`[data-dec="${k}"]`, m.body); const d = s.value === '' ? null : Number(s.value);
+          $(`[data-decx="${k}"]`, m.body).textContent = d === null ? (k === 'cost' ? sample(k, v, 2) : Number(v).toLocaleString('en-US', { maximumFractionDigits: 1 })) : sample(k, v, d);
+        });
+        $$('[data-dec]', m.body).forEach((s) => { s.onchange = show; });
+        show();
+      },
+    });
+  };
+}
 
 // ---------- Report logos (Company logo and Customer logo tabs): shown in the header of GENERATE DMR ----------
 const LOGO_TABS = [['company', 'Company logo', 'Your company: on the left of the DMR header.'], ['customer', 'Customer logo', 'The operator / client: on the right of the DMR header, in place of the logo of the format.']];

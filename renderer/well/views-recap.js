@@ -67,8 +67,12 @@ s1view('s2-recap', async (o = {}) => {
 
 // ---------- helpers ----------
 const rcQty = (v) => (v === null || v === undefined || v === 0 ? '' : (+Number(v).toFixed(3)).toLocaleString('en-US', { maximumFractionDigits: 3 }));
-const rcDec = (cur) => (['KWD', 'BHD', 'OMR', 'JOD', 'TND', 'LYD', 'IQD'].includes(String(cur || '').toUpperCase()) ? 3 : 2);
+// Cost decimals: as chosen for the well (Well configuration → Decimal), else 3 for KWD, BHD, OMR... and 2 for others.
+const rcDec = (cur) => decOf('cost') ?? (['KWD', 'BHD', 'OMR', 'JOD', 'TND', 'LYD', 'IQD'].includes(String(cur || '').toUpperCase()) ? 3 : 2);
+const rcVolDec = () => decOf('volume') ?? 2;
 const rcMoney = (v, cur) => (v === null || v === undefined ? '' : Number(v).toLocaleString('en-US', { minimumFractionDigits: rcDec(cur), maximumFractionDigits: rcDec(cur) }));
+// Excel number format with d decimals.
+const xlFmt = (d) => (d > 0 ? `#,##0.${'0'.repeat(d)}` : '#,##0');
 const rcRound = (v, d) => (v === null || v === undefined ? null : Math.round(Number(v) * 10 ** d) / 10 ** d);
 const rcVol = (m3) => (m3 === null || m3 === undefined ? null : Units.fromCanonical(m3, 'volume', uu('volume')));
 // Price per display volume unit from a price per m3.
@@ -132,7 +136,7 @@ function intervalRecap(body, d) {
   return {
     file: `recap-interval-${(h.well_name || 'well').replace(/[^\w-]+/g, '_')}`, sheet: 'Interval usage', title: 'INTERVAL CUMULATIVE USAGE', header: head.map(([k, v]) => [k, v ?? '']),
     tables: [
-      { title: 'Products by interval / section', columns: pCols, rows: pRows, foot: pFoot, fmt: pFmt.map((x) => (x === 'm' ? (dec === 3 ? '#,##0.000' : '#,##0.00') : '#,##0.###')) },
+      { title: 'Products by interval / section', columns: pCols, rows: pRows, foot: pFoot, fmt: pFmt.map((x) => (x === 'm' ? xlFmt(dec) : '#,##0.###')) },
       { title: `Fluids by interval / section (${vu})`, columns: fCols, rows: fRows, foot: fFoot, fmt: fCols.map(() => '#,##0.0') },
     ],
   };
@@ -157,7 +161,7 @@ function productRecap(body, d) {
     <ul class="hint" style="line-height:1.6"><li>Quantity consumed each day (13.0 Product inventory, by report date) in the product's unit. Chemical cost = quantity × the price kept with each consumption line. Unit price = the well's current price.</li></ul>`;
   return {
     file: `recap-products-${d.from}`, sheet: 'Monthly product usage', title: `MONTHLY PRODUCT USAGE · ${rcMonthName(d.from, d.to).toUpperCase()}`, header: head.map(([k, v]) => [k, v ?? '']),
-    tables: [{ columns: cols, rows, foot, fmt: cols.map((_, j) => (j === 2 || j === cols.length - 1 ? (dec === 3 ? '#,##0.000' : '#,##0.00') : '#,##0.###')) }],
+    tables: [{ columns: cols, rows, foot, fmt: cols.map((_, j) => (j === 2 || j === cols.length - 1 ? xlFmt(dec) : '#,##0.###')) }],
   };
 }
 
@@ -171,13 +175,13 @@ function fluidRecap(body, d) {
     ['Period from', rcDate(d.from)], ['Period to', rcDate(d.to)]];
   const mw = (v) => (v === null || v === undefined ? null : rcRound(Units.fromCanonical(v, 'mud_weight', uu('mud_weight')), 2));
   const cols = (note) => ['Date', 'Report', 'Fluid type', note === 'Backload note' ? 'To' : 'Source', `Mud weight (${mwu})`, `Unit rate (${cur}/${vu})`, `Volume (${vu})`, `Cost (${cur})`, note];
-  const row = (x) => [rcDate(x.date), `#${x.report_no}`, x.fluid || '(no fluid)', x.sub_type || '', mw(x.mw_kgm3), rcRound(rcRate(x.rate_m3), dec), rcRound(rcVol(x.volume_m3), 2), rcRound(x.cost, dec), x.reference || ''];
+  const row = (x) => [rcDate(x.date), `#${x.report_no}`, x.fluid || '(no fluid)', x.sub_type || '', mw(x.mw_kgm3), rcRound(rcRate(x.rate_m3), dec), rcRound(rcVol(x.volume_m3), rcVolDec()), rcRound(x.cost, dec), x.reference || ''];
   const num = [false, false, false, false, true, true, true, true, false];
-  const show = (r) => r.map((v, j) => (typeof v === 'number' ? (j === 5 || j === 7 ? rcMoney(v, cur) : j === 4 ? v.toFixed(2) : (+v.toFixed(2)).toLocaleString('en-US')) : v));
+  const show = (r) => r.map((v, j) => (typeof v === 'number' ? (j === 5 || j === 7 ? rcMoney(v, cur) : j === 4 ? v.toFixed(2) : j === 6 ? fixedNum(v, rcVolDec()) : (+v.toFixed(2)).toLocaleString('en-US')) : v));
   const dRows = d.delivered.map(row); const bRows = d.backload.map(row);
   const T = d.totals;
-  const dFoot = ['Total delivered', '', '', '', '', '', rcRound(rcVol(T.delivered_m3), 2), rcRound(T.delivered_cost, dec), ''];
-  const bFoot = ['Total backload', '', '', '', '', '', rcRound(rcVol(T.backload_m3), 2), rcRound(T.backload_cost, dec), ''];
+  const dFoot = ['Total delivered', '', '', '', '', '', rcRound(rcVol(T.delivered_m3), rcVolDec()), rcRound(T.delivered_cost, dec), ''];
+  const bFoot = ['Total backload', '', '', '', '', '', rcRound(rcVol(T.backload_m3), rcVolDec()), rcRound(T.backload_cost, dec), ''];
   body.innerHTML = `<h2 class="recap-title">Monthly oil based mud tracking sheet · ${esc(rcMonthName(d.from, d.to))}</h2>${rcHeader(head)}
     <div class="pump-kpis recap-kpis"><div class="kpi"><div class="k">Delivered</div><div class="v">${esc(dv(T.delivered_m3, 'volume', 1) || '0')} ${esc(vu)}</div><div class="s">${esc(rcMoney(T.delivered_cost, cur))} ${esc(cur)}</div></div>
       <div class="kpi"><div class="k">Backload</div><div class="v">${esc(dv(T.backload_m3, 'volume', 1) || '0')} ${esc(vu)}</div><div class="s">${esc(rcMoney(T.backload_cost, cur))} ${esc(cur)}</div></div>
@@ -192,8 +196,8 @@ function fluidRecap(body, d) {
       <li>Mud weight from the fluid master; unit rate = the unit price of the line ÷ its price unit; cost = volume × unit rate. The backload value is shown here; the daily cost is not credited with it.</li>
       <li>Delivery and backload notes are the reference (ticket) typed on the line.</li>
     </ul>`;
-  const money = dec === 3 ? '#,##0.000' : '#,##0.00';
-  const fmt = ['@', '@', '@', '@', '0.00', money, '#,##0.00', money, '@'];
+  const money = xlFmt(dec);
+  const fmt = ['@', '@', '@', '@', '0.00', money, xlFmt(rcVolDec()), money, '@'];
   return {
     file: `recap-fluids-${d.from}`, sheet: 'Monthly OBM tracking', title: `MONTHLY OIL BASED MUD TRACKING SHEET · ${rcMonthName(d.from, d.to).toUpperCase()}`, header: head.map(([k, v]) => [k, v ?? '']),
     tables: [{ title: `OBM DELIVERED (${vu.toUpperCase()})`, columns: cols('Delivery note'), rows: dRows, foot: dFoot, fmt }, { title: `OBM BACKLOAD (${vu.toUpperCase()})`, columns: cols('Backload note'), rows: bRows, foot: bFoot, fmt }],

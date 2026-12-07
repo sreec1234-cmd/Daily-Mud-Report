@@ -1134,7 +1134,7 @@ function inventoryTab(body, iv, cb) {
   const groups = [...new Set(cat.map((p) => p.category || 'Other'))];
   const stockOf = (id) => { const x = c.stock.find((q) => q.product_id === Number(id)); return x ? x.closing : (prod(id) || {}).opening || 0; };
   const fq = (v) => (v === null || v === undefined ? '' : (+Number(v).toFixed(3)).toLocaleString('en-US', { maximumFractionDigits: 3 }));
-  const money = (v) => (v === null || v === undefined ? '' : Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  const money = (v) => (v === null || v === undefined ? '' : fmtCost(v));
   const prodSel = (i, cur) => `<select data-ik="product_id" data-ix="${i}" ${ro ? 'disabled' : ''}><option value="">Choose a product…</option>${groups.map((g) => `<optgroup label="${esc(g)}">${cat.filter((p) => (p.category || 'Other') === g).map((p) => `<option value="${p.product_id}" ${Number(cur) === p.product_id ? 'selected' : ''}>${esc(p.name)} (${esc(p.unit || 'unit')}) · ${esc(p.code)}</option>`).join('')}</optgroup>`).join('')}</select>`;
   const SUB_LABEL = { Damaged: 'Damaged (stock down)', Returned: 'Returned to stock (stock up)', Correction: 'Correction (+ or −)' };
   const subSel = (i, t) => `<select data-ik="sub_type" data-ix="${i}" ${ro ? 'disabled' : ''}><option value=""></option>${T[t.tx_type].subs.map((x) => `<option value="${esc(x)}" ${t.sub_type === x ? 'selected' : ''}>${esc(SUB_LABEL[x] || x)}</option>`).join('')}</select>`;
@@ -1638,7 +1638,7 @@ function inventoryRefresh(body, iv, c) {
   if (!$('#ivKpis', body)) return;
   mixRefresh(body, iv, c);
   const fq = (v) => (v === null || v === undefined ? '' : (+Number(v).toFixed(3)).toLocaleString('en-US', { maximumFractionDigits: 3 }));
-  const money = (v) => (v === null || v === undefined ? '–' : Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  const money = (v) => (v === null || v === undefined ? '–' : fmtCost(v));
   const t = c.totals;
   c.rows.forEach((r, i) => {
     const v = $(`[data-iv="${i}"]`, body); if (v) { v.textContent = r.volume_m3 === null ? (r.reason ? '–' : '') : dv(r.volume_m3, 'volume', 2); v.title = r.reason || ''; v.classList.toggle('warn', !!r.reason); }
@@ -1701,7 +1701,7 @@ const cpTx = (t) => ({ ...t, ...(Array.isArray(t.dist) ? { dist: t.dist.map((d) 
 const FL_CONC_UNITS = { 'kg/m3': ['kg/m³', 1], 'lb/bbl': ['lb/bbl', 2.853010174] };
 // The big button that opens the Active inventory (13.0 and 14.0).
 const invButton = () => '<button class="btn inv-big" data-goinv type="button" title="Products and fluids on location: Active system and Reserve pits"><span class="inv-ic" aria-hidden="true">▤</span><span class="inv-tx"><b>View active inventory</b><small>Active system · Reserve pits · Products</small></span></button>';
-const flMoney = (v) => (v === null || v === undefined ? '' : Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+const flMoney = (v) => (v === null || v === undefined ? '' : fmtCost(v));
 // 14.0: the lines that come from the mixes of 13.0 (water and base fluid into each tank, the hole share from its pit).
 // They are changed under 13.0 → Mixing.
 function mixNotice(fl, pits) {

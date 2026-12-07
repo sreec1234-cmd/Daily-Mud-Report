@@ -66,7 +66,7 @@ const methods = {
     const pid = wellId ? this._scalar('SELECT unit_profile_id FROM wells WHERE id = ?', [wellId]) : null;
     const id = pid || this._scalar("SELECT id FROM unit_profiles WHERE kind = 'oilfield'");
     const p = this._get('SELECT id, name, kind FROM unit_profiles WHERE id = ?', [id]);
-    return { profile: p, units: this._profileItems(id) };
+    return { profile: p, units: this._profileItems(id), decimals: this._wellDecimals ? this._wellDecimals(wellId) : null };
   },
 
   // ---------- currency ----------

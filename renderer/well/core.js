@@ -13,11 +13,17 @@ const can = (perm) => {
 };
 
 // ---------- units ----------
-async function loadUnits(wellId = S1.wellId) { S1.units = (await call('wellUnits', wellId || null)).units; return S1.units; }
+async function loadUnits(wellId = S1.wellId) { const r = await call('wellUnits', wellId || null); S1.units = r.units; S1.decimals = r.decimals || null; return S1.units; }
 const uu = (q) => (S1.units && S1.units[q]) || Units.QUANTITIES[q].canonical;
 const ul = (q) => Units.label(uu(q));
 const r6 = (v) => Math.round(v * 1e6) / 1e6;
-const dv = (v, q, d) => (blank(v) ? '' : q ? Units.format(v, q, uu(q), d) : Number(v).toLocaleString('en-US', { maximumFractionDigits: d ?? 2 }));
+// Decimals chosen for the well (Well configuration → Decimal): 'cost' and 'volume'; null = the usual decimals.
+const decOf = (k) => { const d = S1.decimals ? S1.decimals[k] : null; return Number.isInteger(d) ? d : null; };
+const fixedNum = (x, d) => { const s = Number(x).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }); return /^-0(\.0+)?$/.test(s) ? s.slice(1) : s; };
+// A cost, price or value: the well's cost decimals, else def (2, or 3 for KWD, BHD, OMR...).
+const fmtCost = (v, def = 2) => (blank(v) || Number.isNaN(Number(v)) ? '' : fixedNum(v, decOf('cost') ?? def));
+// A volume with the well's volume decimals (always that many); other quantities as their unit.
+const dv = (v, q, d) => (blank(v) ? '' : q === 'volume' && decOf('volume') !== null ? fixedNum(Units.fromCanonical(v, q, uu(q)), decOf('volume')) : q ? Units.format(v, q, uu(q), d) : Number(v).toLocaleString('en-US', { maximumFractionDigits: d ?? 2 }));
 const dn = (v, q) => (blank(v) ? '' : q ? r6(Units.fromCanonical(v, q, uu(q))) : v);
 const cv = (v, q) => (blank(v) ? null : q ? Units.toCanonical(Number(v), q, uu(q)) : Number(v));
 const uh = (label, q) => (q ? `${esc(label)} <span class="u">(${esc(ul(q))})</span>` : esc(label));

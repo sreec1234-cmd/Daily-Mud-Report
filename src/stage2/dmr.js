@@ -157,7 +157,8 @@ const methods = {
     const fx = this._all("SELECT * FROM report_fluid_tx WHERE report_id = ? AND tx_type IN ('receipt','transfer_out') ORDER BY seq", [report.id]);
     for (const t of fx) {
       const what = t.fluid_label || t.sub_type || 'fluid';
-      lines.push(t.tx_type === 'receipt' ? `- Received ${f(bbl(t.volume_m3), 2)} bbl ${what}` : `- Sent out ${f(bbl(t.volume_m3), 2)} bbl ${what} (${t.sub_type || 'transfer out'})`);
+      const dv = (this._wellDecimals ? this._wellDecimals(report.well_id).volume : null) ?? 2;
+      lines.push(t.tx_type === 'receipt' ? `- Received ${f(bbl(t.volume_m3), dv)} bbl ${what}` : `- Sent out ${f(bbl(t.volume_m3), dv)} bbl ${what} (${t.sub_type || 'transfer out'})`);
     }
     return { comments, treatment: lines.join('\n') };
   },
@@ -290,6 +291,10 @@ const methods = {
     const hdr = this._recapHeader(report.well_id, { report });
     const dmr = this.getDmr(reportId);
     const cur = this._recapCurrency(report.well_id) || '';
+    // Decimals chosen for the well (Well configuration → Decimal): costs and volumes; else 2.
+    const DEC = this._wellDecimals ? this._wellDecimals(report.well_id) : {};
+    const DC = DEC.cost ?? 2; const DV = DEC.volume ?? 2;
+    const fc = (v) => f(v, DC);
     const D = {}; const I = {};
     const s2 = s2r.s2 || {};
 
@@ -338,14 +343,14 @@ const methods = {
     const wellReports = this._dmrReportsTo(report, false);
     const ci = this._dmrVolumeCum(secReports, vol, reportId);
     const cw = this._dmrVolumeCum(wellReports, vol, reportId);
-    const b = (v) => f(bbl(v), 2);
+    const b = (v) => f(bbl(v), DV);
     const BAL = [[25, 'received'], [26, 'product'], [27, 'weight'], [28, 'base'], [29, 'water'], [30, 'whole'], [31, 'additions'], [32, 'to_reserve'], [33, 'returned'], [34, 'out']];
     D.M24 = b(vol.start);
     for (const [n, k] of BAL) { D[`M${n}`] = b(vol[k]); D[`P${n}`] = b(ci[k]); }
     for (const n of [24, 25, 26, 27, 28, 29, 30, 31, 32]) { D[`AB${n}`] = b(vol.loss_rows[n]); D[`AF${n}`] = b(ci.loss_rows[n]); }
     D.AB33 = b(vol.losses); D.AF33 = b(ci.losses); D.AB34 = b(vol.final);
     const bal = vol.start + vol.additions - vol.out - vol.losses - vol.final;
-    if (Math.abs(bal) > 0.001) warnings.push(`Active volume balance is out by ${f(bbl(bal), 2)} bbl.`);
+    if (Math.abs(bal) > 0.001) warnings.push(`Active volume balance is out by ${f(bbl(bal), DV)} bbl.`);
 
     // Volume summary.
     const hole = vol.check.hole || {}; const tot = vol.check.totals || {};
@@ -473,7 +478,7 @@ const methods = {
     if (pu.length > 15) warnings.push(`${pu.length} products were used; the DMR lists 15 (all are on the inventory page).`);
     pu.slice(0, 15).forEach((p, i) => {
       const n = 37 + i;
-      D[`AJ${n}`] = p.name; D[`AT${n}`] = p.size; D[`AY${n}`] = f(p.used, 2); D[`BC${n}`] = f(p.cum, 2); D[`BH${n}`] = f(p.price, 2); D[`BN${n}`] = f(p.cost, 2);
+      D[`AJ${n}`] = p.name; D[`AT${n}`] = p.size; D[`AY${n}`] = f(p.used, 2); D[`BC${n}`] = f(p.cum, 2); D[`BH${n}`] = fc(p.price); D[`BN${n}`] = fc(p.cost);
     });
     const unpriced = pu.filter((p) => p.price === null).length;
     if (unpriced) warnings.push(`${unpriced} product line(s) have no price: their cost is left out.`);
@@ -564,7 +569,7 @@ const methods = {
     const secSvc = sum(secReports.map((r) => costOf(lines(r.id, 'services'))));
     const cumSvc = sum(wellReports.map((r) => costOf(lines(r.id, 'services'))));
     void secSvc;
-    const costs = [cur, f(dayProd, 2), f(secProd, 2), f(dayEng, 2), f(secEng, 2), f(cumProd, 2), f(cumEng, 2), f(dayProd + dayEng + daySvc, 2), f(cumProd + cumEng + cumSvc, 2)];
+    const costs = [cur, fc(dayProd), fc(secProd), fc(dayEng), fc(secEng), fc(cumProd), fc(cumEng), fc(dayProd + dayEng + daySvc), fc(cumProd + cumEng + cumSvc)];
     costs.forEach((v, i) => { D[`P${107 + i}`] = v; I[`G${93 + i}`] = v; });
     if (daySvc || cumSvc) warnings.push('Services are added to the total daily and total well cost.');
     const cl = `(${cur || '$'})`;
@@ -594,9 +599,9 @@ const methods = {
       const used = num(s.consumption) || 0;
       const k = conc.get(p.product_id) || {};
       Object.assign(I, {
-        [`A${n}`]: p.name, [`F${n}`]: size(p), [`I${n}`]: f(p.price, 2), [`K${n}`]: f(s.opening ?? p.opening, 2), [`M${n}`]: f(s.receipt || 0, 2), [`O${n}`]: f(cumRec.get(p.product_id) || 0, 2),
+        [`A${n}`]: p.name, [`F${n}`]: size(p), [`I${n}`]: fc(p.price), [`K${n}`]: f(s.opening ?? p.opening, 2), [`M${n}`]: f(s.receipt || 0, 2), [`O${n}`]: f(cumRec.get(p.product_id) || 0, 2),
         [`Q${n}`]: f((s.transfer_out || 0), 2), [`S${n}`]: f(cumRet.get(p.product_id) || 0, 2), [`U${n}`]: f(used, 2), [`W${n}`]: f(cumUsed.get(p.product_id) || 0, 2),
-        [`Y${n}`]: f(s.closing ?? p.opening, 2), [`AA${n}`]: f(num(s.cost) ?? (num(p.price) !== null ? used * p.price : null), 2),
+        [`Y${n}`]: f(s.closing ?? p.opening, 2), [`AA${n}`]: fc(num(s.cost) ?? (num(p.price) !== null ? used * p.price : null)),
         [`AC${n}`]: f(lbbbl(k.retained_open_kgm3), 2), [`AE${n}`]: f(lbbbl(k.retained_kgm3), 2),
       });
     });
@@ -605,8 +610,8 @@ const methods = {
     for (const [n, k] of [[67, 'to_reserve'], [68, 'returned'], [71, 'surface'], [72, 'subsurface'], [73, 'losses']]) { I[`X${n}`] = b(vol[k]); I[`AA${n}`] = b(ci[k]); I[`AD${n}`] = b(cw[k]); }
     // Services and engineering lines with the quantity to date.
     const cumQty = (k, desc) => sum(wellReports.flatMap((r) => lines(r.id, k).filter((l) => l.description === desc).map((l) => l.qty)));
-    dmr.services.slice(0, 9).forEach((l, i) => { const n = 76 + i; Object.assign(I, { [`A${n}`]: l.description, [`G${n}`]: f(l.qty, 2), [`I${n}`]: f(cumQty('services', l.description), 2), [`K${n}`]: f(lineCost(l), 2) }); });
-    dmr.engineering.slice(0, 5).forEach((l, i) => { const n = 87 + i; Object.assign(I, { [`A${n}`]: l.description, [`G${n}`]: f(l.qty, 2), [`I${n}`]: f(cumQty('engineering', l.description), 2), [`K${n}`]: f(lineCost(l), 2) }); });
+    dmr.services.slice(0, 9).forEach((l, i) => { const n = 76 + i; Object.assign(I, { [`A${n}`]: l.description, [`G${n}`]: f(l.qty, 2), [`I${n}`]: f(cumQty('services', l.description), 2), [`K${n}`]: fc(lineCost(l)) }); });
+    dmr.engineering.slice(0, 5).forEach((l, i) => { const n = 87 + i; Object.assign(I, { [`A${n}`]: l.description, [`G${n}`]: f(l.qty, 2), [`I${n}`]: f(cumQty('engineering', l.description), 2), [`K${n}`]: fc(lineCost(l)) }); });
     // Pits.
     const mwOf = (l) => {
       const ck = (mud.checks || []).find((c) => c.source && String(c.source).toLowerCase().includes(String(l.name).toLowerCase()));
