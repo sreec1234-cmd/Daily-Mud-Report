@@ -10,7 +10,9 @@
 //     PV = θ600 − θ300, YP = θ300 − PV; retort solids; whole-mud alkalinity and excess lime = 1.295 × POM (lb/bbl);
 //     chlorides to salt (CaCl2 = 1.565 × Cl⁻, NaCl = 1.648 × Cl⁻, by molar mass); salt %wt of the water phase;
 //     brine density polynomials (CaCl2: 0.99707 + 0.007923 W + 0.00004964 W², NaCl: 0.99707 + 0.006504 W + 0.00004395 W²);
-//     brine volume = water / (ρbrine × (1 − W/100)); corrected solids = 100 − oil − brine;
+//     brine SG = brine density / fresh water density at the same temperature (the polynomial at W = 0), so fresh
+//     water is SG 1.00; brine volume = water / (SG brine × (1 − W/100)); corrected solids = 100 − oil − brine;
+//     the mud SG for the solids balance is the mud weight over 8.33 ppg (fresh water, as the API worksheet and MUDPRO);
 //     average solids SG and the low / high gravity split by a material balance.
 //   API RP 13D: LSRYP = 2θ3 − θ6; power law n and K for pipe (600/300) and annulus (100/3);
 //     Herschel-Bulkley τy = 2θ3 − θ6, n = 3.32 log((θ600 − τy)/(θ300 − τy)), K = (θ300 − τy)/511ⁿ.
@@ -23,6 +25,7 @@
   const LB100FT2 = 0.4788026; // Pa per lb/100ft² (dial readings are taken as lb/100ft², API RP 13D)
   const PPB = 2.853010174; // kg/m3 per lb/bbl
   const RPM_TO_RATE = 1.7023; // s⁻¹ per rpm, Fann 35 R1-B1
+  const WATER_KGM3 = 8.33 * 119.826427; // fresh water, 8.33 ppg: the mud SG of the solids balance
 
   const FLUIDS = {
     OBM: { label: 'Oil based mud (OBM)', base: 'Oil', ratio: 'O/W' },
@@ -172,10 +175,13 @@
       if (r.salt_wt < 0 || r.salt_wt >= 100) { errors.push('Salt %wt must be 0 to less than 100.'); r.salt_wt = null; }
       else if (r.salt_wt > S.sat) warnings.push(`${S.short} at ${round(r.salt_wt, 1)} %wt is above saturation (about ${S.sat} %wt): other salts in the water, or a titration error?`);
     }
-    if (S.poly && r.salt_wt !== null) r.brine_sg = brineSg(salt, r.salt_wt);
+    // Brine density (g/cm³) from the polynomial; its SG relative to fresh water at the same temperature.
+    const rho = S.poly && r.salt_wt !== null ? brineSg(salt, r.salt_wt) : null;
+    if (rho !== null) r.brine_sg = rho / S.poly[0];
     if (r.salt_wt !== null) {
       r.wps_ppm = 1e4 * r.salt_wt;
-      if (r.brine_sg !== null) r.wps_mgl = 1e4 * r.salt_wt * r.brine_sg;
+      if (rho !== null) r.wps_mgl = 1e4 * r.salt_wt * rho;
+      else if (r.brine_sg !== null) r.wps_mgl = 1e4 * r.salt_wt * r.brine_sg;
     }
     if (water !== null && water === 0 && fluid !== 'WBM') r.brine_vol = 0;
     else if (water !== null && r.brine_sg !== null && r.salt_wt !== null) r.brine_vol = 100 * water / (r.brine_sg * (100 - r.salt_wt));
@@ -192,7 +198,7 @@
       r.lgs_vol = r.corrected_solids; r.hgs_vol = 0; r.lgs_kgm3 = 10 * lgsSg * r.lgs_vol; r.hgs_kgm3 = 0;
     }
     if (mw !== null && r.corrected_solids !== null && r.corrected_solids > 0.05 && oilMass !== null && r.brine_sg !== null) {
-      r.solids_sg = (100 * mw / 1000 - oilMass - r.brine_sg * r.brine_vol) / r.corrected_solids;
+      r.solids_sg = (100 * mw / WATER_KGM3 - oilMass - r.brine_sg * r.brine_vol) / r.corrected_solids;
       if (unweighted) {
         if (lgsSg !== null && r.solids_sg > lgsSg + 0.3) warnings.push(`Average solids SG ${round(r.solids_sg, 2)} is well above the LGS SG ${lgsSg} for a non-weighted mud: check the mud weight and retort, or set the mud as weighted.`);
       } else if (lgsSg !== null && hgsSg !== null && hgsSg > lgsSg) {

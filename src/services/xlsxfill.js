@@ -139,6 +139,19 @@ class Sheet {
     void col;
   }
 
+  // Rich text: runs [{ text, b, i, u, font, size, color }] over the cell's own font (base: { name, sz, color }).
+  setRich(ref, runs, base = {}) {
+    const plainText = (runs || []).map((r) => r.text).join('');
+    this.set(ref, plainText);
+    if (!plainText) return;
+    const c = this.cell(ref);
+    const rPr = (r) => {
+      const name = r.font || base.name; const sz = r.size || base.sz; const col = r.color ? `FF${r.color}` : base.color;
+      return `<rPr>${name ? `<rFont val="${xmlEsc(name)}"/>` : ''}${r.b || base.b ? '<b/>' : ''}${r.i || base.i ? '<i/>' : ''}${col ? `<color rgb="${col}"/>` : ''}${sz ? `<sz val="${sz}"/>` : ''}${r.u ? '<u/>' : ''}</rPr>`;
+    };
+    c.body = `<is>${runs.filter((r) => r.text).map((r) => `<r>${rPr(r)}<t xml:space="preserve">${xmlEsc(r.text)}</t></r>`).join('')}</is>`;
+  }
+
   // Give a cell another style index (the cell must exist).
   setStyle(ref, s) {
     const c = this.cell(ref);
@@ -214,6 +227,21 @@ class Workbook {
     });
     this._variants.set(key, out);
     return out;
+  }
+
+  // The font of cell style s: { name, sz, color ('AARRGGBB' or null), b, i }.
+  fontOf(s) {
+    const e = this.entries.find((x) => x.name === 'xl/styles.xml');
+    if (!e) return {};
+    const x = e.data.toString('utf8');
+    const fonts = ((/<fonts\b[^>]*>([\s\S]*?)<\/fonts>/.exec(x) || [])[1] || '').match(/<font\b[^>]*\/>|<font\b[^>]*>[\s\S]*?<\/font>/g) || [];
+    const xfs = ((/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(x) || [])[1] || '').match(/<xf\b[^>]*\/>|<xf\b[^>]*>[\s\S]*?<\/xf>/g) || [];
+    const xf = xfs[Number(s) || 0] || '';
+    const font = fonts[Number((xf.match(/\bfontId="(\d+)"/) || [])[1] || 0)] || '';
+    return {
+      name: (font.match(/<name val="([^"]*)"/) || [])[1] || null, sz: Number((font.match(/<sz val="([\d.]+)"/) || [])[1]) || null,
+      color: (font.match(/<color rgb="([0-9A-Fa-f]{8})"/) || [])[1] || null, b: /<b\/>/.test(font), i: /<i\/>/.test(font),
+    };
   }
 
   // Replace a part's text (for example the workbook XML) through a function.

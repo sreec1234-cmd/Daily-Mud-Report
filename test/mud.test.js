@@ -26,7 +26,8 @@ test('OBM with CaCl2: salt %wt, brine, corrected solids, O/W, lime and the solid
   const w = 100 * cacl2 / (cacl2 + 1e4 * 14);
   near(calc.salt_mgl, cacl2, 1e-9);
   near(calc.salt_wt, w, 1e-9);
-  const rb = 0.99707 + 0.007923 * w + 0.00004964 * w * w;
+  const rho = 0.99707 + 0.007923 * w + 0.00004964 * w * w; // g/cm³
+  const rb = rho / 0.99707; // SG: fresh water = 1
   near(calc.brine_sg, rb, 1e-12);
   const vb = 100 * 14 / (rb * (100 - w));
   near(calc.brine_vol, vb, 1e-9);
@@ -34,9 +35,9 @@ test('OBM with CaCl2: salt %wt, brine, corrected solids, O/W, lime and the solid
   near(calc.total_solids, 20, 1e-12);
   assert.equal(calc.ratio, '83/17'); // 66/80 = 82.5 %
   near(calc.wps_ppm, 1e4 * w, 1e-6);
-  near(calc.wps_mgl, 1e4 * w * rb, 1e-6);
+  near(calc.wps_mgl, 1e4 * w * rho, 1e-6);
   near(calc.lime, 1.295 * 2.5 * M.PPB, 1e-9);
-  const sgMud = 12 * PPG / 1000;
+  const sgMud = 12 / 8.33; // mud SG over fresh water, 8.33 ppg
   const ss = (100 * sgMud - 66 * 0.81 - rb * vb) / (100 - 66 - vb);
   near(calc.solids_sg, ss, 1e-9);
   const hgs = (ss - 2.6) / (4.2 - 2.6) * (100 - 66 - vb);
@@ -71,7 +72,7 @@ test('NaCl uses its own chloride factor and brine table; SBM reads S/W', () => {
   const { calc } = M.calcCheck({ oil: 70, water: 15, cl: 20000 }, opts);
   const nacl = 1.648 * 20000; const w = 100 * nacl / (nacl + 1e4 * 15);
   near(calc.salt_wt, w, 1e-9);
-  near(calc.brine_sg, 0.99707 + 0.006504 * w + 0.00004395 * w * w, 1e-12);
+  near(calc.brine_sg, (0.99707 + 0.006504 * w + 0.00004395 * w * w) / 0.99707, 1e-12);
   assert.equal(calc.ratio, '82/18');
   // Above saturation is flagged.
   const sat = M.calcCheck({ oil: 70, water: 5, cl: 100000 }, opts);
@@ -187,7 +188,7 @@ test('checks of the old mud properties screen are read into 2.10 in canonical un
 
 test('database version 6 has the mud properties table and the SI units for it', async () => {
   const { db } = await setup();
-  assert.equal(db._scalar('PRAGMA user_version'), 26);
+  assert.equal(db._scalar('PRAGMA user_version'), 27);
   assert.equal(db._scalar("SELECT COUNT(*) FROM sqlite_master WHERE name = 'report_mud'"), 1);
   const si = db._profileItems(db._scalar("SELECT id FROM unit_profiles WHERE kind = 'si'"));
   assert.deepEqual([si.cake_thickness, si.consistency], ['mm', 'Pa.s^n']);

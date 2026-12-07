@@ -28,15 +28,15 @@ test('decimals of a well: saved, checked, sent with the units', async () => {
   assert.equal(db._scalar('SELECT decimals_json FROM wells WHERE id = ?', [wellId]), null);
 });
 
-test('GENERATE DMR shows costs and volumes with the decimals of the well', async () => {
+test('GENERATE DMR shows costs with the decimals of the well; volumes with 2 decimals as the MUDPRO format', async () => {
   const { db, wellId, r2 } = await buildDmrWell({ fluid: 'OBM' });
   db.saveDmr(r2, { ...db.getDmr(r2), engineering: [{ description: 'Mud Supervisor-1', qty: 1, rate: 300 }] });
   const before = open(db.generateDmr(r2).bytes);
   assert.equal(decs(before.D('M24')), 2); assert.equal(decs(before.D('P108')), 2);
   db.saveWellDecimals(wellId, { cost: 3, volume: 0 });
   const after = open(db.generateDmr(r2).bytes);
-  // Volumes (active volume balance, volume summary) with no decimals; costs with 3.
-  for (const r of ['M24', 'AB34', 'AU23', 'AU34']) { assert.equal(decs(after.D(r)), 0, r); assert.equal(Number(after.D(r)), Math.round(Number(before.D(r))), r); }
+  // Volumes (active volume balance, volume summary) keep 2 decimals; costs with 3.
+  for (const r of ['M24', 'AB34', 'AU23', 'AU34']) { assert.equal(decs(after.D(r)), 2, r); assert.equal(after.D(r), before.D(r), r); }
   for (const r of ['P108', 'P109', 'P114', 'P115', 'BN37']) assert.equal(decs(after.D(r)), 3, r);
   assert.equal(Number(after.D('P115')), Number(before.D('P115')));
 });

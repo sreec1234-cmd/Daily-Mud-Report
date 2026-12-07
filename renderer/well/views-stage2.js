@@ -390,7 +390,8 @@ async function mountReportSections(host, o) {
   let dirty = false;
   let hydCheck = { errors: [], warnings: [] }; // 16.0 Hydraulics
   // 17.0 User remarks and 18.0 Daily service charges (saved with saveDmr, used by GENERATE DMR).
-  const dm = { treatment: dm0.treatment || '', comments: dm0.comments || '', engineering: dm0.engineering.map((l) => ({ ...l })), services: dm0.services.map((l) => ({ ...l })),
+  const rtHtml = (h, t) => h || RichText.toHtml(RichText.fromText(t || ''));
+  const dm = { treatment: dm0.treatment || '', comments: dm0.comments || '', treatment_html: rtHtml(dm0.treatment_html, dm0.treatment), comments_html: rtHtml(dm0.comments_html, dm0.comments), engineering: dm0.engineering.map((l) => ({ ...l })), services: dm0.services.map((l) => ({ ...l })),
     suggest: dm0.suggest, currency: dm0.currency, carried: dm0.carried, sub: 'engineering', dirty: false };
   const dmLines = (k) => dm[k].filter((l) => String(l.description || '').trim() || (l.qty !== null && l.qty !== undefined) || (l.rate !== null && l.rate !== undefined));
   const dmCheck = () => {
@@ -903,7 +904,7 @@ async function mountReportSections(host, o) {
     hydCheck = { errors: hs.errors, warnings: [] };
     // 17.0 and 18.0, when changed.
     if (dm.dirty) {
-      await call('saveDmr', o.id, { treatment: dm.treatment, comments: dm.comments, engineering: dmLines('engineering'), services: dmLines('services') });
+      await call('saveDmr', o.id, { treatment_html: dm.treatment_html, comments_html: dm.comments_html, engineering: dmLines('engineering'), services: dmLines('services') });
       dm.dirty = false; dm.carried = false;
     }
     check = r; mudCheck = m; pumpCheck = p; solidsCheck = sv; invCheck = ivs; flCheck = fls; fl.check = fls; dirty = false; showCheck(); volOut();

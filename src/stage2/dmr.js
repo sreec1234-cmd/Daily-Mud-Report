@@ -11,7 +11,9 @@ const path = require('path');
 const { num, str } = require('../stage1/core');
 const { Workbook } = require('../services/xlsxfill');
 const { placePictures } = require('../services/xlsxlogo');
+const { sheetHtml } = require('../services/xlsxhtml');
 const MudCalc = require('../services/mudcalc');
+const RichText = require('../services/richtext');
 
 const V19_SQL = `
 CREATE TABLE report_dmr (
@@ -27,6 +29,10 @@ CREATE TABLE report_dmr (
   updated_by       TEXT
 );
 `;
+
+// Version 27: the 17.0 remarks with their formatting (font, size, colour…), as clean HTML; the plain text stays in
+// treatment / comments.
+const V27_SQL = 'ALTER TABLE report_dmr ADD COLUMN treatment_html TEXT; ALTER TABLE report_dmr ADD COLUMN comments_html TEXT;';
 
 // ---------- units and text ----------
 const FT = 0.3048; const IN = 25.4; const BBL = 0.158987294928; const PPG = 119.826427; const LB100 = 0.4788026;
@@ -51,14 +57,23 @@ function f(v, dp = 2) {
 }
 const f0 = (v) => f(v, 0);
 const pair = (a, b, dpa = 1, dpb = dpa) => (num(a) === null && num(b) === null ? '' : `${f(a, dpa) || '-'}/${f(b, dpb) || '-'}`);
-// "min - max"; one value when they are equal; "≥ min" or "≤ max" when only one is given.
+// Plan range as MUDPRO prints it: "min - max" (also when equal), "- max" or "min -" when only one is given.
 const range = (lo, hi, dp) => {
   const a = num(lo); const z = num(hi);
   if (a === null && z === null) return '';
-  if (a === null) return `≤ ${f(z, dp)}`;
-  if (z === null) return `≥ ${f(a, dp)}`;
-  return Math.abs(a - z) < 1e-9 ? f(a, dp) : `${f(a, dp)} - ${f(z, dp)}`;
+  return `${f(a, dp)} - ${f(z, dp)}`.trim();
 };
+// A drilling parameter: the value, or "min - max" when both are given and differ.
+const param = (lo, hi, dp) => {
+  const a = num(lo); const z = num(hi);
+  if (a === null && z === null) return '';
+  if (a === null || z === null || Math.abs(a - z) < 1e-9) return f(a ?? z, dp);
+  return `${f(a, dp)} - ${f(z, dp)}`;
+};
+// Pack size as MUDPRO writes it: "25.00 KG", "1.00 TON", "55.00 GAL", "12.00 Hrs".
+const UNIT_TXT = { t: 'TON', tonne: 'TON', ton: 'TON', mt: 'TON', kg: 'KG', lb: 'LB', lbs: 'LB', gal: 'GAL', bbl: 'BBL', l: 'L', m3: 'M3', sx: 'SX', h: 'Hrs', hr: 'Hrs', hrs: 'Hrs', hour: 'Hrs', hours: 'Hrs', day: 'Days', days: 'Days', ea: 'EA', each: 'EA' };
+const unitTxt = (u) => { const k = String(u || '').trim(); return UNIT_TXT[k.toLowerCase()] || k.toUpperCase(); };
+const byName = (a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base', numeric: true });
 function mdy(iso) {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
   return m ? `${Number(m[2])}/${Number(m[3])}/${m[1]}` : '';
@@ -125,6 +140,7 @@ const methods = {
       fluid_type: fluidType, format: formatFor(fluidType), saved: !!saved, carried: !saved && !!prev,
       project_id: saved ? saved.project_id : (prev && prev.project_id) || (well && well.contract_ref) || null,
       treatment: saved ? saved.treatment : null, comments: saved ? saved.comments : null,
+      treatment_html: saved ? saved.treatment_html || null : null, comments_html: saved ? saved.comments_html || null : null,
       pump_pressure_kpa: saved ? saved.pump_pressure_kpa : null, bhct_c: saved ? saved.bhct_c : null,
       engineering: saved ? saved.engineering : prev ? prev.engineering.map((l) => ({ ...l })) : [],
       services: saved ? saved.services : prev ? prev.services.map((l) => ({ ...l, qty: null })) : [],
@@ -170,7 +186,18 @@ const methods = {
     if (!report) throw new Error('Report not found.');
     const cur = this.getDmr(reportId);
     const d = {};
-    for (const k of ['project_id', 'treatment', 'comments', 'pump_pressure_kpa', 'bhct_c', 'engineering', 'services']) d[k] = d0 && Object.prototype.hasOwnProperty.call(d0, k) ? d0[k] : cur[k];
+    for (const k of ['project_id', 'treatment', 'comments', 'treatment_html', 'comments_html', 'pump_pressure_kpa', 'bhct_c', 'engineering', 'services']) d[k] = d0 && Object.prototype.hasOwnProperty.call(d0, k) ? d0[k] : cur[k];
+    // Formatted remarks: kept as clean HTML (only the formatting the editor offers) and as plain text. HTML given (a
+    // string) wins; plain text given without its HTML drops the formatting.
+    for (const k of ['treatment', 'comments']) {
+      const hk = `${k}_html`;
+      const given = d0 && typeof d0[hk] === 'string';
+      if (given) {
+        const runs = RichText.parse(d[hk]);
+        d[k] = runs.length ? RichText.plain(runs) : null;
+        d[hk] = runs.length && !RichText.isPlain(runs) ? RichText.toHtml(runs) : null;
+      } else if (d0 && Object.prototype.hasOwnProperty.call(d0, k)) d[hk] = null;
+    }
     const pp = num(d.pump_pressure_kpa); const bhct = num(d.bhct_c);
     if (pp !== null && pp < 0) throw new Error('Pump pressure cannot be negative.');
     if (bhct !== null && (bhct < -50 || bhct > 400)) throw new Error('BHCT looks wrong (must be -50 to 400 °C).');
@@ -182,12 +209,13 @@ const methods = {
     if (eng.length > 5) throw new Error('At most 5 engineering lines (the format has 5 rows).');
     if (svc.length > 9) throw new Error('At most 9 services lines (the format has 9 rows).');
     return this._tx(() => {
-      this._run(`INSERT INTO report_dmr(report_id, project_id, treatment, comments, pump_pressure_kpa, bhct_c, engineering_json, services_json, updated_at, updated_by)
-        VALUES (?,?,?,?,?,?,?,?, datetime('now','localtime'), ?)
+      this._run(`INSERT INTO report_dmr(report_id, project_id, treatment, comments, treatment_html, comments_html, pump_pressure_kpa, bhct_c, engineering_json, services_json, updated_at, updated_by)
+        VALUES (?,?,?,?,?,?,?,?,?,?, datetime('now','localtime'), ?)
         ON CONFLICT(report_id) DO UPDATE SET project_id = excluded.project_id, treatment = excluded.treatment, comments = excluded.comments,
+          treatment_html = excluded.treatment_html, comments_html = excluded.comments_html,
           pump_pressure_kpa = excluded.pump_pressure_kpa, bhct_c = excluded.bhct_c, engineering_json = excluded.engineering_json,
           services_json = excluded.services_json, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-      [reportId, str(d.project_id), str(d.treatment), str(d.comments), pp, bhct, JSON.stringify(eng), JSON.stringify(svc), this._user()]);
+      [reportId, str(d.project_id), str(d.treatment), str(d.comments), str(d.treatment_html), str(d.comments_html), pp, bhct, JSON.stringify(eng), JSON.stringify(svc), this._user()]);
       this._audit({ well_id: report.well_id, module: 'dmr', action: 'save-dmr', entity: 'reports', entity_id: reportId, details: { engineering: eng.length, services: svc.length } });
       return { saved: true };
     });
@@ -200,6 +228,8 @@ const methods = {
     const c = fl.check || {};
     const locs = c.locations || [];
     const sys = new Map(locs.map((l) => [String(l.key), l.system === 'hole' ? 'active' : l.system]));
+    // Losses from the Active / Reserve system are counted on the tanks they are taken from.
+    const isSys = (t) => t.tx_type === 'loss' && /^sys:/.test(String(t.from_loc || ''));
     const before = new Map(locs.map((l) => [String(l.key), l.kind === 'hole' ? 'active' : (l.system_before || l.system)]));
     const isA = (k) => sys.get(String(k)) === 'active';
     const act = locs.filter((l) => isA(l.key));
@@ -207,7 +237,7 @@ const methods = {
     const S = (ls, k) => sum(ls.map((l) => l[k]));
     const start = sum(locs.filter((l) => before.get(String(l.key)) === 'active').map((l) => l.opening_m3));
     const final = S(act, 'closing_m3');
-    const tx = fl.tx || [];
+    const tx = [...(fl.tx || []).filter((t) => !isSys(t)), ...(c.sys_tx || [])];
     // Moves between the active system and the rest (reserve pits, other locations).
     let fromRes = 0; let toRes = 0;
     for (const t of tx) {
@@ -234,6 +264,23 @@ const methods = {
     lossRows[32] = sum(Object.entries(losses).filter(([k]) => !LOSS_ROWS.some(([, ts]) => ts.includes(k))).map(([, v]) => v));
     lossTotal += lossRows[32];
     const add = { product: S(act, 'product'), weight: S(act, 'weight'), base: S(act, 'base_fluid'), water: S(act, 'water'), whole: S(act, 'whole_mud') + S(act, 'built') };
+    // Mixing (13.0) is done in the active system, as MUDPRO books it: what a mix of the Active system puts into a
+    // reserve tank is built in the active system and transferred to the reserve.
+    const viaActive = new Map();
+    for (const m of fl.mixes || []) {
+      if (m.system === 'reserve') continue;
+      for (const t of m.transfers || []) { const k = String(t.to); if (t.to === null || t.to === undefined || isA(k)) continue; viaActive.set(k, (viaActive.get(k) || 0) + (num(t.volume_m3) || 0)); }
+    }
+    let mixedOut = 0;
+    for (const l of res) {
+      const v = viaActive.get(String(l.key)) || 0;
+      const builtL = ['water', 'product', 'weight', 'base_fluid', 'whole_mud', 'built'].reduce((a, k) => a + (num(l[k]) || 0), 0);
+      if (!(v > 0) || !(builtL > 0)) continue;
+      const q = Math.min(1, v / builtL);
+      add.product += q * (num(l.product) || 0); add.weight += q * (num(l.weight) || 0); add.base += q * (num(l.base_fluid) || 0);
+      add.water += q * (num(l.water) || 0); add.whole += q * ((num(l.whole_mud) || 0) + (num(l.built) || 0));
+      toRes += q * builtL; mixedOut += q * builtL;
+    }
     const additions = fromRes + add.product + add.weight + add.base + add.water + add.whole;
     const sent = S(act, 'sent_out');
     // Internal movements the lists above missed close the balance (none in a consistent report).
@@ -245,7 +292,7 @@ const methods = {
     return {
       start, final, received: fromRes, ...add, additions: fromRes + add.product + add.weight + add.base + add.water + add.whole,
       to_reserve: toRes, returned: sent, out: toRes + sent, loss_rows: lossRows, losses: lossTotal, subsurface, surface: lossTotal - subsurface,
-      built_active: built(act), built_reserve: built(res), lost_active: lossOf(act), lost_reserve: lossOf(res),
+      built_active: built(act) + mixedOut, built_reserve: built(res) - mixedOut, lost_active: lossOf(act), lost_reserve: lossOf(res),
       returned_active: sent, returned_reserve: S(res, 'sent_out'),
       fluids: fl, check: c,
     };
@@ -268,13 +315,15 @@ const methods = {
   // Volume of cuttings drilled per report (m3): hole size of the bit (else the open hole) × depth drilled.
   _dmrCuttings(reports) {
     let prevMd = null; const out = new Map();
-    const all = reports.length ? this._all(`SELECT r.id, s.md_m, b.size_mm, oh.hole_size_mm FROM reports r LEFT JOIN report_s2 s ON s.report_id = r.id
+    const all = reports.length ? this._all(`SELECT r.id, s.md_m, b.size_mm, oh.hole_size_mm, oh.start_md_m FROM reports r LEFT JOIN report_s2 s ON s.report_id = r.id
       LEFT JOIN report_bit b ON b.report_id = r.id LEFT JOIN report_openhole oh ON oh.report_id = r.id WHERE r.well_id = ? ORDER BY r.report_date, r.report_no`, [reports[0].well_id]) : [];
     for (const r of all) {
       const md = num(r.md_m);
       const d = num(r.size_mm) ?? num(r.hole_size_mm);
-      const drilled = md !== null && prevMd !== null ? Math.max(0, md - prevMd) : 0;
-      out.set(r.id, { drilled_m: md !== null && prevMd !== null ? md - prevMd : null, volume_m3: d !== null ? Math.PI / 4 * (d / 1000) ** 2 * drilled : 0 });
+      // The first report drills from the top of its open hole (else from surface).
+      const from = prevMd !== null ? prevMd : (num(r.start_md_m) ?? 0);
+      const drilled = md !== null ? Math.max(0, md - from) : 0;
+      out.set(r.id, { drilled_m: md !== null ? md - from : null, volume_m3: d !== null ? Math.PI / 4 * (d / 1000) ** 2 * drilled : 0 });
       if (md !== null) prevMd = md;
     }
     return out;
@@ -291,15 +340,20 @@ const methods = {
     const hdr = this._recapHeader(report.well_id, { report });
     const dmr = this.getDmr(reportId);
     const cur = this._recapCurrency(report.well_id) || '';
-    // Decimals chosen for the well (Well configuration → Decimal): costs and volumes; else 2.
+    // Costs with the decimals chosen for the well (Well configuration → Decimal), else 2; volumes in bbl with 2
+    // decimals, as the MUDPRO format prints them (the volume decimals of the well are for the screens).
     const DEC = this._wellDecimals ? this._wellDecimals(report.well_id) : {};
-    const DC = DEC.cost ?? 2; const DV = DEC.volume ?? 2;
+    const DC = DEC.cost ?? 2; const DV = 2;
     const fc = (v) => f(v, DC);
     const D = {}; const I = {};
     const s2 = s2r.s2 || {};
 
     // Header (both sheets).
-    const fluidName = hdr.fluid_system || mud.fluid_type || '';
+    // Fluid name: the mud system of the mud programme interval (MUDPRO "Spud Mud"), else the mud type mixed in 13.0.
+    const flu = this.getReportFluids(reportId);
+    const mixType = ((flu.mixes || []).find((m) => m.mud_type) || {}).mud_type || null;
+    const fluidName = (mud.spec && mud.spec.interval && mud.spec.interval.mud_system) || mixType || hdr.fluid_system || mud.fluid_type || '';
+    const checkName = mixType || fluidName;
     const head = {
       project: dmr.project_id, date: mdy(report.report_date), no: String(report.report_no ?? ''), well: hdr.well_name, rig: hdr.rig_name, field: hdr.field,
       location: hdr.location, operator: hdr.operator, contractor: hdr.contractor, formation: hdr.formation, md: f(ft(hdr.md_m), 1),
@@ -327,7 +381,7 @@ const methods = {
     // Casing and open hole.
     const cas = (s2r.casing || []).slice().sort((a, b) => (num(a.shoe_md_m) || 0) - (num(b.shoe_md_m) || 0));
     const csRows = cas.map((c) => [`${c.description || f(inch(c.od_mm), 3)} ${c.liner ? 'LNR' : 'CSG'}`, f(inch(c.od_mm), 3), f(ft(c.shoe_md_m), 1)]);
-    if (s2r.openhole && num(s2r.openhole.hole_size_mm) !== null) csRows.push(['Open Hole', f(inch(s2r.openhole.hole_size_mm), 3), f(ft(s2r.openhole.end_md_m ?? hdr.md_m), 1)]);
+    if (s2r.openhole && num(s2r.openhole.hole_size_mm) !== null) csRows.push([`${+inch(s2r.openhole.hole_size_mm).toFixed(3)}" Hole`, f(inch(s2r.openhole.hole_size_mm), 3), f(ft(s2r.openhole.end_md_m ?? hdr.md_m), 1)]);
     if (csRows.length > 8) warnings.push(`There are ${csRows.length} casing / open hole rows; the DMR shows 8.`);
     csRows.slice(-8).forEach((r, i) => { const n = 14 + i; D[`AJ${n}`] = r[0]; D[`AS${n}`] = r[1]; D[`AY${n}`] = r[2]; });
     // Bit.
@@ -387,7 +441,7 @@ const methods = {
     const rowsMud = (c, x, i) => {
       const fw = num(c.water) !== null ? c.water / 100 : null;
       const base = {
-        36: fluidName, 37: c.source || '', 38: c.time || '', 39: f(degF(c.flowline_temp), 1), 40: f(ft(c.depth), 1), 41: f(ppg(c.mw), 2), 42: f(c.fv, 1),
+        36: checkName, 37: c.source || '', 38: c.time || '', 39: f(degF(c.flowline_temp), 1), 40: f(ft(c.depth), 1), 41: f(ppg(c.mw), 2), 42: f(c.fv, 1),
         43: f(degF(c.rheo_temp), 1), 44: f(x.pv, 1), 45: f(lb100(x.yp), 1), 46: pair(c.r600, c.r300, 0), 47: pair(c.r200, c.r100, 0), 48: pair(c.r6, c.r3, 0),
         49: [c.gel10s, c.gel10m, c.gel30m].some((v) => num(v) !== null) ? [c.gel10s, c.gel10m, c.gel30m].map((v) => f(lb100(v), 1) || '-').join('/') : '',
       };
@@ -395,9 +449,9 @@ const methods = {
         const lime = num(c.pm) !== null && num(c.pf) !== null && fw !== null ? 0.26 * (c.pm - fw * c.pf) : null;
         return {
           ...base, 50: f(c.api_fl, 1), 51: f(cake32(c.api_cake), 1), 52: f(degF(c.hthp_temp), 1), 53: f(c.hthp_fl, 1), 54: f(cake32(c.hthp_cake), 1),
-          55: f(x.total_solids, 1), 56: f(c.oil, 1), 57: f(c.water, 1), 58: f(c.sand, 2), 59: f(lbbbl(c.mbt), 1), 60: f(c.ph, 2), 61: f(c.pm, 2), 62: f(c.pf, 2), 63: f(c.mf, 2),
+          55: f(x.total_solids, 1), 56: f(c.oil, 1), 57: f(c.water, 1), 58: f(c.sand, 2), 59: f(lbbbl(c.mbt), 2), 60: f(c.ph, 2), 61: f(c.pm, 2), 62: f(c.pf, 2), 63: f(c.mf, 2),
           64: f0(c.ca), 65: f0(c.cl), 66: f0(c.hardness), 67: f(lime, 2), 68: exv(ex.k, i, 0), 69: exv(ex.mu, i, 0), 70: f(x.corrected_solids, 1), 71: exv(ex.fine, i),
-          73: f(x.brine_sg, 3), 74: num(x.brine_vol) !== null && num(c.water) !== null ? f(x.brine_vol - c.water, 1) : '', 75: f(x.corrected_solids, 1),
+          73: f(x.brine_sg, 2), 74: num(x.brine_vol) !== null && num(c.water) !== null ? f(x.brine_vol - c.water, 1) : '', 75: f(x.corrected_solids, 1),
           76: f(x.lgs_vol, 1), 77: f(lbbbl(x.lgs_kgm3), 2), 78: f(x.hgs_vol, 1), 79: f(lbbbl(x.hgs_kgm3), 2), 80: f(x.solids_sg, 2),
         };
       }
@@ -428,7 +482,7 @@ const methods = {
       36: (mud.spec && mud.spec.interval && mud.spec.interval.mud_system) || fluidName, 41: L('mw', ppg, 2), 42: L('fv', id, 1), 44: L('pv', id, 1), 45: L('yp', lb100, 1),
       49: lim.gel10s || lim.gel10m ? `${L('gel10s', lb100, 1) || '-'}/${L('gel10m', lb100, 1) || '-'}` : '',
     };
-    if (W) Object.assign(plan, { 50: L('api_fl', id, 1), 53: L('hthp_fl', id, 1), 55: L('total_solids', id, 1), 59: L('mbt', lbbbl, 1), 60: L('ph', id, 2), 64: L('ca', id, 0), 65: L('cl', id, 0), 67: L('lime', lbbbl, 2), 76: L('lgs_vol', id, 1) });
+    if (W) Object.assign(plan, { 50: L('api_fl', id, 1), 53: L('hthp_fl', id, 1), 55: L('total_solids', id, 1), 59: L('mbt', lbbbl, 2), 60: L('ph', id, 2), 64: L('ca', id, 0), 65: L('cl', id, 0), 67: L('lime', lbbbl, 2), 76: L('lgs_vol', id, 1) });
     else {
       Object.assign(plan, { 51: L('hthp_fl', id, 2), 53: L('total_solids', id, 1), 58: L('lime', lbbbl, 2), 59: L('cl', id, 0), 64: L('wps_mgl', id, 0), 67: L('es', id, 0), 75: L('lgs_vol', id, 1), 80: f(mud.base_sg, 2), 81: f(mud.lgs_sg, 2) });
       if (lim.ratio) plan[56] = lim.ratio.text || (lim.ratio.min !== undefined ? `${f(lim.ratio.min, 0)}/${f(100 - lim.ratio.min, 0)} - ${f(lim.ratio.max, 0)}/${f(100 - lim.ratio.max, 0)}` : '');
@@ -442,7 +496,7 @@ const methods = {
     // Product usage: products used today, then whole mud received at a price.
     const inv = this.getReportInventory(reportId);
     const cat = new Map((inv.catalog || []).map((p) => [p.product_id, p]));
-    const size = (p) => (p && p.pack && num(p.pack.size) !== null ? `${f(p.pack.size, 2)} ${p.pack.unit}` : (p && (p.packaging || p.unit)) || '');
+    const size = (p) => (p && p.pack && num(p.pack.size) !== null ? `${f(p.pack.size, 2)} ${unitTxt(p.pack.unit)}` : (p && (p.packaging || p.unit)) || '');
     const usage = new Map();
     for (const t of inv.tx || []) {
       if (t.tx_type !== 'consumption') continue;
@@ -458,7 +512,7 @@ const methods = {
       const p = cat.get(u.product_id) || {};
       const cum = cumUsed.get(u.product_id) || 0;
       return { name: p.name || `Product ${u.product_id}`, size: size(p), used: u.qty, cum, price: u.price, cost: u.price !== null ? u.qty * u.price : null };
-    });
+    }).sort(byName);
     const fluidStock = new Map(((vol.check.stock) || []).map((s) => [s.id, s]));
     const recv = new Map();
     for (const t of vol.fluids.tx || []) {
@@ -484,6 +538,10 @@ const methods = {
     if (unpriced) warnings.push(`${unpriced} product line(s) have no price: their cost is left out.`);
 
     D.AJ53 = dmr.treatment || ''; D.AJ73 = dmr.comments || '';
+    // The remarks with their formatting.
+    const rich = { DMR: {} };
+    if (dmr.treatment_html) rich.DMR.AJ53 = RichText.parse(dmr.treatment_html);
+    if (dmr.comments_html) rich.DMR.AJ73 = RichText.parse(dmr.comments_html);
 
     // Hydraulics.
     let hyd = null;
@@ -493,7 +551,7 @@ const methods = {
       if (secs.length > 6) warnings.push(`Hydraulics has ${secs.length} sections; the DMR shows the first 6.`);
       secs.slice(0, 6).forEach((s, i) => {
         const c = HYD_COLS[i];
-        D[`${c}83`] = `${s.pipe || ''}${s.kind ? ` (${s.kind === 'cased' ? 'CH' : 'OH'})` : ''}`; D[`${c}84`] = f(ft(s.length_m), 1); D[`${c}85`] = f(ft(s.ann_vel_mmin), 1);
+        D[`${c}83`] = num(s.hole_mm) !== null && num(s.od_mm) !== null ? `${f(inch(s.hole_mm), 3)} x ${f(inch(s.od_mm), 3)} x ${f(inch(s.id_mm), 3)}` : `${s.pipe || ''}${s.kind ? ` (${s.kind === 'cased' ? 'CH' : 'OH'})` : ''}`; D[`${c}84`] = f(ft(s.length_m), 1); D[`${c}85`] = f(ft(s.ann_vel_mmin), 1);
         D[`${c}86`] = f(ft(s.crit_vel_mmin), 1); D[`${c}87`] = f(ft(s.ds_vel_mmin), 1); D[`${c}88`] = f0(psi(s.ds_loss_kpa)); D[`${c}89`] = f0(psi(s.ann_loss_kpa));
       });
       const ls = hyd.losses || {}; const pct = ls.pct || {};
@@ -503,17 +561,19 @@ const methods = {
       Object.assign(D, { AC91: e(hyd.shoe, 'ecd_kgm3', 'ecd_cut_kgm3'), AC92: e(hyd.td, 'ecd_kgm3', 'ecd_cut_kgm3'), AC93: e(hyd.shoe, 'esd_kgm3', 'esd_cut_kgm3'), AC94: e(hyd.td, 'esd_kgm3', 'esd_cut_kgm3') });
       const bt = hyd.bit || {};
       D.AC96 = f(ft(bt.jet_ms), 1); D.AC97 = num(bt.hhp_kw) !== null ? `${f(bt.hhp_kw / HP, 1)}/${f(bt.hsi, 2)}` : '';
-      const rh = hyd.rheology || {}; D.AC98 = pair(rh.pv_cp ?? rh.pv, rh.yp, 1);
+      const rh = hyd.rheology || {}; const c0 = calc[0] || {};
+      D.AC98 = num(c0.pv) !== null || num(c0.yp) !== null ? pair(c0.pv, lb100(c0.yp), 1) : pair(rh.pv_cp ?? rh.pv, rh.yp, 1);
       const circ = hyd.circulation || {};
-      [['surf_bit', 99], ['bottoms_up', 100], ['surf_surf', 101], ['pits', 102]].forEach(([k, n]) => { if (circ[k]) { D[`AR${n}`] = f0(circ[k].strokes); D[`AT${n}`] = f(circ[k].minutes, 1); } });
+      [['surf_bit', 99], ['bottoms_up', 100], ['surf_surf', 101], ['pits', 102]].forEach(([k, n]) => { if (circ[k]) { D[`AR${n}`] = f0(circ[k].strokes); D[`AT${n}`] = f0(circ[k].minutes); } });
     }
 
     // Drilling parameters, circulation, pumps.
     const mm = (a, b2, conv, dp) => range(conv(a), conv(b2), dp);
-    D.AT91 = mm(s2.rpm_min, s2.rpm_max, id, 0);
+    D.AT91 = param(s2.rpm_min, s2.rpm_max, 1);
     const avgRop = s2r.check && s2r.check.calc ? s2r.check.calc.avg_rop_mh : null;
-    D.AT92 = num(avgRop) !== null ? f(ft(avgRop), 1) : mm(s2.rop_min_mh, s2.rop_max_mh, ft, 1);
-    D.AT93 = mm(s2.wob_min_kn, s2.wob_max_kn, lbf, 0);
+    D.AT92 = num(avgRop) !== null ? f(ft(avgRop), 1) : param(ft(s2.rop_min_mh), ft(s2.rop_max_mh), 1);
+    D.AT93 = param(lbf(s2.wob_min_kn), lbf(s2.wob_max_kn), 0);
+    void mm;
     D.AT94 = f(degF(dmr.bhct_c), 1);
     D.BM91 = f0(lbf(s2.pu_weight_kn)); D.BM92 = f0(lbf(s2.so_weight_kn)); D.BM94 = f0(lbf(s2.rot_weight_kn));
     D.AZ93 = 'On-Bottom Rotate Weight (lbf)'; D.AZ94 = 'Off-Bottom Rotate Weight (lbf)';
@@ -523,7 +583,7 @@ const methods = {
     prow.slice(0, 4).forEach((p, i) => {
       const c = PUMP_COLS[i];
       D[`${c}101`] = f(inch(p.liner_id_mm), 3); D[`${c}102`] = f(inch(p.stroke_length_mm), 3); D[`${c}103`] = f(num(p.vol_efficiency) !== null ? p.vol_efficiency * 100 : null, 1);
-      D[`${c}104`] = p.running === false ? '0' : f0(p.spm); D[`${c}105`] = f(bbl(p.displacement_eff_m3stk), 4);
+      D[`${c}104`] = p.running === false || !(num(p.spm) > 0) ? '' : f0(p.spm); D[`${c}105`] = f(bbl(p.displacement_eff_m3stk), 4);
     });
     D.A102 = 'Stroke Length (in)';
     const flow = num(pumps.check && pumps.check.totals && pumps.check.totals.flow_m3min) ?? (hyd ? num(hyd.flow_m3min) : null);
@@ -535,13 +595,13 @@ const methods = {
     if (shakers.length > 6) warnings.push(`${shakers.length} shakers; the DMR shows 6.`);
     shakers.slice(0, 6).forEach((s, i) => {
       const n = 97 + i;
-      D[`AY${n}`] = s.name || 'Shaker'; D[`BF${n}`] = (s.screens || []).some((x) => x.mesh) ? s.screens.map((x) => x.mesh || '-').join('/') : ''; D[`BP${n}`] = f(s.hours, 1);
+      D[`AY${n}`] = s.name || 'Shaker'; D[`BF${n}`] = (s.screens || []).some((x) => x.mesh) ? s.screens.map((x) => x.mesh || '-').join('/') : ''; D[`BP${n}`] = f(s.hours, 2);
     });
     const eq = sol.equipment || [];
     if (eq.length > 11) warnings.push(`${eq.length} solids control units; the DMR shows 11.`);
     eq.slice(0, 11).forEach((s, i) => {
       const n = 105 + i;
-      D[`AY${n}`] = s.name || s.category; D[`BF${n}`] = f(ppg(s.of_kgm3), 2); D[`BK${n}`] = f(ppg(s.uf_kgm3), 2); D[`BP${n}`] = f(s.hours, 1);
+      D[`AY${n}`] = s.name || s.category; D[`BF${n}`] = f(ppg(s.of_kgm3), 2); D[`BK${n}`] = f(ppg(s.uf_kgm3), 2); D[`BP${n}`] = f(s.hours, 2);
     });
     D.BF104 = 'OF (ppg)'; D.BK104 = 'UF (ppg)';
 
@@ -592,16 +652,19 @@ const methods = {
     const cumRec = cumTx('receipt'); const cumRet = cumTx('transfer_out');
     // Only the products with stock at the end of the day, or received, used or returned today, are listed.
     const moved = (p) => { const s = stock.get(p.product_id) || {}; return [s.closing ?? p.opening, s.receipt, s.consumption, s.transfer_out].some((v) => Math.abs(num(v) || 0) > 1e-9); };
-    const busy = catalog.filter(moved);
+    const usedToday = (p) => Math.abs(num((stock.get(p.product_id) || {}).consumption) || 0) > 1e-9;
+    const busy = [...catalog.filter(usedToday).sort(byName), ...catalog.filter((p) => !usedToday(p) && moved(p)).sort(byName)];
     if (busy.length > 50) warnings.push(`${busy.length} products have stock or movements; the inventory page lists 50.`);
-    busy.slice(0, 50).forEach((p, i) => {
+    // The rows left are filled with the other products of the well, by name, as MUDPRO lists its product list.
+    const listed = [...busy, ...catalog.filter((p) => !busy.includes(p)).sort(byName)];
+    listed.slice(0, 50).forEach((p, i) => {
       const n = 14 + i; const s = stock.get(p.product_id) || {};
       const used = num(s.consumption) || 0;
       const k = conc.get(p.product_id) || {};
       Object.assign(I, {
         [`A${n}`]: p.name, [`F${n}`]: size(p), [`I${n}`]: fc(p.price), [`K${n}`]: f(s.opening ?? p.opening, 2), [`M${n}`]: f(s.receipt || 0, 2), [`O${n}`]: f(cumRec.get(p.product_id) || 0, 2),
         [`Q${n}`]: f((s.transfer_out || 0), 2), [`S${n}`]: f(cumRet.get(p.product_id) || 0, 2), [`U${n}`]: f(used, 2), [`W${n}`]: f(cumUsed.get(p.product_id) || 0, 2),
-        [`Y${n}`]: f(s.closing ?? p.opening, 2), [`AA${n}`]: fc(num(s.cost) ?? (num(p.price) !== null ? used * p.price : null)),
+        [`Y${n}`]: f(s.closing ?? p.opening, 2), [`AA${n}`]: used ? fc(num(s.cost) ?? (num(p.price) !== null ? used * p.price : null)) : '',
         [`AC${n}`]: f(lbbbl(k.retained_open_kgm3), 2), [`AE${n}`]: f(lbbbl(k.retained_kgm3), 2),
       });
     });
@@ -613,12 +676,17 @@ const methods = {
     dmr.services.slice(0, 9).forEach((l, i) => { const n = 76 + i; Object.assign(I, { [`A${n}`]: l.description, [`G${n}`]: f(l.qty, 2), [`I${n}`]: f(cumQty('services', l.description), 2), [`K${n}`]: fc(lineCost(l)) }); });
     dmr.engineering.slice(0, 5).forEach((l, i) => { const n = 87 + i; Object.assign(I, { [`A${n}`]: l.description, [`G${n}`]: f(l.qty, 2), [`I${n}`]: f(cumQty('engineering', l.description), 2), [`K${n}`]: fc(lineCost(l)) }); });
     // Pits.
+    // Mud type and weight of a tank: the 13.0 mix row into it, else the pit's fluid type and the mud check.
+    const mixInto = new Map();
+    for (const m of flu.mixes || []) for (const t of m.transfers || []) if (t.to !== null && t.to !== undefined) mixInto.set(String(t.to), { mud_type: t.mud_type || m.mud_type, mw: num(t.mw_kgm3) ?? num(m.mw_kgm3) });
     const mwOf = (l) => {
+      const mx = mixInto.get(String(l.key));
+      if (mx && mx.mw !== null) return mx.mw;
       const ck = (mud.checks || []).find((c) => c.source && String(c.source).toLowerCase().includes(String(l.name).toLowerCase()));
       if (ck) return ck.mw;
       return l.system === 'active' && checks[0] ? checks[0].mw : null;
     };
-    const pitRow = (l, n) => Object.assign(I, { [`M${n}`]: l.name, [`S${n}`]: b(l.closing_m3), [`U${n}`]: f(ppg(mwOf(l)), 2), [`W${n}`]: l.fluid_type || (l.system === 'active' ? mud.fluid_type || '' : '') });
+    const pitRow = (l, n) => Object.assign(I, { [`M${n}`]: l.name, [`S${n}`]: b(l.closing_m3), [`U${n}`]: f(ppg(mwOf(l)), 2), [`W${n}`]: (mixInto.get(String(l.key)) || {}).mud_type || l.fluid_type || (l.system === 'active' ? checkName : '') });
     activeShown.forEach((l, i) => pitRow(l, 77 + i));
     if (reservePits.filter(pitBusy).length > 11) warnings.push(`${reservePits.filter(pitBusy).length} reserve pits hold mud or had movements; the inventory page lists 11.`);
     fit(reservePits, 11).forEach((l, i) => pitRow(l, 91 + i));
@@ -627,17 +695,36 @@ const methods = {
     for (const t of s2r.time || []) { const k = t.category || t.description || 'Other'; tb.set(k, (tb.get(k) || 0) + (num(t.hours) || 0)); }
     [...tb].slice(0, 18).forEach(([k, h], i) => { I[`AA${75 + i}`] = k; I[`AE${75 + i}`] = f(h, 2); });
 
-    return { format: fmt, cells: { DMR: D, Inventory: I }, marks: { DMR: [...new Set(marks)] }, warnings, report, header: hdr };
+    return { format: fmt, cells: { DMR: D, Inventory: I }, rich, marks: { DMR: [...new Set(marks)] }, warnings, report, header: hdr };
   },
 
   // The DMR as an Excel workbook: { bytes, filename, format, warnings }.
   generateDmr(reportId, { format = null } = {}) {
+    const r = this._dmrBuild(reportId, { format });
+    this._audit({ well_id: r.well_id, module: 'dmr', action: 'generate-dmr', entity: 'reports', entity_id: reportId, details: { format: r.format, warnings: r.warnings.length } });
+    return { bytes: r.bytes, filename: r.filename, format: r.format, warnings: r.warnings };
+  },
+
+  // The DMR drawn as HTML, page by page (the DMR and the inventory page), before it is saved: { pages: [{ name, html,
+  // width, height }], filename, format, warnings }. The same workbook GENERATE DMR saves.
+  previewDmr(reportId, { format = null } = {}) {
+    const r = this._dmrBuild(reportId, { format });
+    const buf = Buffer.from(r.bytes);
+    const pages = ['DMR', 'Inventory'].map((name) => ({ name: name === 'DMR' ? 'Daily report' : 'Inventory', ...sheetHtml(buf, name) }));
+    return { pages, filename: r.filename, format: r.format, warnings: r.warnings };
+  },
+
+  _dmrBuild(reportId, { format = null } = {}) {
     const data = this._dmrData(reportId, { format });
     const file = path.join(__dirname, 'dmr-templates', TEMPLATES[data.format]);
     const wb = new Workbook(fs.readFileSync(file));
     for (const [sheet, cells] of Object.entries(data.cells)) {
       const sh = wb.sheet(sheet);
       for (const [ref, v] of Object.entries(cells)) sh.set(ref, v === null || v === undefined ? '' : String(v));
+    }
+    for (const [sheet, cells] of Object.entries(data.rich || {})) {
+      const sh = wb.sheet(sheet);
+      for (const [ref, runs] of Object.entries(cells)) { const fo = wb.fontOf(sh.style(ref)); sh.setRich(ref, runs, fo); }
     }
     for (const [sheet, refs] of Object.entries(data.marks || {})) {
       const sh = wb.sheet(sheet);
@@ -657,10 +744,9 @@ const methods = {
     const h = data.header;
     const filename = `${[safe(h.well_name), safe(h.rig_name), data.report.report_date].filter(Boolean).join('_')}.xlsx`;
     const bytes = new Uint8Array(wb.toBuffer());
-    this._audit({ well_id: data.report.well_id, module: 'dmr', action: 'generate-dmr', entity: 'reports', entity_id: reportId, details: { format: data.format, warnings: data.warnings.length } });
-    return { bytes, filename, format: data.format, warnings: data.warnings };
+    return { bytes, filename, format: data.format, warnings: data.warnings, well_id: data.report.well_id };
   },
 };
 
-const perms = { getDmr: 'read', saveDmr: 'edit', generateDmr: 'read' };
-module.exports = { methods, perms, V19_SQL, formatFor, f, mdy };
+const perms = { getDmr: 'read', saveDmr: 'edit', generateDmr: 'read', previewDmr: 'read' };
+module.exports = { methods, perms, V19_SQL, V27_SQL, formatFor, f, mdy };

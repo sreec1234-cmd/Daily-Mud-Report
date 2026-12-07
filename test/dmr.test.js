@@ -36,7 +36,7 @@ test('OBM report: header, volume balance, mud checks, products and costs', async
   assert.equal(I('D8'), 'SYN-DMR-1'); assert.equal(I('L7'), 'PRJ-9');
   // Drill string from surface, casing, bit.
   assert.equal(D('A14'), '5" drill pipe'); assert.equal(D('Q14'), '5.000'); assert.equal(D('A16'), '6 1/2" drill collar'); assert.equal(D('AC16'), (84.6 / 0.3048).toFixed(1));
-  assert.equal(D('AJ14'), '13-3/8" CSG'); assert.equal(D('AY15'), (1450 / 0.3048).toFixed(1)); assert.equal(D('AJ16'), 'Open Hole');
+  assert.equal(D('AJ14'), '13-3/8" CSG'); assert.equal(D('AY15'), (1450 / 0.3048).toFixed(1)); assert.equal(D('AJ16'), '8.5" Hole');
   assert.equal(D('BL15'), '8.500'); assert.equal(D('BE18'), '5'); assert.equal(D('BL18'), '12');
   // TFA: 5 × 12/32 in + 1 × 14/32 in nozzles.
   const tfa = 5 * Math.PI / 4 * (12 / 32) ** 2 + Math.PI / 4 * (14 / 32) ** 2;
@@ -84,7 +84,7 @@ test('OBM report: header, volume balance, mud checks, products and costs', async
   assert.equal(D('L101'), '6.500'); assert.equal(D('L102'), '12.000'); assert.equal(D('A102'), 'Stroke Length (in)'); assert.equal(D('L103'), '96.0'); assert.equal(D('L104'), '110');
   assert.equal(D('AR96'), '3200'); assert.equal(D('AT94'), (80 * 9 / 5 + 32).toFixed(1));
   assert.ok(n(D('AR97')) > 0); assert.ok(n(D('L91')) > 0); assert.match(D('L92'), /^\d+\/\d+\.\d$/); assert.match(D('AC92'), /^\d+\.\d\d\/\d+\.\d\d$/);
-  assert.equal(D('AT91'), '100 - 140'); assert.equal(D('BM91'), String(Math.round(600 * 224.808943)));
+  assert.equal(D('AT91'), '100.0 - 140.0'); assert.equal(D('BM91'), String(Math.round(600 * 224.808943)));
   assert.equal(D('AY97'), 'Shaker 1'); assert.equal(D('BF97'), '120/120/140/140'); assert.equal(D('AY105'), 'HS centrifuge'); assert.equal(D('BK105'), (1920 / 119.826427).toFixed(2));
   // Cuttings: 100 m drilled with an 8 1/2 in bit.
   assert.equal(D('AT104'), (100 / 0.3048).toFixed(1));
@@ -117,7 +117,7 @@ test('WBM report uses the WBM layout and water-based properties', async () => {
   // Excess lime = 0.26 (Pm − Fw Pf), Fw = 0.88.
   assert.equal(D('P67'), (0.26 * (0.6 - 0.88 * 0.3)).toFixed(2));
   assert.equal(D('P65'), '32000'); assert.equal(D('P71'), '4.00');
-  assert.equal(D('P59'), (15 / 2.853010174).toFixed(1));
+  assert.equal(D('P59'), (15 / 2.853010174).toFixed(2));
   // The OBM layout can be chosen instead.
   assert.equal(db.generateDmr(r2, { format: 'OBM' }).format, 'OBM');
 });
@@ -153,7 +153,7 @@ test('mud values outside the mud programme are red and bold; the sheets are not 
   const out = db.generateDmr(r2);
   assert.ok(out.warnings.some((w) => /outside the mud programme/.test(w)));
   const { wb, D } = open(out.bytes);
-  assert.equal(D('AE41'), '10.50 - 11.00'); assert.equal(D('AE44'), '≤ 30.0');
+  assert.equal(D('AE41'), '10.50 - 11.00'); assert.equal(D('AE44'), '- 30.0');
   const styles = wb.entries.find((e) => e.name === 'xl/styles.xml').data.toString('utf8');
   const xfs = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(styles)[1].match(/<xf\b[^>]*\/>|<xf\b[^>]*>[\s\S]*?<\/xf>/g);
   const fonts = /<fonts\b[^>]*>([\s\S]*?)<\/fonts>/.exec(styles)[1].match(/<font\b[^>]*\/>|<font\b[^>]*>[\s\S]*?<\/font>/g);
@@ -169,7 +169,7 @@ test('mud values outside the mud programme are red and bold; the sheets are not 
   assert.equal(x.getWorksheet('DMR').getCell('P41').font.color.argb, 'FFC00000');
 });
 
-test('the inventory page lists only products and pits with stock or movements; each section saves only its own DMR fields', async () => {
+test('the inventory page lists the products used first, then the rest of the well; only pits with stock or movements; each section saves only its own DMR fields', async () => {
   const { db, wellId, r2 } = await buildDmrWell({ fluid: 'OBM' });
   // A product assigned to the well that has never been received, and a pit that never held mud.
   const idle = db.saveProductMaster({ code: 'SYN-IDLE', name: 'Idle product', category: 'Other', unit: 'sack', sg: 2, packaging: '25 kg sack', unit_price: 3 });
@@ -177,13 +177,28 @@ test('the inventory page lists only products and pits with stock or movements; e
   db.savePit(wellId, { pit_code: 'P9', name: 'Empty reserve', pit_type: 'Reserve', shape: 'Rectangular', length_m: 2, width_m: 2, height_m: 2 });
   const { I, D } = open(db.generateDmr(r2).bytes);
   const names = Array.from({ length: 50 }, (_, i) => I(`A${14 + i}`)).filter(Boolean);
-  assert.deepEqual(names.sort(), ['Barite', 'Emulsifier', 'Lime']);
+  // Products used today first, then the other products of the well (an idle product too, with no cost), by name.
+  const used = names.filter((n) => n !== 'Idle product');
+  assert.deepEqual(names.slice(0, used.length), used); assert.deepEqual([...used].sort(), ['Barite', 'Emulsifier', 'Lime']);
+  assert.equal(names[names.length - 1], 'Idle product'); assert.equal(I(`AA${14 + names.length - 1}`), '');
   const pits = [...Array.from({ length: 12 }, (_, i) => I(`M${77 + i}`)), ...Array.from({ length: 11 }, (_, i) => I(`M${91 + i}`)), ...Array.from({ length: 12 }, (_, i) => D(`BA${23 + i}`))];
   assert.ok(!pits.includes('Empty reserve'));
 
   // 17.0 User remarks, 18.0 Daily service charges and the GENERATE DMR page each save their own fields.
   db.saveDmr(r2, { project_id: 'P-7', pump_pressure_kpa: 1000 });
   db.saveDmr(r2, { treatment: 'Treated with barite.', comments: 'Drilled to 1800 m.' });
+  // Formatted remarks: clean HTML kept (scripts and other tags dropped), plain text beside it, rich text in the DMR.
+  db.saveDmr(r2, { treatment_html: '<div>Mixed <span style="font-weight:bold;color:rgb(192, 0, 0);font-size:12pt;font-family:Verdana">barite</span><script>x()</script></div><div><i>next</i></div>' });
+  const fm = db.getDmr(r2);
+  assert.equal(fm.treatment, 'Mixed barite\nnext'); assert.ok(!/script/.test(fm.treatment_html)); assert.match(fm.treatment_html, /font-weight:bold;font-family:'Verdana';font-size:12pt;color:#C00000/);
+  const rx = open(db.generateDmr(r2).bytes);
+  const cell = rx.wb.sheet('DMR').cell('AJ53').body;
+  assert.match(cell, /<r><rPr><rFont val="Verdana"\/><b\/><color rgb="FFC00000"\/><sz val="12"\/><\/rPr><t xml:space="preserve">barite<\/t><\/r>/);
+  assert.match(cell, /<i\/>.*next/);
+  const pv = db.previewDmr(r2);
+  assert.equal(pv.pages.length, 2); assert.ok(pv.pages[0].html.includes('font-weight:bold') && pv.pages[0].html.includes('>barite<'));
+  db.saveDmr(r2, { treatment: 'Treated with barite.' });
+  assert.equal(db.getDmr(r2).treatment_html, null);
   db.saveDmr(r2, { engineering: [{ description: 'Mud Supervisor-1', qty: 1, rate: 300 }], services: [{ description: 'SCE package', qty: 1, rate: 20 }] });
   const g = db.getDmr(r2);
   assert.equal(g.project_id, 'P-7'); assert.equal(g.pump_pressure_kpa, 1000);
