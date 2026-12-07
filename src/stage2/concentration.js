@@ -96,7 +96,7 @@ const methods = {
         if (live.fluidData) {
           const data = liveData;
           liveEval = this._fluidEval(r, data, { invTx: Array.isArray(liveTx) ? liveTx : null, geometry: live.geometry || null });
-          tx = [...data.tx, ...(liveEval.eq_tx || [])].map((t, i) => ({ ...t, seq: i + 1 }));
+          tx = [...data.tx.filter((t) => !(typeof t.from_loc === 'string' && t.from_loc.startsWith('sys:'))), ...(liveEval.sys_tx || []), ...(liveEval.eq_tx || [])].map((t, i) => ({ ...t, seq: i + 1 }));
           include = data.include_treatment;
           const T = liveEval.totals;
           fillLoc = T.fill_loc || liveEval.fill_loc; fill = T.hole_auto ? T.hole_fill_m3 : null; hole = T.hole_auto ? T.hole_m3 : null;
