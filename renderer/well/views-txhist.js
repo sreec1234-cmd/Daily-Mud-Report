@@ -21,20 +21,20 @@ async function txHistoryPanel(el, opts) {
   const match = (r) => !f.q || [r.type_label, r.sub_type, r.item, r.from, r.to, r.reference, r.remarks, `#${r.report_no}`].join(' ').toLowerCase().includes(f.q.toLowerCase());
   const rows = h.rows.filter(match);
   const undone = h.undone.filter(match);
-  const cells = (r) => `<td>${r.report_no ? `#${esc(r.report_no)}` : ''}</td><td>${esc(r.report_date || '')}</td><td>${esc(src(r))} · ${esc(r.seq)}</td><td>${esc(r.type_label)}</td><td>${esc(r.sub_type || '')}</td><td>${esc(r.item || '')}</td>
+  const cells = (r) => `<td>${r.report_no ? `#${esc(r.report_no)}` : ''}</td><td>${esc(r.report_date || '')}</td><td class="small">${r.entered_at ? esc(r.entered_at) : '<span class="muted">–</span>'}${r.entered_by ? `<div class="muted">${esc(r.entered_by)}</div>` : ''}</td><td>${esc(src(r))} · ${esc(r.seq)}</td><td>${esc(r.type_label)}</td><td>${esc(r.sub_type || '')}</td><td>${esc(r.item || '')}</td>
     <td>${esc(r.from || '')}</td><td>${esc(r.to || '')}</td><td class="num">${esc(qty(r))}</td><td>${esc(r.reference || '')}</td><td>${esc(r.remarks || '')}</td>`;
   el.innerHTML = `<div class="toolbar" style="gap:10px;align-items:flex-end;flex-wrap:wrap">
       <div class="field"><label>Transactions</label><select data-th="kind"><option value="product">Product inventory (13.0)</option><option value="fluid">Fluid inventory (14.0)</option><option value="all">Both</option></select></div>
       <div class="field"><label>Reports</label><select data-th="scope"><option value="report">This report</option><option value="well">All reports of the well</option></select></div>
       <div class="field"><label>Search</label><input data-th="q" value="${esc(f.q)}" placeholder="product, pit, reference…"></div>
       <span class="muted small">${rows.length} saved line${rows.length === 1 ? '' : 's'}${undone.length ? ` · ${undone.length} undone` : ''}</span></div>
-    <div class="checks"><table class="data compact inv-stock" data-thlist><thead><tr><th>Report</th><th>Date</th><th>Line</th><th>Transaction</th><th>Kind</th><th>Product / fluid</th><th>From</th><th>To / pit</th><th class="num">Quantity</th><th>Reference</th><th>Remarks</th><th></th></tr></thead>
+    <div class="checks"><table class="data compact inv-stock" data-thlist><thead><tr><th>Report</th><th>Date</th><th>Entered</th><th>Line</th><th>Transaction</th><th>Kind</th><th>Product / fluid</th><th>From</th><th>To / pit</th><th class="num">Quantity</th><th>Reference</th><th>Remarks</th><th></th></tr></thead>
       <tbody>${rows.map((r) => `<tr data-throw="${esc(r.kind)}:${r.id}">${cells(r)}<td>${ro ? '' : `<button class="btn sm" data-undo="${esc(r.kind)}:${r.id}" type="button" title="Take this line out of its report">Undo</button>`}</td></tr>`).join('')
-        || `<tr><td colspan="12" class="empty">No saved ${f.kind === 'all' ? '' : f.kind === 'fluid' ? 'fluid ' : 'product '}transactions${f.scope === 'report' ? ' on this report' : ''}.${f.scope === 'report' ? ' Lines typed on screen appear here once the report is saved.' : ''}</td></tr>`}</tbody></table></div>
+        || `<tr><td colspan="13" class="empty">No saved ${f.kind === 'all' ? '' : f.kind === 'fluid' ? 'fluid ' : 'product '}transactions${f.scope === 'report' ? ' on this report' : ''}.${f.scope === 'report' ? ' Lines typed on screen appear here once the report is saved.' : ''}</td></tr>`}</tbody></table></div>
     <h3>Undone transactions</h3>
-    <div class="checks"><table class="data compact inv-stock" data-thundone><thead><tr><th>Report</th><th>Date</th><th>Line</th><th>Transaction</th><th>Kind</th><th>Product / fluid</th><th>From</th><th>To / pit</th><th class="num">Quantity</th><th>Reference</th><th>Remarks</th><th>Undone</th><th></th></tr></thead>
+    <div class="checks"><table class="data compact inv-stock" data-thundone><thead><tr><th>Report</th><th>Date</th><th>Entered</th><th>Line</th><th>Transaction</th><th>Kind</th><th>Product / fluid</th><th>From</th><th>To / pit</th><th class="num">Quantity</th><th>Reference</th><th>Remarks</th><th>Undone</th><th></th></tr></thead>
       <tbody>${undone.map((r) => `<tr class="muted">${cells(r)}<td>${esc(r.undone_at || '')} · ${esc(r.undone_by || '')}${r.reason ? `<div class="small">${esc(r.reason)}</div>` : ''}</td><td>${ro ? '' : `<button class="btn sm" data-restore="${r.log_id}" type="button" title="Put this line back on its report">Restore</button>`}</td></tr>`).join('')
-        || '<tr><td colspan="13" class="empty">Nothing undone.</td></tr>'}</tbody></table></div>
+        || '<tr><td colspan="14" class="empty">Nothing undone.</td></tr>'}</tbody></table></div>
     <ul class="hint" style="line-height:1.6">
       <li>Undo takes the line out of its report and saves that report again: the stock, pit volumes, daily cost and concentrations of that report and the reports after it are worked out again without it. The line is kept here with who undid it, when and why; Restore puts it back at the same place in its report.</li>
       <li>Only saved lines are listed. Save the report before undoing a line of the report on screen.</li>

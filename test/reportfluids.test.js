@@ -199,6 +199,13 @@ test('tank to tank transfers: Active to Active, Active to Reserve, Reserve to Ac
   const r2 = db.saveReport({ well_id: wellId, report_no: 2, report_date: '2027-01-06' });
   const n = db.validateReportFluids(r2, { tx: [] });
   near(n.locations.find((l) => l.key === String(reserve2)).opening_m3, 6); near(n.locations.find((l) => l.key === String(active)).opening_m3, 13);
+  // Each line keeps the date, time and user it was entered with when the report is saved again; a new line gets now.
+  const q = () => db._all('SELECT entered_at, entered_by FROM report_fluid_tx WHERE report_id = ? ORDER BY seq', [r1]);
+  const e1 = q(); assert.equal(e1.length, 4); assert.ok(e1.every((x) => /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(x.entered_at) && x.entered_by === 'admin'), JSON.stringify(e1));
+  db._run("UPDATE report_fluid_tx SET entered_at = '2027-01-05 06:30:00' WHERE report_id = ?", [r1]);
+  const g = db.getReportFluids(r1);
+  db.saveReportFluids(r1, { tx: [...g.tx, T(active2, active, 1)] });
+  const e2 = q(); assert.equal(e2.filter((x) => x.entered_at === '2027-01-05 06:30:00').length, 4); assert.ok(e2[4].entered_at !== '2027-01-05 06:30:00' && e2[4].entered_by === 'admin');
 });
 
 test('checks: negative closing, same pit both ends, missing locations, over capacity, measured difference; product volume can be left out', async () => {
@@ -214,7 +221,7 @@ test('checks: negative closing, same pit both ends, missing locations, over capa
   assert.match(msg, /from and to are the same/);
   assert.match(msg, /choose where the fluid goes/);
   const w = v.warnings.map((e) => e.message).join(' | ');
-  assert.match(w, /Active 1: closing volume 40 m³ is more than its capacity of 36 m³/);
+  assert.match(msg, /Active 1: closing volume 40 m³ is more than its capacity of 36 m³/);
   assert.match(w, /Reserve 1: measured 0 m³ differs from the calculated -2 m³/);
   assert.throws(() => db.saveReportFluids(r1, { tx: [{ tx_type: 'loss', sub_type: 'Dumped', from_loc: String(reserve), volume_m3: 12 }] }, { strict: true }), /closing volume would be/);
   const s = db.saveReportFluids(r1, { tx: [{ tx_type: 'receipt', sub_type: 'Water', to_loc: String(reserve), volume_m3: 4 }, { tx_type: 'loss', sub_type: 'Tripping', volume_m3: 1 }], measured: { [String(reserve)]: 13.5 } });
@@ -244,7 +251,7 @@ test('receipt into Active or Reserve inventory: only tanks of that inventory, in
   assert.deepEqual(sys, { 'Active 1': 'active', 'Suction 1': 'active', 'Reserve 1': 'reserve', 'Trip 1': 'reserve', Hole: 'hole' });
   const rec = (inv_cat, to, v = 10) => ({ tx_type: 'receipt', sub_type: 'Whole mud from mud plant', fluid_id: obm, inv_cat, to_loc: String(to), volume_m3: v });
   const msgs = (tx) => db.validateReportFluids(r1, { tx }).errors.map((e) => e.message).join(' | ');
-  assert.equal(msgs([rec('reserve', reserve), rec('active', active), rec('active', suction)]), '', 'tanks of the chosen inventory');
+  assert.equal(msgs([rec('reserve', reserve), rec('active', active), rec('active', suction, 5)]), '', 'tanks of the chosen inventory');
   assert.match(msgs([rec('active', reserve)]), /Reserve 1 is a Reserve tank, not Active inventory/);
   assert.match(msgs([rec('reserve', active)]), /Active 1 is an Active tank, not Reserve inventory/);
   assert.match(msgs([rec('reserve', trip)]), /Trip 1 is out of service and cannot receive fluid/);

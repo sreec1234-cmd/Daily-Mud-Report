@@ -188,7 +188,7 @@ test('checks of the old mud properties screen are read into 2.10 in canonical un
 
 test('database version 6 has the mud properties table and the SI units for it', async () => {
   const { db } = await setup();
-  assert.equal(db._scalar('PRAGMA user_version'), 29);
+  assert.equal(db._scalar('PRAGMA user_version'), 30);
   assert.equal(db._scalar("SELECT COUNT(*) FROM sqlite_master WHERE name = 'report_mud'"), 1);
   const si = db._profileItems(db._scalar("SELECT id FROM unit_profiles WHERE kind = 'si'"));
   assert.deepEqual([si.cake_thickness, si.consistency], ['mm', 'Pa.s^n']);

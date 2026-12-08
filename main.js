@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, screen } = require('electron');
 const path = require('path');
 const { MudDatabase } = require('./src/db');
 
@@ -47,12 +47,32 @@ function registerIpc() {
   ipcMain.handle('app:quit', () => { setImmediate(() => app.quit()); return true; });
 }
 
+// The window always fits the screen it opens on (its title bar, with the Windows close button, stays on screen): on a
+// laptop or with display scaling a fixed 1400 × 900 window was taller than the screen and its title bar was off the top.
+function fitBounds() {
+  const wa = screen.getPrimaryDisplay().workArea;
+  const width = Math.min(1400, wa.width); const height = Math.min(900, wa.height);
+  return { x: wa.x + Math.round((wa.width - width) / 2), y: wa.y + Math.round((wa.height - height) / 2), width, height, small: wa.width < 1400 || wa.height < 900, wa };
+}
+function keepOnScreen() {
+  if (!win || win.isDestroyed() || win.isMaximized() || win.isFullScreen()) return;
+  const wa = screen.getDisplayMatching(win.getBounds()).workArea;
+  const b = win.getBounds();
+  const width = Math.min(b.width, wa.width); const height = Math.min(b.height, wa.height);
+  const x = Math.min(Math.max(b.x, wa.x), wa.x + wa.width - width); const y = Math.min(Math.max(b.y, wa.y), wa.y + wa.height - height);
+  if (x !== b.x || y !== b.y || width !== b.width || height !== b.height) win.setBounds({ x, y, width, height });
+}
+
 function createWindow() {
+  const fit = fitBounds();
   win = new BrowserWindow({
-    width: 1400,
-    height: 900,
-    minWidth: 1000,
-    minHeight: 650,
+    x: fit.x,
+    y: fit.y,
+    width: fit.width,
+    height: fit.height,
+    minWidth: Math.min(1000, fit.wa.width),
+    minHeight: Math.min(650, fit.wa.height),
+    show: false,
     title: 'Daily Mud Report',
     backgroundColor: '#f4f6f8',
     webPreferences: {
@@ -62,6 +82,12 @@ function createWindow() {
       sandbox: true,
     },
   });
+  win.once('ready-to-show', () => { if (fit.small) win.maximize(); win.show(); });
+  // Full screen (F11) hides the title bar: Esc leaves it. Moved or resized off the screen: brought back.
+  win.webContents.on('before-input-event', (e, input) => { if (input.type === 'keyDown' && input.key === 'Escape' && win.isFullScreen()) win.setFullScreen(false); });
+  win.on('moved', keepOnScreen);
+  screen.on('display-metrics-changed', keepOnScreen);
+  screen.on('display-removed', keepOnScreen);
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 }
 

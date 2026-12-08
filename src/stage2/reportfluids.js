@@ -187,6 +187,8 @@ ALTER TABLE report_fluid ADD COLUMN hole_json TEXT;
 // Version 29: the hole filled from the Active or the Reserve system: the tanks it is taken from, as typed (dist) and as
 // booked (parts: [{ key, volume_m3 }], positive = taken from the tank into the hole).
 const V29_SQL = 'ALTER TABLE report_fluid ADD COLUMN fill_json TEXT;';
+// Version 30: when and by whom each 14.0 line was entered (kept when the report is saved again).
+const V30_SQL = 'ALTER TABLE report_fluid_tx ADD COLUMN entered_at TEXT; ALTER TABLE report_fluid_tx ADD COLUMN entered_by TEXT;';
 // The hole fill split over the tanks of a system: volumes typed for some tanks (dist) are taken from them; the rest is
 // split over the other tanks in proportion to their volume before the fill (all tanks when none was typed). A negative
 // fill (mud back from the hole) is always split by volume. Returns { parts, typed, error }.
@@ -331,7 +333,7 @@ function evaluateFluids(locs, tx, o = {}) {
     const out = { ...l, ...s, mixed, closing_m3: closing, measured_m3: m, diff_m3: m === null ? null : m - closing, calculated: l.kind === HOLE && auto,
       fill_pct: l.capacity_m3 > 0 ? closing / l.capacity_m3 * 100 : null };
     if (closing < -EPS) errors.push({ section: SECTION, message: `${l.name}: closing volume would be ${+closing.toFixed(3)} m³; more fluid leaves than is in it.` });
-    else if (l.capacity_m3 > 0 && closing > l.capacity_m3 + EPS) warnings.push({ section: SECTION, message: `${l.name}: closing volume ${+closing.toFixed(2)} m³ is more than its capacity of ${+l.capacity_m3.toFixed(2)} m³.` });
+    else if (l.capacity_m3 > 0 && closing > l.capacity_m3 + EPS) errors.push({ section: SECTION, message: `${l.name}: closing volume ${+closing.toFixed(2)} m³ is more than its capacity of ${+l.capacity_m3.toFixed(2)} m³ (a tank cannot hold more than its capacity).` });
     if (m !== null && m < 0) errors.push({ section: SECTION, message: `${l.name}: the measured volume cannot be negative.` });
     else if (out.diff_m3 !== null && Math.abs(out.diff_m3) > 0.0005 && !out.calculated) warnings.push({ section: SECTION, message: `${l.name}: measured ${+m.toFixed(2)} m³ differs from the calculated ${+closing.toFixed(2)} m³ by ${out.diff_m3 > 0 ? '+' : ''}${+out.diff_m3.toFixed(2)} m³ (add a correction to book it).` });
     return out;
@@ -374,7 +376,7 @@ function evaluateFluids(locs, tx, o = {}) {
   return { rows, locations, by_fluid: [...byFluid.values()], stock, hole: hole.calc || null, totals, errors, warnings };
 }
 
-const TX_COLS = ['tx_type', 'sub_type', 'from_loc', 'to_loc', 'volume_m3', 'reference', 'remarks', 'fluid_id', 'fluid_label', 'unit_price', 'price_unit_m3', 'section_id', 'grp', 'grp_total_m3', 'conc_json', 'mix_id'];
+const TX_COLS = ['tx_type', 'sub_type', 'from_loc', 'to_loc', 'volume_m3', 'reference', 'remarks', 'fluid_id', 'fluid_label', 'unit_price', 'price_unit_m3', 'section_id', 'grp', 'grp_total_m3', 'conc_json', 'mix_id', 'entered_at', 'entered_by'];
 const BBL = 0.158987294928;
 const earlierSql = (alias = 'r') => `${alias}.well_id = ? AND ${alias}.id <> ? AND (${alias}.report_date < ? OR (${alias}.report_date = ? AND ${alias}.report_no < ?))`;
 const earlierArgs = (report) => [report.well_id, report.id, report.report_date, report.report_date, report.report_no];
@@ -519,7 +521,7 @@ const methods = {
     res.equal = { before: EQ.E.before.map(lab), after: groups.map(lab), changes: EQ.E.changes };
     for (const v of res.tanks) {
       if (!v.equalized) continue;
-      if (v.capacity_m3 > 0 && v.closing_m3 > v.capacity_m3 + EPS) res.warnings.push({ section: SECTION, message: `${v.name}: closing volume ${+v.closing_m3.toFixed(2)} m³ is more than its capacity of ${+v.capacity_m3.toFixed(2)} m³.` });
+      if (v.capacity_m3 > 0 && v.closing_m3 > v.capacity_m3 + EPS) res.errors.push({ section: SECTION, message: `${v.name}: closing volume ${+v.closing_m3.toFixed(2)} m³ is more than its capacity of ${+v.capacity_m3.toFixed(2)} m³ (a tank cannot hold more than its capacity).` });
       if (v.diff_m3 !== null && Math.abs(v.diff_m3) > 0.0005) res.warnings.push({ section: SECTION, message: `${v.name}: measured ${+v.measured_m3.toFixed(2)} m³ differs from the calculated ${+v.closing_m3.toFixed(2)} m³ by ${v.diff_m3 > 0 ? '+' : ''}${+v.diff_m3.toFixed(2)} m³ (add a correction to book it).` });
     }
     // A tank cannot take more than its total capacity in one receipt (an equalized tank: the capacity of its pits).
@@ -702,7 +704,12 @@ const methods = {
     if (strict && res.errors.length) throw new Error(`Correct these before saving: ${res.errors.map((e) => `[${sectionName(e.section)}] ${e.message}`).join(' ')}`);
     return this._tx(() => {
       this._run('DELETE FROM report_fluid_tx WHERE report_id = ?', [reportId]);
-      tx.forEach((t, i) => {
+      // A line entered on this report keeps the date and time it was entered and who entered it; a new line gets them now.
+      const d = new Date(); const p2 = (x) => String(x).padStart(2, '0');
+      const now = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
+      tx.forEach((t0, i) => {
+        const fresh = !t0.id;
+        const t = { ...t0, entered_at: t0.entered_at || (fresh ? now : null), entered_by: t0.entered_by || (fresh ? this._user() : null) };
         this._run(`INSERT INTO report_fluid_tx(report_id, seq, ${TX_COLS.join(', ')}) VALUES (?, ?, ${TX_COLS.map(() => '?').join(', ')})`, [reportId, i + 1, ...TX_COLS.map((k) => (t[k] === undefined ? null : t[k]))]);
       });
       const measured = Object.fromEntries(Object.entries(all.measured).filter(([, v]) => v !== null));
@@ -736,7 +743,8 @@ function cleanTx(t) {
   const c = { tx_type: t.tx_type, sub_type: str(t.sub_type), from_loc: str(t.from_loc), to_loc: str(t.to_loc), volume_m3: num(t.volume_m3), reference: str(t.reference), remarks: str(t.remarks),
     fluid_id: num(t.fluid_id), fluid_label: str(t.fluid_label), unit_price: num(t.unit_price), price_unit_m3: num(t.price_unit_m3), section_id: num(t.section_id) || null,
     inv_cat: t.tx_type === 'receipt' && ['active', 'reserve'].includes(t.inv_cat) ? t.inv_cat : null,
-    grp: t.tx_type === 'receipt' || isEq(t) || isSysPart(t) ? str(t.grp) : null, grp_total_m3: (t.tx_type === 'receipt' || isSysPart(t)) && str(t.grp) ? num(t.grp_total_m3) : null, ui_ix: Number.isInteger(t.ui_ix) ? t.ui_ix : undefined, mix_id: str(t.mix_id), mix_name: str(t.mix_name) };
+    grp: t.tx_type === 'receipt' || isEq(t) || isSysPart(t) ? str(t.grp) : null, grp_total_m3: (t.tx_type === 'receipt' || isSysPart(t)) && str(t.grp) ? num(t.grp_total_m3) : null, ui_ix: Number.isInteger(t.ui_ix) ? t.ui_ix : undefined, mix_id: str(t.mix_id), mix_name: str(t.mix_name),
+    id: num(t.id) || undefined, entered_at: str(t.entered_at), entered_by: str(t.entered_by) };
   // Product concentrations of whole mud received, as typed on the receipt (none typed: the fluid master formulation).
   const conc = c.tx_type === 'receipt' && isWholeMud(c.sub_type) ? cleanConc(t.conc !== undefined ? t.conc : t.conc_json) : null;
   c.conc = conc && conc.length ? conc : null;
@@ -860,4 +868,4 @@ function fillPartsOf(f) {
   if (Array.isArray(j.parts)) return j.parts.filter((p) => p && p.key).map((p) => ({ key: String(p.key), volume_m3: num(p.volume_m3) || 0 }));
   return f && f.fill_loc && !isSysLoc(f.fill_loc) && num(f.hole_fill_m3) !== null ? [{ key: f.fill_loc, volume_m3: num(f.hole_fill_m3) }] : [];
 }
-module.exports = { V29_SQL, fillPartsOf, fillJson, splitFill, SYS_LOC, volumeBalance, splitSysLosses, collapseSysLosses, collapseReceipts, expandReceipts, methods, perms, V11_SQL, V12_SQL, FLUID_COST_SQL, evaluateFluids, moves, stockMoves, priceUnitM3, lossGroup, SECTION, TYPES, HOLE, ACTIVE_TYPES, LOSS_GROUPS, WHOLE_MUD };
+module.exports = { V30_SQL, V29_SQL, fillPartsOf, fillJson, splitFill, SYS_LOC, volumeBalance, splitSysLosses, collapseSysLosses, collapseReceipts, expandReceipts, methods, perms, V11_SQL, V12_SQL, FLUID_COST_SQL, evaluateFluids, moves, stockMoves, priceUnitM3, lossGroup, SECTION, TYPES, HOLE, ACTIVE_TYPES, LOSS_GROUPS, WHOLE_MUD };
