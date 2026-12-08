@@ -192,23 +192,20 @@ const V30_SQL = 'ALTER TABLE report_fluid_tx ADD COLUMN entered_at TEXT; ALTER T
 // The hole fill split over the tanks of a system: volumes typed for some tanks (dist) are taken from them; the rest is
 // split over the other tanks in proportion to their volume before the fill (all tanks when none was typed). A negative
 // fill (mud back from the hole) is always split by volume. Returns { parts, typed, error }.
-function splitFill(fill, pits, before, dist) {
-  const w = (l) => Math.max(0, before(l));
-  const byVol = (list, v) => {
-    if (!list.length || Math.abs(v) < 1e-12) return [];
-    const W = list.reduce((a, l) => a + w(l), 0);
-    let put = 0;
-    return list.map((l, k) => { const x = k === list.length - 1 ? v - put : W > 0 ? v * w(l) / W : v / list.length; put += x; return { key: l.key, volume_m3: x, auto: true }; });
-  };
+function splitFill(fill, pits, dist) {
   const keys = new Set(pits.map((l) => l.key));
-  const typed = fill > 0 && Array.isArray(dist) ? dist.filter((d) => d && keys.has(String(d.loc)) && num(d.volume_m3) !== null && num(d.volume_m3) >= 0).map((d) => ({ key: String(d.loc), volume_m3: num(d.volume_m3), auto: false })) : [];
-  if (!typed.length) return { parts: byVol(pits, fill), typed: 0, error: null };
-  const T = typed.reduce((a, d) => a + d.volume_m3, 0);
-  const rest = fill - T;
-  if (rest < -1e-6) return { parts: typed, typed: T, error: `${+T.toFixed(3)} m³ is typed to take from the tanks but the hole takes only ${+fill.toFixed(3)} m³ today (${+(-rest).toFixed(3)} m³ too much).` };
-  const others = pits.filter((l) => !typed.some((d) => d.key === l.key));
-  if (rest > 1e-6 && !others.length) return { parts: typed, typed: T, error: `${+T.toFixed(3)} m³ of the ${+fill.toFixed(3)} m³ for the hole is taken from the tanks; ${+rest.toFixed(3)} m³ still to take from a tank.` };
-  return { parts: [...typed, ...(rest > 1e-6 ? byVol(others, rest) : [])], typed: T, error: null };
+  const sgn = fill < 0 ? -1 : 1; const mag = Math.abs(fill);
+  // The volumes typed for the tanks (positive: taken from the tank for the hole; for a smaller hole, put back into it).
+  const typed = Array.isArray(dist) ? dist.filter((d) => d && keys.has(String(d.loc)) && num(d.volume_m3) !== null && num(d.volume_m3) >= 0).map((d) => ({ key: String(d.loc), volume_m3: sgn * num(d.volume_m3), auto: false })) : [];
+  const T = typed.reduce((a, d) => a + Math.abs(d.volume_m3), 0);
+  const diff = mag - T;
+  let error = null;
+  if (mag > 1e-6 || T > 1e-6) {
+    const verb = sgn > 0 ? 'take from the tanks' : 'put back into the tanks';
+    if (diff > 1e-6) error = `${+T.toFixed(3)} of the ${+mag.toFixed(3)} m³ is typed; ${+diff.toFixed(3)} m³ still to ${verb}.`;
+    else if (diff < -1e-6) error = `${+T.toFixed(3)} m³ is typed but the hole ${sgn > 0 ? 'takes' : 'gives back'} only ${+mag.toFixed(3)} m³ today (${+(-diff).toFixed(3)} m³ too much).`;
+  }
+  return { parts: typed, typed: T, error };
 }
 // Daily cost of whole mud received on a report (SQL, for the report list and dashboard).
 const FLUID_COST_SQL = (rid) => `(SELECT COALESCE(SUM(ft.volume_m3 / ft.price_unit_m3 * ft.unit_price), 0) FROM report_fluid_tx ft
@@ -298,7 +295,7 @@ function evaluateFluids(locs, tx, o = {}) {
   if (productUnknown) warnings.push({ section: SECTION, message: `${productUnknown} product line${productUnknown > 1 ? 's' : ''} of 13.0 not counted in the volume (no pack size or SG in the master inventory).` });
   // Hole: the calculated volume; the change and the hole losses are made up from the fill pit.
   const holeLoc = byKey.get(HOLE);
-  let fill = 0; let fillLoc = null; let fillParts = [];
+  let fill = 0; let fillLoc = null; let fillParts = []; let fillTanks = []; let fillTaken = 0;
   if (auto) {
     const s = sums.get(HOLE);
     const before = holeLoc.opening_m3 + s.transfer_in - s.transfer_out_int - s.loss - s.sent_out + s.adj + s.whole_mud + s.base_fluid + s.water + s.built;
@@ -306,22 +303,21 @@ function evaluateFluids(locs, tx, o = {}) {
     s.fill += fill;
     const sysFill = SYS_LOC[hole.fill_loc] || null;
     if (sysFill) {
-      // The Active or the Reserve system: the fill is taken from its tanks in service (as typed, else by volume).
+      // The Active or the Reserve system: the fill is taken from its tanks in service as the user types it for each tank.
       const pits = locs.filter((l) => l.kind === 'pit' && l.system === sysFill && l.status !== 'Out of service');
       const before = (l) => { const x = sums.get(l.key); return l.opening_m3 + x.base_fluid + x.water + x.built + x.product + x.weight + x.whole_mud + x.transfer_in - x.transfer_out_int - x.loss - x.sent_out + x.adj; };
       if (pits.length) {
-        const sp = splitFill(fill, pits, before, hole.fill_dist);
-        fillLoc = hole.fill_loc; fillParts = sp.parts.map((p) => ({ ...p, before_m3: before(byKey.get(p.key)) }));
+        const sp = splitFill(fill, pits, hole.fill_dist);
+        fillLoc = hole.fill_loc; fillTanks = pits.map((l) => ({ key: l.key, before_m3: before(l) }));
+        fillParts = sp.parts.map((p) => ({ ...p, before_m3: before(byKey.get(p.key)) }));
         for (const p of sp.parts) sums.get(p.key).fill -= p.volume_m3;
-        // Rounding left over by typed volumes: booked on the first tank so the hole is always filled in full.
-        const left = fill - sp.parts.reduce((a, p) => a + p.volume_m3, 0);
-        if (Math.abs(left) > 1e-12 && sp.parts.length) { sums.get(sp.parts[0].key).fill -= left; fillParts[0].volume_m3 += left; }
         if (sp.error) errors.push({ section: SECTION, message: `Hole fill from the ${sysFill === 'active' ? 'Active' : 'Reserve'} system: ${sp.error}` });
       } else if (Math.abs(fill) > EPS) warnings.push({ section: SECTION, message: `No tank of the ${sysFill === 'active' ? 'Active' : 'Reserve'} system in service: the change in hole volume is not taken from any pit.` });
     } else {
       fillLoc = hole.fill_loc && byKey.has(hole.fill_loc) && hole.fill_loc !== HOLE ? hole.fill_loc : null;
       if (fillLoc) { sums.get(fillLoc).fill -= fill; fillParts = [{ key: fillLoc, volume_m3: fill, auto: false }]; }
     }
+    fillTaken = fillParts.reduce((a, p) => a + p.volume_m3, 0);
     if (fillLoc || sysFill) { /* taken from the pit or the system (or warned above) */ }
     else if (Math.abs(fill) > EPS) warnings.push({ section: SECTION, message: 'No pit chosen to fill the hole: the change in hole volume is not taken from any pit.' });
   } else if (holeLoc) warnings.push({ section: SECTION, message: `Hole volume not calculated: ${hole.calc ? hole.calc.reason : 'no well geometry'}. The hole is kept from its own movements.` });
@@ -367,12 +363,12 @@ function evaluateFluids(locs, tx, o = {}) {
     active_m3: sumOf('closing_m3', sys('active')), hole_m3: sumOf('closing_m3', sys(HOLE)), reserve_m3: sumOf('closing_m3', sys('reserve')),
     capacity_m3: locations.filter((l) => l.kind === 'pit').reduce((a, l) => a + (l.capacity_m3 || 0), 0),
     mixed_m3: totals.base_fluid_m3 + totals.water_m3 + totals.built_m3 + totals.product_m3 + totals.weight_m3,
-    hole_fill_m3: fill, fill_loc: fillLoc, fill_parts: fillParts, hole_auto: auto, measured: locations.filter((l) => l.measured_m3 !== null).length, transactions: tx.length,
+    hole_fill_m3: fill, fill_loc: fillLoc, fill_parts: fillParts, fill_tanks: fillTanks, hole_untaken_m3: fill - fillTaken, hole_auto: auto, measured: locations.filter((l) => l.measured_m3 !== null).length, transactions: tx.length,
     stock_value: stock.reduce((a, s) => a + (s.value || 0), 0),
   });
   totals.circulating_m3 = totals.active_m3 + totals.hole_m3;
   // Balance of the whole location: transfers inside the well and the hole fill cancel out (unless no pit fills the hole).
-  totals.balance_m3 = totals.opening_m3 + totals.received_m3 + totals.product_m3 + totals.weight_m3 - totals.loss_m3 - totals.sent_out_m3 + totals.adjust_m3 + (auto && !fillLoc ? fill : 0);
+  totals.balance_m3 = totals.opening_m3 + totals.received_m3 + totals.product_m3 + totals.weight_m3 - totals.loss_m3 - totals.sent_out_m3 + totals.adjust_m3 + (auto ? fill - fillTaken : 0);
   return { rows, locations, by_fluid: [...byFluid.values()], stock, hole: hole.calc || null, totals, errors, warnings };
 }
 
@@ -487,7 +483,7 @@ const methods = {
     const pits = locs.filter((l) => l.kind === 'pit');
     const defFill = (pits.find((l) => l.pit_type === 'Active') || pits.find((l) => l.pit_type === 'Suction') || pits.find((l) => l.system === 'active') || pits[0] || {}).key || null;
     const hasSys = (s) => pits.some((l) => l.system === s);
-    const fillLoc = data.fill_loc && (locs.some((l) => l.key === data.fill_loc) || (SYS_LOC[data.fill_loc] && hasSys(SYS_LOC[data.fill_loc]))) ? data.fill_loc : hasSys('active') ? 'sys:active' : defFill;
+    const fillLoc = data.fill_loc && (locs.some((l) => l.key === data.fill_loc) || (SYS_LOC[data.fill_loc] && hasSys(SYS_LOC[data.fill_loc]))) ? data.fill_loc : defFill;
     // Fluid stock opening from the earlier reports.
     const fluids = this._fluidCatalog(report);
     const { timeline } = this._roleTimeline(report.well_id);
@@ -505,7 +501,8 @@ const methods = {
     const groups = EQ.E.after.map((g) => ({ ...g, keys: g.pits.map(String).filter((k) => locs.some((l) => l.key === k)) })).filter((g) => g.keys.length >= 2);
     const grouped = new Set(groups.flatMap((g) => g.keys));
     const measured = Object.fromEntries(Object.entries(data.measured || {}).filter(([k]) => !grouped.has(k)));
-    const opts = { products, measured, hole: { calc, fill_loc: fillLoc, fill_dist: SYS_LOC[fillLoc] ? data.fill_dist : null }, fluids };
+    const fillDist = SYS_LOC[fillLoc] ? (Array.isArray(data.fill_dist) ? data.fill_dist : this._savedFillDist(report.id, fillLoc)) : null;
+    const opts = { products, measured, hole: { calc, fill_loc: fillLoc, fill_dist: fillDist }, fluids };
     let res = evaluateFluids(locs, data.tx, opts);
     // Losses from the Active or the Reserve system: split over its tanks by their volume before the loss.
     const sysTx = splitSysLosses(res.locations, data.tx);
@@ -536,7 +533,7 @@ const methods = {
       const v = tankOf.get(t.to_loc); const w = tankOf.get(t.from_loc); const q = num(t.volume_m3);
       if (v && v !== w && v.kind === 'pit' && v.capacity_m3 > 0 && q > v.capacity_m3 + EPS) res.errors.push({ section: SECTION, message: `Line ${(t.ui_ix ?? i) + 1}, transfer: ${+q.toFixed(3)} m³ into ${v.name} is more than the total capacity of the tank (${+v.capacity_m3.toFixed(3)} m³).` });
     }
-    res.fill_loc = fillLoc; res.fill_dist = SYS_LOC[fillLoc] && Array.isArray(data.fill_dist) ? data.fill_dist : null;
+    res.fill_loc = fillLoc; res.fill_dist = fillDist;
     for (const g of groupsOf(data.tx)) {
       if (g.total === null) continue;
       const diff = g.total - g.sum;
@@ -616,6 +613,18 @@ const methods = {
     return { tank: { id: pit.id, key, name: pit.name, code: pit.pit_code, pit_type: pit.pit_type, system, status: pit.status, capacity_m3: capOf(pit.id) }, rows, closing_m3: bal };
   },
 
+  // The tank volumes of a system hole fill as saved: as typed, else (saved before build 53, split automatically) the
+  // volumes booked then, so the report keeps its figures until the user changes them.
+  _savedFillDist(reportId, fillLoc) {
+    if (!SYS_LOC[fillLoc]) return null;
+    const saved = this._get('SELECT fill_loc, fill_json FROM report_fluid WHERE report_id = ?', [reportId]);
+    if (!saved || saved.fill_loc !== fillLoc) return null;
+    const j = fillJson(saved);
+    if (Array.isArray(j.dist)) return j.dist;
+    if (Array.isArray(j.parts)) return j.parts.filter((p) => p && p.key).map((p) => ({ loc: String(p.key), volume_m3: Math.abs(num(p.volume_m3) || 0) }));
+    return null;
+  },
+
   getReportFluids(reportId) {
     const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
     if (!report) throw new Error('Report not found.');
@@ -625,7 +634,7 @@ const methods = {
     let measured = {};
     try { measured = saved && saved.measured ? JSON.parse(saved.measured) : {}; } catch (e) { measured = {}; }
     const data = { tx: collapseSysLosses(collapseReceipts(tx)), measured, include_treatment: saved ? !!saved.include_treatment : true, fill_loc: saved ? saved.fill_loc : null,
-      fill_dist: saved ? (fillJson(saved).dist || null) : null,
+      fill_dist: saved ? this._savedFillDist(reportId, saved.fill_loc) : null,
       roles: saved && saved.roles_json ? JSON.parse(saved.roles_json) : {}, equal: cleanEqual(saved && saved.equal_json ? JSON.parse(saved.equal_json) : {}),
       mixes: this._savedMixes ? this._savedMixes(reportId) : [] };
     const prev = this._get('SELECT report_no FROM reports WHERE well_id = ? AND (report_date < ? OR (report_date = ? AND report_no < ?)) ORDER BY report_date DESC, report_no DESC LIMIT 1', [report.well_id, report.report_date, report.report_date, report.report_no]);
@@ -816,12 +825,12 @@ function volumeBalance(res, txIn) {
   add('locations', 'Each pit and the hole: opening + movements = closing', !bad.length, bad.length ? bad.join(', ') : `${locs.length} locations checked`);
   // 2. The whole location: opening + received + products − losses − sent out ± adjustments = closing.
   const dTot = t.closing_m3 - t.balance_m3;
-  add('location', 'Total on location: opening + in − out = closing', Math.abs(dTot) <= TOL, `opening ${V(t.opening_m3)} + received ${V(t.received_m3)} + products ${V((t.product_m3 + t.weight_m3))} − losses ${V(t.loss_m3)} − sent out ${V(t.sent_out_m3)} ${t.adjust_m3 < 0 ? '−' : '+'} adjustments ${V(Math.abs(t.adjust_m3))}${t.hole_auto && !t.fill_loc && Math.abs(t.hole_fill_m3) > 1e-9 ? ` + hole change ${V(t.hole_fill_m3)}` : ''} = ${V(t.balance_m3)}; closing ${V(t.closing_m3)}`, dTot);
+  add('location', 'Total on location: opening + in − out = closing', Math.abs(dTot) <= TOL, `opening ${V(t.opening_m3)} + received ${V(t.received_m3)} + products ${V((t.product_m3 + t.weight_m3))} − losses ${V(t.loss_m3)} − sent out ${V(t.sent_out_m3)} ${t.adjust_m3 < 0 ? '−' : '+'} adjustments ${V(Math.abs(t.adjust_m3))}${t.hole_auto && Math.abs(t.hole_untaken_m3 || 0) > 1e-9 ? ` + hole change not taken from a tank ${V(t.hole_untaken_m3)}` : ''} = ${V(t.balance_m3)}; closing ${V(t.closing_m3)}`, dTot);
   // 3. Transfers inside the well: what leaves one location arrives in another (the hole fill included).
   const tin = locs.reduce((a, l) => a + l.transfer_in, 0); const tout = locs.reduce((a, l) => a + l.transfer_out_int, 0);
   const fill = locs.reduce((a, l) => a + l.fill, 0);
-  const dTr = tin - tout + (t.fill_loc ? fill : 0);
-  add('transfers', 'Internal transfers and hole fill: out = in', Math.abs(dTr) <= TOL, `transfers out ${V(tout)}, in ${V(tin)}${t.hole_auto ? `; hole fill ${V(t.hole_fill_m3 || 0)} ${SYS_LOC[t.fill_loc] ? `from ${(t.fill_parts || []).length} tank${(t.fill_parts || []).length === 1 ? '' : 's'} of the ${SYS_LOC[t.fill_loc] === 'active' ? 'Active' : 'Reserve'} system` : t.fill_loc ? 'from the fill pit' : 'from no pit'}` : ''}`, dTr);
+  const dTr = tin - tout + (t.fill_loc ? fill : 0) - (SYS_LOC[t.fill_loc] ? (t.hole_untaken_m3 || 0) : 0);
+  add('transfers', 'Internal transfers and hole fill: out = in', Math.abs(dTr) <= TOL, `transfers out ${V(tout)}, in ${V(tin)}${t.hole_auto ? `; hole fill ${V(t.hole_fill_m3 || 0)} ${SYS_LOC[t.fill_loc] ? `from ${(t.fill_parts || []).length} tank${(t.fill_parts || []).length === 1 ? '' : 's'} of the ${SYS_LOC[t.fill_loc] === 'active' ? 'Active' : 'Reserve'} system${Math.abs(t.hole_untaken_m3 || 0) > 1e-9 ? ` (${V(t.hole_untaken_m3)} not yet taken from a tank)` : ''}` : t.fill_loc ? 'from the fill pit' : 'from no pit'}` : ''}`, dTr);
   // 4. Receipts: the volume received is all in tanks.
   const groups = groupsOf((txIn || []).filter((x) => x.tx_type === 'receipt'));
   const open = groups.filter((g) => g.total !== null && Math.abs(g.total - g.sum) > 1e-6);

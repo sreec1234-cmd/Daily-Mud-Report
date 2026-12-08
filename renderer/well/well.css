@@ -544,3 +544,5 @@ select.cem-sel.yes { border-color: var(--ok); color: var(--ok); font-weight: 600
 .fl-table td[data-fxa] { min-width: 170px; }
 .fl-table td[data-fxa] span { display: block; white-space: nowrap; }
 .fl-table td[data-fdir] { white-space: nowrap; }
+
+.fill-tanks input[data-fdist].bad { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
