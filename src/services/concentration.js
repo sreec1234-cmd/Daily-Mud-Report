@@ -179,10 +179,14 @@
       const H = [...locs.values()].find((l) => l.system === 'hole');
       if (H && d.hole_m3 !== null && d.hole_m3 !== undefined) {
         const fill = Number(d.hole_fill_m3) || 0;
-        if (Math.abs(fill) > 1e-12 && d.fill_loc && locs.has(d.fill_loc)) {
-          const from = fill > 0 ? d.fill_loc : H.key; const to = fill > 0 ? H.key : d.fill_loc;
-          const pm = take(from, Math.abs(fill), to);
-          sources.push({ source: '14.0', report_id: d.id, report_no: d.report_no, line: null, kind: 'hole fill (calculated)', volume_m3: Math.abs(fill), location: `${locs.get(from).name} → ${locs.get(to).name}`, product_masses: Object.fromEntries(pm) });
+        // The fill by tank (a system fill is taken from several tanks), else the one fill pit.
+        const parts = Array.isArray(d.fill_parts) && d.fill_parts.length ? d.fill_parts : d.fill_loc ? [{ key: d.fill_loc, volume_m3: fill }] : [];
+        if (Math.abs(fill) > 1e-12) for (const p of parts) {
+          const q = Number(p.volume_m3) || 0;
+          if (Math.abs(q) < 1e-12 || !locs.has(p.key)) continue;
+          const from = q > 0 ? p.key : H.key; const to = q > 0 ? H.key : p.key;
+          const pm = take(from, Math.abs(q), to);
+          sources.push({ source: '14.0', report_id: d.id, report_no: d.report_no, line: null, kind: 'hole fill (calculated)', volume_m3: Math.abs(q), location: `${locs.get(from).name} → ${locs.get(to).name}`, product_masses: Object.fromEntries(pm) });
         }
         if (holeStart <= 1e-12 && d.hole_m3 > 1e-12) warnings.push('The hole is taken as full of mud at the concentration of the active system (first report with a calculated hole volume): shown as volume correction.');
         if (Math.abs(V.get(H.key) - d.hole_m3) > 1e-12) neutral(H.key, d.hole_m3);

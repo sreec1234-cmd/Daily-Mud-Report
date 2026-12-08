@@ -132,6 +132,47 @@ test('hole volume from the geometry: the change and the hole losses come out of 
   near(v2.locations.find((l) => l.key === String(active)).opening_m3, 18, 1e-9);
 });
 
+test('hole fill from the Active or the Reserve system: split over its tanks by volume or as typed, carried to the next report', async () => {
+  const { db, wellId, active, reserve, r1 } = await setup();
+  const active2 = db.savePit(wellId, { pit_code: 'P3', name: 'Active 2', pit_type: 'Active', shape: 'Rectangular', length_m: 6, width_m: 2.5, height_m: 2.4, initial_volume_m3: 30 });
+  const geo = (md) => ({ md_m: md, bit_depth_m: md, casing: [{ description: '9-5/8"', id_mm: 8.835 * IN, top_md_m: 0, shoe_md_m: 1000 }], openhole: { hole_size_mm: 8.5 * IN, start_md_m: 1000, end_md_m: md } });
+  db.saveReportS2(r1, { md_m: 1200, casing: [{ description: '9-5/8"', od_mm: 9.625 * IN, id_mm: 8.835 * IN, top_md_m: 0, shoe_md_m: 1000 }], openhole: { hole_size_mm: 8.5 * IN, start_md_m: 1000, end_md_m: 1200 } });
+  // A new report defaults to the Active system: a 5 m3 hole loss is taken from Active 1 (20) and Active 2 (30) as 2 and 3.
+  const v = db.validateReportFluids(r1, { tx: [{ tx_type: 'loss', sub_type: 'Formation (downhole)', from_loc: 'hole', volume_m3: 5 }] });
+  assert.equal(v.fill_loc, 'sys:active');
+  const L = (res, k) => res.locations.find((l) => l.key === String(k));
+  near(L(v, active).closing_m3, 18, 1e-9); near(L(v, active2).closing_m3, 27, 1e-9); near(L(v, reserve).closing_m3, 10, 1e-9);
+  near(v.totals.closing_m3, v.totals.balance_m3, 1e-9);
+  assert.ok(v.balance.ok, JSON.stringify(v.balance.checks.filter((c) => !c.ok)));
+  // Typed: 4 from Active 1, the rest (1) from Active 2.
+  const v2 = db.validateReportFluids(r1, { tx: [{ tx_type: 'loss', sub_type: 'Formation (downhole)', from_loc: 'hole', volume_m3: 5 }], fill_loc: 'sys:active', fill_dist: [{ loc: String(active), volume_m3: 4 }] });
+  near(L(v2, active).closing_m3, 16, 1e-9); near(L(v2, active2).closing_m3, 29, 1e-9);
+  assert.ok(v2.balance.ok);
+  // More typed than the hole takes: an error, and Validate & save refuses it.
+  const bad = { tx: [{ tx_type: 'loss', sub_type: 'Formation (downhole)', from_loc: 'hole', volume_m3: 5 }], fill_loc: 'sys:active', fill_dist: [{ loc: String(active), volume_m3: 4 }, { loc: String(active2), volume_m3: 2 }] };
+  assert.match(db.validateReportFluids(r1, bad).errors.map((e) => e.message).join(' | '), /Hole fill from the Active system: 6 m³ is typed .*(1 m³ too much)/);
+  assert.throws(() => db.saveReportFluids(r1, bad, { strict: true }), /too much/);
+  // From the Reserve system; saved, the parts carry the tank volumes to the next report.
+  const s1 = db.saveReportFluids(r1, { tx: [{ tx_type: 'loss', sub_type: 'Formation (downhole)', from_loc: 'hole', volume_m3: 5 }], fill_loc: 'sys:reserve' });
+  near(L(s1, reserve).closing_m3, 5, 1e-9);
+  const g = db.getReportFluids(r1);
+  assert.equal(g.fill_loc, 'sys:reserve'); assert.equal(g.fill_dist, null);
+  const r2 = db.saveReport({ well_id: wellId, report_no: 2, report_date: '2027-01-06' });
+  const n2 = db.validateReportFluids(r2, { tx: [] }, { geometry: geo(1200) });
+  near(L(n2, reserve).opening_m3, 5, 1e-9); near(L(n2, active).opening_m3, 20, 1e-9); near(L(n2, active2).opening_m3, 30, 1e-9);
+  const led = db.fluidTankLedger(wellId, String(reserve));
+  near(led.closing_m3, 5, 1e-9);
+  assert.match(led.rows.map((x) => x.description).join(' | '), /share of the Reserve system/);
+  // Typed split saved and read back.
+  db.saveReportFluids(r1, { tx: [{ tx_type: 'loss', sub_type: 'Formation (downhole)', from_loc: 'hole', volume_m3: 5 }], fill_loc: 'sys:active', fill_dist: [{ loc: String(active), volume_m3: 4 }] });
+  assert.deepEqual(db.getReportFluids(r1).fill_dist, [{ loc: String(active), volume_m3: 4 }]);
+  const n3 = db.validateReportFluids(r2, { tx: [] }, { geometry: geo(1200) });
+  near(L(n3, active).opening_m3, 16, 1e-9); near(L(n3, active2).opening_m3, 29, 1e-9); near(L(n3, reserve).opening_m3, 10, 1e-9);
+  // One pit, as before.
+  db.saveReportFluids(r1, { tx: [{ tx_type: 'loss', sub_type: 'Formation (downhole)', from_loc: 'hole', volume_m3: 5 }], fill_loc: String(active2) });
+  near(L(db.validateReportFluids(r2, { tx: [] }, { geometry: geo(1200) }), active2).opening_m3, 25, 1e-9);
+});
+
 test('checks: negative closing, same pit both ends, missing locations, over capacity, measured difference; product volume can be left out', async () => {
   const { db, bar, active, reserve, r1 } = await setup();
   const v = db.validateReportFluids(r1, { tx: [

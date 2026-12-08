@@ -85,6 +85,7 @@ const methods = {
       let lines = this._all("SELECT seq, sub_type, product_id, qty, pit_id, section_id FROM report_inventory_tx WHERE report_id = ? AND tx_type = 'consumption' ORDER BY seq", [r.id]);
       let include = f ? f.include_treatment !== 0 : true;
       let fillLoc = f ? f.fill_loc : null; let fill = f ? num(f.hole_fill_m3) : null; let hole = f ? num(f.hole_m3) : null;
+      let fillParts = f ? require('./reportfluids').fillPartsOf(f) : [];
       if (live && live.reportId === r.id) {
         // The consumption of a mix as on screen goes into the tanks of the mix (its share of the volume mixed).
         const liveData = live.fluidData ? this._cleanFluidData(r, live.fluidData, { inventoryTx: Array.isArray(live.inventoryTx) ? live.inventoryTx : null }) : null;
@@ -100,10 +101,11 @@ const methods = {
           include = data.include_treatment;
           const T = liveEval.totals;
           fillLoc = T.fill_loc || liveEval.fill_loc; fill = T.hole_auto ? T.hole_fill_m3 : null; hole = T.hole_auto ? T.hole_m3 : null;
+          fillParts = (T.fill_parts || []).map((p) => ({ key: p.key, volume_m3: p.volume_m3 }));
         }
       }
       tx = tx.map((t) => ({ ...t, conc: t.tx_type === 'receipt' ? cleanConc(t.conc !== undefined && t.conc !== null ? t.conc : t.conc_json) : null }));
-      return { id: r.id, report_no: r.report_no, report_date: r.report_date, section_id: r.section_id, roles: rolesOf.get(r.id) || {}, tx, lines, include_treatment: include, fill_loc: fillLoc, hole_fill_m3: fill, hole_m3: hole,
+      return { id: r.id, report_no: r.report_no, report_date: r.report_date, section_id: r.section_id, roles: rolesOf.get(r.id) || {}, tx, lines, include_treatment: include, fill_loc: fillLoc, fill_parts: fillParts, hole_fill_m3: fill, hole_m3: hole,
         mud_kgm3: this._concMudWeight(r.id) };
     });
     return { days, liveEval };

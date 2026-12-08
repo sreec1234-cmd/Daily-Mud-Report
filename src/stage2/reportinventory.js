@@ -285,6 +285,9 @@ const methods = {
     const ok = (k) => (k !== null && k !== undefined && pits.some((p) => String(p.id) === String(k)) ? Number(k) : null);
     const saved = (this._get('SELECT fill_loc FROM report_fluid WHERE report_id = ?', [report.id]) || {}).fill_loc;
     const def = pits.find((p) => p.pit_type === 'Active') || pits.find((p) => p.pit_type === 'Suction') || pits[0];
+    // A fill from the Reserve system: the hole share of a mix goes through the first Reserve tank.
+    const sys = String(fillLoc || saved || '');
+    if (sys === 'sys:reserve') { const tr = require('./tankroles'); const r = pits.find((p) => tr.baseRole(p) === 'reserve'); if (r) return r.id; }
     return ok(fillLoc) || ok(saved) || (def ? def.id : null);
   },
   // Mixes ready to book in 14.0: the hole of the Active system through its pit, and the volume mixed worked out from

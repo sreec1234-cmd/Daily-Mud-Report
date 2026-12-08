@@ -78,7 +78,7 @@ const methods = {
   _txResave(kind, reportId, lines) {
     if (kind === 'fluid') {
       const d = this.getReportFluids(reportId);
-      return this.saveReportFluids(reportId, { tx: lines, measured: d.measured, include_treatment: d.include_treatment, fill_loc: d.fill_loc, roles: d.roles || {}, equal: d.equal });
+      return this.saveReportFluids(reportId, { tx: lines, measured: d.measured, include_treatment: d.include_treatment, fill_loc: d.fill_loc, fill_dist: d.fill_dist, roles: d.roles || {}, equal: d.equal });
     }
     return this.saveReportInventory(reportId, lines);
   },
