@@ -432,6 +432,8 @@ const methods = {
     // Mud checks, with the plan from the mud programme.
     const checks = (mud.checks || []).slice(0, 3);
     if ((mud.checks || []).length > 3) warnings.push(`The report has ${mud.checks.length} mud checks; the DMR shows the first 3.`);
+    // The DMR layout holds the checks of one fluid type: a second fluid (10.0) is not printed.
+    if (mud.fluid2 && (mud.fluid2.checks || []).length) warnings.push(`The second fluid of 10.0 (${mud.fluid2.fluid_type}, ${mud.fluid2.checks.length} check${mud.fluid2.checks.length > 1 ? 's' : ''}) is not printed: the DMR has the mud check columns of one fluid type (${mud.fluid_type}).`);
     const calc = (mud.check && mud.check.calc) || [];
     const lim = (mud.spec && mud.spec.limits) || {};
     const extra = (re) => (mud.extra || []).find((x) => re.test(String(x.name || '')));

@@ -174,3 +174,7 @@ tr.sel-model td { background: var(--accent-soft); }
 .checks tr.spec-status td { background: var(--head); }
 .badge.bad { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
 .badge.ok { background: var(--ok-soft); color: var(--ok); }
+/* Close button at the top of the program */
+.brand { position: relative; }
+.quit-btn { display: block; margin-top: 10px; width: 100%; padding: 6px 8px; border: 1px solid #c0392b; border-radius: 6px; background: #c0392b; color: #fff; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.quit-btn:hover { background: #a93226; }

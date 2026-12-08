@@ -12,4 +12,5 @@ contextBridge.exposeInMainWorld('api', {
   info: () => ipcRenderer.invoke('app:info'),
   backup: () => unwrap(ipcRenderer.invoke('app:backup')),
   showDb: () => ipcRenderer.invoke('app:showDb'),
+  quit: () => ipcRenderer.invoke('app:quit'),
 });

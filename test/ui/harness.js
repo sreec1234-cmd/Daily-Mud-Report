@@ -26,6 +26,7 @@ const SHIM = `
     info: () => post('/__info', {}),
     backup: async () => null,
     showDb: async () => null,
+    quit: async () => null,
   };
 }());`;
 

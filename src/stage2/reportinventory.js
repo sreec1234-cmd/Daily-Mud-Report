@@ -14,7 +14,8 @@ const MIX = require('./mixing');
 
 const SECTION = '2.13';
 const TYPES = {
-  receipt: { label: 'Receipt', subs: ['Purchase', 'Transfer in'] },
+  // Warehouse and Supplier (build 49) first; Purchase and Transfer in stay for the lines saved with them.
+  receipt: { label: 'Receipt', subs: ['Warehouse', 'Supplier', 'Purchase', 'Transfer in'] },
   consumption: { label: 'Consumption', subs: ['Fresh mix', 'Treatment'] },
   transfer_out: { label: 'Transfer out', subs: ['Rig', 'Warehouse', 'Other'] },
   adjustment: { label: 'Adjustment', subs: ['Damaged', 'Returned', 'Correction'] },

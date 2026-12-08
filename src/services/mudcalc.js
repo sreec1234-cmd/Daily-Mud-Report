@@ -302,5 +302,22 @@
     return { errors, warnings, calc };
   }
 
-  return { FLUIDS, SALTS, MODELS, SPEEDS, MAX_CHECKS, DEFAULTS, LB100FT2, PPB, RPM_TO_RATE, fluidOf, brineSg, wtFromSolution, rheology, calcCheck, evaluate, SPEC, SPEC_LABELS, specLimits, specStatus, owrRange };
+  // The mud properties of a report: the fluid of the report (checked against the mud programme) and, when the report
+  // has one, a second fluid (for example WBM beside OBM) with its own fluid type and checks, not compared with the
+  // programme. Its messages say "Fluid 2". → { errors, warnings, calc, fluid2: { calc } | null }.
+  function evaluateAll(m, limits = null) {
+    const r = evaluate(m, limits);
+    const f2 = m && m.fluid2;
+    if (!f2) return { ...r, fluid2: null };
+    const r2 = evaluate(f2, null);
+    const tag = `Fluid 2 (${(FLUIDS[f2.fluid_type] || {}).label || f2.fluid_type || 'second fluid'})`;
+    const lower = (s) => s.charAt(0).toLowerCase() + s.slice(1);
+    return {
+      errors: [...r.errors, ...r2.errors.map((e) => ({ ...e, fluid: 2, message: `${tag}, ${lower(e.message)}` }))],
+      warnings: [...r.warnings, ...r2.warnings.map((e) => ({ ...e, fluid: 2, message: `${tag}, ${lower(e.message)}` }))],
+      calc: r.calc, fluid2: { calc: r2.calc },
+    };
+  }
+
+  return { FLUIDS, SALTS, MODELS, SPEEDS, MAX_CHECKS, DEFAULTS, LB100FT2, PPB, RPM_TO_RATE, fluidOf, brineSg, wtFromSolution, rheology, calcCheck, evaluate, evaluateAll, SPEC, SPEC_LABELS, specLimits, specStatus, owrRange };
 }));

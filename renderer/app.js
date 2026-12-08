@@ -701,6 +701,13 @@ function renderUserbox() {
   $$('.nav[data-perm]').forEach((b) => b.classList.toggle('hidden', !can(b.dataset.perm)));
 }
 
+// Close button at the top of the program (unsaved changes are asked about first).
+if ($('#quitBtn')) $('#quitBtn').onclick = async () => {
+  if (!confirmLeave()) return;
+  if (!window.confirm('Close Daily Mud Report?')) return;
+  try { await api.quit(); } catch (e) { window.close(); }
+};
+
 (async function start() {
   const status = await api.db('authStatus');
   S1.user = status.user || await loginScreen(status);

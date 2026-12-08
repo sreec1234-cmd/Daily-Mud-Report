@@ -43,6 +43,8 @@ function registerIpc() {
   });
 
   ipcMain.handle('app:showDb', () => shell.showItemInFolder(dbPath()));
+  // Close button at the top of the window: the window asks about unsaved changes first.
+  ipcMain.handle('app:quit', () => { setImmediate(() => app.quit()); return true; });
 }
 
 function createWindow() {

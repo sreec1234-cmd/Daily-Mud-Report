@@ -188,7 +188,7 @@ test('checks of the old mud properties screen are read into 2.10 in canonical un
 
 test('database version 6 has the mud properties table and the SI units for it', async () => {
   const { db } = await setup();
-  assert.equal(db._scalar('PRAGMA user_version'), 27);
+  assert.equal(db._scalar('PRAGMA user_version'), 28);
   assert.equal(db._scalar("SELECT COUNT(*) FROM sqlite_master WHERE name = 'report_mud'"), 1);
   const si = db._profileItems(db._scalar("SELECT id FROM unit_profiles WHERE kind = 'si'"));
   assert.deepEqual([si.cake_thickness, si.consistency], ['mm', 'Pa.s^n']);
@@ -226,4 +226,30 @@ test('2.10 compares each check with the mud programme interval specification', a
   const other = await setup();
   const r2 = other.db.saveReport({ well_id: other.wellId, report_no: 1, report_date: '2027-01-05' });
   assert.equal(other.db.getReportMud(r2).spec, null);
+});
+
+test('10.0: a second fluid (WBM beside OBM) is saved with its own checks and copied with the previous day', async () => {
+  const { db, wellId } = await setup();
+  const r1 = db.saveReport({ well_id: wellId, report_no: 1, report_date: '2027-01-05', mud_type: 'OBM' });
+  assert.equal(db.previousReportMud(r1), null, 'no earlier report');
+  const res = db.saveReportMud(r1, {
+    fluid_type: 'OBM', salt_type: 'CaCl2', base_sg: 0.81, lgs_sg: 2.6, hgs_sg: 4.2, checks: [{ mw: 13 * PPG, r600: 60, r300: 38 }],
+    fluid2: { fluid_type: 'WBM', base_sg: 1, lgs_sg: 2.6, hgs_sg: 4.2, checks: [{ mw: 9.5 * PPG, r600: 40, r300: 25 }, { r600: 20, r300: 30 }] },
+  });
+  // The second fluid is checked on its own, its messages named "Fluid 2".
+  assert.ok(res.errors.some((e) => /^Fluid 2 \(Water based mud \(WBM\)\), check 2: 600 rpm/.test(e.message)));
+  const back = db.getReportMud(r1);
+  assert.equal(back.fluid_type, 'OBM'); assert.equal(back.fluid2.fluid_type, 'WBM'); assert.equal(back.fluid2.salt_type, 'NaCl');
+  assert.equal(back.fluid2.checks.length, 2); near(back.check.fluid2.calc[0].pv, 15); near(back.check.calc[0].pv, 22);
+  // The report list keeps the checks of the first fluid.
+  assert.equal(db._scalar('SELECT COUNT(*) FROM mud_checks WHERE report_id = ?', [r1]), 1);
+  // Next report: the second fluid is offered again without checks; the previous day's properties can be copied.
+  const r2 = db.saveReport({ well_id: wellId, report_no: 2, report_date: '2027-01-06', mud_type: 'OBM' });
+  const next = db.getReportMud(r2);
+  assert.equal(next.fluid2.fluid_type, 'WBM'); assert.equal(next.fluid2.checks.length, 0);
+  const prev = db.previousReportMud(r2);
+  assert.equal(prev.report_no, 1); assert.equal(prev.checks.length, 1); near(prev.checks[0].mw, 13 * PPG); assert.equal(prev.fluid2.checks.length, 2);
+  // A second fluid with no values is not kept.
+  db.saveReportMud(r1, { fluid_type: 'OBM', checks: [{ mw: 13 * PPG }], fluid2: { fluid_type: 'WBM', checks: [{}] } });
+  assert.equal(db.getReportMud(r1).fluid2, null);
 });
