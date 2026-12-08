@@ -2329,7 +2329,9 @@ function fluidsTab(body, fl, cb) {
 
 // 14.0 daily mud losses: Active or Reserve mud loss → tank → kind of loss → volume → Confirm; taken from that tank.
 function mountLossBox(el, fl, cb) {
-  const q = fl.lossq || (fl.lossq = { sys: 'active', tank: null, kind: null, vol: null });
+  // q.vols: { tank key: volume lost (m³) } as typed for the system chosen.
+  const q = fl.lossq || (fl.lossq = { sys: 'active', kind: null, vols: {} });
+  if (!q.vols) q.vols = {};
   const ck = cb.getCheck(); const locs = (ck.tanks || ck.locations || []);
   const pits = locs.filter((l) => l.kind === 'pit' && l.status !== 'Out of service');
   const sysOfL = (l) => (l.system === 'reserve' ? 'reserve' : 'active');
@@ -2338,42 +2340,45 @@ function mountLossBox(el, fl, cb) {
   const kinds = ((fl.options.types.loss || {}).subs || []).filter((k) => !(fl.options.from_hole || []).includes(k));
   if (!q.kind || !kinds.includes(q.kind)) q.kind = kinds[0] || null;
   const L = pits.filter((l) => sysOfL(l) === q.sys);
-  if (q.tank && !L.some((l) => l.key === q.tank)) q.tank = null;
-  if (!q.tank && L.length === 1) q.tank = L[0].key;
-  el.innerHTML = `<div class="xfer-box"><div class="fill-q">Daily mud losses <span class="muted small" style="font-weight:400">Active or Reserve → tank → volume lost → Confirm. Losses downhole come from the hole (Formation, cuttings…): add them with "+ Add loss" below.</span></div>
-    <div class="fill-row">${sysCards('data-lqsys', q.sys, tot, n, (s) => (s === 'active' ? 'ACTIVE MUD LOSS' : 'RESERVE MUD LOSS'))}</div>
-    <div class="xfer-row" style="margin-top:10px">
-      <label>Tank<select data-lq="tank"><option value="">Tank… (choose)</option>${L.map((l) => tankOpt(l, q.tank)).join('')}</select></label>
-      <label>Kind of loss<select data-lq="kind">${kinds.map((k) => `<option value="${esc(k)}" ${q.kind === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></label>
-      <label>Volume lost<span class="qty"><input data-lq="vol" type="number" step="any" min="0" value="${q.vol === null ? '' : esc(dn(q.vol, 'volume'))}" placeholder="0" style="width:100px"><span class="u">${esc(ul('volume'))}</span></span></label>
-      <button class="btn sm" type="button" data-lqall="1" title="All the closing volume of the tank">All of it</button><button class="btn primary" type="button" data-lqok="1">✔ Confirm loss</button></div>
-    <div class="xfer-prev" data-lqprev="1"></div></div>`;
+  const u = ul('volume'); const f = (x) => esc(dv(x, 'volume', 1) || '0');
+  const sysName = q.sys === 'active' ? 'Active' : 'Reserve';
+  const vOf = (k) => Number(q.vols[k]) || 0;
+  const sum = () => L.reduce((a, l) => a + vOf(l.key), 0);
+  const over = (l) => vOf(l.key) > 1e-9 && vOf(l.key) > Math.max(0, Number(l.closing_m3) || 0) + 1e-6;
+  el.innerHTML = `<div class="xfer-box"><div class="fill-q">Daily mud losses <span class="muted small" style="font-weight:400">Choose ACTIVE or RESERVE, type the volume lost from each tank, then Confirm. Losses downhole come from the hole (Formation, cuttings…): add them with "+ Add loss" below.</span></div>
+    <div class="fill-row">${sysCards('data-lqsys', q.sys, tot, n, (s) => (s === 'active' ? 'ACTIVE MUD LOSS' : 'RESERVE MUD LOSS'))}
+      <label class="fill-other">Kind of loss<select data-lq="kind">${kinds.map((k) => `<option value="${esc(k)}" ${q.kind === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></label></div>
+    <div class="fill-tanks"><table class="compact"><thead><tr><th>Tank (${sysName} system)</th><th class="num">${uh('Volume now', 'volume')}</th><th class="num">${uh('Volume lost', 'volume')}</th><th class="num">${uh('After the loss', 'volume')}</th><th class="num">Capacity</th></tr></thead><tbody>
+      ${L.map((l) => `<tr><td>${esc(l.name)}${l.code ? ` <span class="muted small">${esc(l.code)}</span>` : ''}</td><td class="num calc">${f(l.closing_m3)}</td>
+        <td class="num"><span class="qty"><input data-lqv="${esc(l.key)}" type="number" step="any" min="0" value="${q.vols[l.key] ? esc(dn(q.vols[l.key], 'volume')) : ''}" placeholder="0" class="${over(l) ? 'bad' : ''}" title="Volume lost from ${esc(l.name)} (it holds ${f(Math.max(0, l.closing_m3))} ${esc(u)})"><span class="u">${esc(u)}</span></span></td>
+        <td class="num calc ${over(l) ? 'over' : ''}" data-lqa="${esc(l.key)}">${f(l.closing_m3 - vOf(l.key))}</td><td class="num muted">${l.capacity_m3 > 0 ? f(l.capacity_m3) : '–'}</td></tr>`).join('') || `<tr><td colspan="5" class="muted">No ${sysName} tank in service on this report.</td></tr>`}</tbody></table>
+      <div class="fl-dist-foot"><button class="btn sm" type="button" data-lqclear="1" title="Empty all the boxes">Clear</button><span class="fl-dist-sum" data-lqsum="1"></span><span class="spacer"></span><button class="btn primary" type="button" data-lqok="1">✔ Confirm loss</button></div></div></div>`;
   const problem = () => {
-    const l = L.find((x) => x.key === q.tank); const v = Number(q.vol);
-    if (!l) return 'Choose the tank the mud was lost from.';
-    if (!(v > 0)) return 'Enter the volume lost.';
-    if (v > (Number(l.closing_m3) || 0) + 1e-6) return `${l.name} holds only ${dv(Math.max(0, l.closing_m3), 'volume', 2)} ${ul('volume')}: a tank cannot go below empty.`;
+    const S = sum();
+    if (!(S > 0)) return 'Type the volume lost from each tank.';
+    const bad = L.filter(over);
+    if (bad.length) return `${bad.map((l) => `${l.name} holds only ${dv(Math.max(0, l.closing_m3), 'volume', 2)} ${u}`).join('; ')}: a tank cannot go below empty.`;
     return null;
   };
-  const prev = () => {
-    const l = L.find((x) => x.key === q.tank); const v = Number(q.vol) || 0; const p = problem(); const f = (x) => esc(dv(x, 'volume', 1) || '0');
-    $('[data-lqprev]', el).innerHTML = `${l ? `<span>${esc(l.name)}: <b>${f(l.closing_m3)}</b> → <b>${f(l.closing_m3 - v)}</b> ${esc(ul('volume'))}</span><span>${q.sys === 'active' ? 'Active' : 'Reserve'} mud: <b>${f(tot(q.sys))}</b> → <b>${f(tot(q.sys) - v)}</b></span>` : ''}
-      ${p ? `<span class="${/^Choose|^Enter/.test(p) ? 'muted' : 'bad'}">${/^Choose|^Enter/.test(p) ? '' : '⚠ '}${esc(p)}</span>` : '<span class="ok">✓ ready to confirm</span>'}`;
+  const refresh = () => {
+    const S = sum(); const p = problem();
+    for (const l of L) { const td = $(`[data-lqa="${l.key}"]`, el); const inp = $(`[data-lqv="${l.key}"]`, el); if (td) { td.textContent = dv(l.closing_m3 - vOf(l.key), 'volume', 1) || '0'; td.classList.toggle('over', over(l)); } if (inp) inp.classList.toggle('bad', over(l)); }
+    $('[data-lqsum]', el).innerHTML = `${sysName} mud lost today: <b>${f(S)}</b> ${esc(u)} · ${sysName} mud <b>${f(tot(q.sys))}</b> → <b>${f(tot(q.sys) - S)}</b> ${esc(u)} ${p ? `<span class="${/^Type/.test(p) ? 'muted' : 'bad'}">· ${/^Type/.test(p) ? '' : '⚠ '}${esc(p)}</span>` : '<span class="ok">· ✓ ready to confirm</span>'}`;
   };
-  $$('[data-lqsys]', el).forEach((b) => { b.onclick = () => { if (q.sys === b.dataset.lqsys) return; q.sys = b.dataset.lqsys; q.tank = null; mountLossBox(el, fl, cb); }; });
-  $('[data-lq="tank"]', el).onchange = (e) => { q.tank = e.target.value || null; prev(); };
+  $$('[data-lqsys]', el).forEach((b) => { b.onclick = () => { if (q.sys === b.dataset.lqsys) return; q.sys = b.dataset.lqsys; q.vols = {}; mountLossBox(el, fl, cb); }; });
   $('[data-lq="kind"]', el).onchange = (e) => { q.kind = e.target.value || null; };
-  $('[data-lq="vol"]', el).oninput = (e) => { q.vol = cv(e.target.value, 'volume'); prev(); };
-  $('[data-lqall]', el).onclick = () => { const l = L.find((x) => x.key === q.tank); if (!l) { toast('Choose the tank first.', true); return; } q.vol = Math.max(0, Number(l.closing_m3) || 0); $('[data-lq="vol"]', el).value = dn(q.vol, 'volume'); prev(); };
+  $$('[data-lqv]', el).forEach((inp) => { inp.oninput = () => { const v = cv(inp.value, 'volume'); if (v === null || Number.isNaN(v) || !(v > 0)) delete q.vols[inp.dataset.lqv]; else q.vols[inp.dataset.lqv] = v; refresh(); }; });
+  $('[data-lqclear]', el).onclick = () => { q.vols = {}; mountLossBox(el, fl, cb); };
   $('[data-lqok]', el).onclick = () => {
     const p = problem(); if (p) { toast(p, true); return; }
-    const l = L.find((x) => x.key === q.tank);
-    fl.tx.push({ tx_type: 'loss', sub_type: q.kind, from_loc: `sys:${q.sys}`, dist: [{ from_loc: l.key, volume_m3: q.vol }], volume_m3: q.vol, fluid_id: null, fluid_label: l.fluid_type || null, unit_price: null, section_id: null, reference: null, remarks: null, entered_at: nowStamp() });
-    toast(`Loss recorded: ${dv(q.vol, 'volume', 2)} ${ul('volume')} ${(q.kind || '').toLowerCase()} from ${l.name} (${q.sys === 'active' ? 'Active' : 'Reserve'} mud). Save the report to keep it.`);
-    q.vol = null;
+    const dist = L.filter((l) => vOf(l.key) > 0).map((l) => ({ from_loc: l.key, volume_m3: vOf(l.key) }));
+    const S = sum(); const first = L.find((l) => vOf(l.key) > 0);
+    fl.tx.push({ tx_type: 'loss', sub_type: q.kind, from_loc: `sys:${q.sys}`, dist, volume_m3: S, fluid_id: null, fluid_label: (first && first.fluid_type) || null, unit_price: null, section_id: null, reference: null, remarks: null, entered_at: nowStamp() });
+    toast(`Loss recorded: ${dv(S, 'volume', 2)} ${u} ${(q.kind || '').toLowerCase()} from ${dist.map((d) => (L.find((l) => l.key === d.from_loc) || {}).name).join(', ')} (${sysName} mud). Save the report to keep it.`);
+    q.vols = {};
     cb.changed(true);
   };
-  prev();
+  refresh();
 }
 
 // 14.0 tank transfers: Active / Reserve system of each tank on this report, and the direction of a transfer.
