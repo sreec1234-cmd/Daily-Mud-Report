@@ -522,3 +522,25 @@ select.cem-sel.yes { border-color: var(--ok); color: var(--ok); font-weight: 600
 .fill-tanks table { background: var(--panel); }
 .fill-tanks input[data-fdist] { width: 96px; text-align: right; }
 .fill-tanks .fl-dist-foot { display: flex; gap: 10px; align-items: center; margin-top: 6px; }
+
+.fill-tanks-h { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.fill-tanks td.over { color: var(--danger); font-weight: 700; background: color-mix(in srgb, var(--danger) 10%, transparent); }
+/* 14.0 tank transfers */
+.xfer-box { margin: 10px 0; padding: 12px 14px; border: 1px solid var(--accent); border-left: 5px solid var(--accent); border-radius: 10px; background: var(--accent-soft); }
+.xfer-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.xfer-row label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; font-weight: 600; }
+.xfer-row select { min-width: 260px; max-width: 340px; font-size: 13.5px; }
+.xfer-row input#xfVol { width: 110px; text-align: right; }
+.xfer-arrow { font-size: 22px; font-weight: 700; padding-bottom: 4px; color: var(--accent); }
+.xfer-prev { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; margin-top: 8px; font-size: 13px; min-height: 22px; }
+.xfer-prev .bad, .fl-table .bad { color: var(--danger); font-weight: 600; }
+.xfer-prev .ok { color: var(--ok); font-weight: 600; }
+.xfer-sum { margin-top: 6px; }
+.xdir { display: inline-block; padding: 1px 7px; border-radius: 9px; font-size: 11.5px; font-weight: 700; }
+.xdir.active { background: color-mix(in srgb, #16a34a 16%, transparent); color: #15803d; }
+.xdir.reserve { background: color-mix(in srgb, #d97706 18%, transparent); color: #b45309; }
+.xdir.hole { background: var(--group); }
+.xdir-big .xdir { font-size: 13px; padding: 3px 10px; }
+.fl-table td[data-fxa] { min-width: 170px; }
+.fl-table td[data-fxa] span { display: block; white-space: nowrap; }
+.fl-table td[data-fdir] { white-space: nowrap; }

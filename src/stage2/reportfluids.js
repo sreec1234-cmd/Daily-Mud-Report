@@ -223,7 +223,7 @@ function evaluateFluids(locs, tx, o = {}) {
   const auto = !!(hole.calc && hole.calc.ok && byKey.has(HOLE));
   const zero = () => ({ whole_mud: 0, base_fluid: 0, water: 0, built: 0, product: 0, weight: 0, transfer_in: 0, transfer_out_int: 0, fill: 0, loss: 0, sent_out: 0, adj: 0 });
   const sums = new Map(locs.map((l) => [l.key, zero()]));
-  const totals = { received_m3: 0, whole_mud_m3: 0, base_fluid_m3: 0, water_m3: 0, built_m3: 0, product_m3: 0, weight_m3: 0, transfer_m3: 0, loss_m3: 0, sent_out_m3: 0, backload_m3: 0, adjust_m3: 0, fluid_cost: 0, losses: {}, loss_groups: { downhole: 0, sce: 0, surface: 0, dumped: 0 }, receipts: {}, sent: {} };
+  const totals = { received_m3: 0, whole_mud_m3: 0, base_fluid_m3: 0, water_m3: 0, built_m3: 0, product_m3: 0, weight_m3: 0, transfer_m3: 0, transfer_dir: { active_active: 0, active_reserve: 0, reserve_active: 0, reserve_reserve: 0 }, loss_m3: 0, sent_out_m3: 0, backload_m3: 0, adjust_m3: 0, fluid_cost: 0, losses: {}, loss_groups: { downhole: 0, sce: 0, surface: 0, dumped: 0 }, receipts: {}, sent: {} };
   for (const s of subsOf('loss')) totals.losses[s] = 0;
   for (const s of subsOf('receipt')) totals.receipts[s] = 0;
   for (const s of TYPES.transfer_out.subs) totals.sent[s] = 0;
@@ -275,7 +275,12 @@ function evaluateFluids(locs, tx, o = {}) {
       else { s.built += v; totals.built_m3 += v; }
       totals.received_m3 += v; if (t.sub_type in totals.receipts) totals.receipts[t.sub_type] += v;
     }
-    if (t.tx_type === 'transfer' && ok(t.from_loc) && ok(t.to_loc) && t.from_loc !== t.to_loc) { sums.get(t.from_loc).transfer_out_int += v; sums.get(t.to_loc).transfer_in += v; if (!isEq(t)) totals.transfer_m3 += v; }
+    if (t.tx_type === 'transfer' && ok(t.from_loc) && ok(t.to_loc) && t.from_loc !== t.to_loc) {
+      sums.get(t.from_loc).transfer_out_int += v; sums.get(t.to_loc).transfer_in += v; if (!isEq(t)) totals.transfer_m3 += v;
+      // Tank to tank transfers typed on the report, by direction (Active / Reserve system of each tank on this report).
+      const a = byKey.get(t.from_loc); const b = byKey.get(t.to_loc);
+      if (!isEq(t) && !t.mix_id && a.kind === 'pit' && b.kind === 'pit') totals.transfer_dir[`${a.system === 'reserve' ? 'reserve' : 'active'}_${b.system === 'reserve' ? 'reserve' : 'active'}`] += v;
+    }
     if (t.tx_type === 'loss' && ok(t.from_loc)) { sums.get(t.from_loc).loss += v; totals.loss_m3 += v; if (t.sub_type in totals.losses) totals.losses[t.sub_type] += v; totals.loss_groups[lossGroup(t.sub_type)] += v; }
     if (t.tx_type === 'transfer_out' && ok(t.from_loc)) { sums.get(t.from_loc).sent_out += v; totals.sent_out_m3 += v; if (t.sub_type in totals.sent) totals.sent[t.sub_type] += v; if (t.sub_type === 'Backload to mud plant') totals.backload_m3 += v; }
     if (t.tx_type === 'adjustment' && ok(t.to_loc)) { const a = adjVol(t); sums.get(t.to_loc).adj += a; totals.adjust_m3 += a; }
@@ -523,6 +528,11 @@ const methods = {
       if (t.tx_type !== 'receipt' || !t.to_loc) continue;
       const v = tankOf.get(t.to_loc); const q = num(t.volume_m3);
       if (v && v.kind === 'pit' && v.capacity_m3 > 0 && q > v.capacity_m3 + EPS) res.errors.push({ section: SECTION, message: `${t.mix_id ? `Mixing "${t.mix_name || 'mix'}" (13.0), ${t.sub_type ? t.sub_type.toLowerCase() : 'receipt'}` : `Line ${(t.ui_ix ?? 0) + 1}, receipt`}: ${+q.toFixed(3)} m³ into ${v.name} is more than the total capacity of the tank (${+v.capacity_m3.toFixed(3)} m³).` });
+    }
+    for (const [i, t] of data.tx.entries()) {
+      if (t.tx_type !== 'transfer' || t.mix_id || !t.to_loc || !t.from_loc) continue;
+      const v = tankOf.get(t.to_loc); const w = tankOf.get(t.from_loc); const q = num(t.volume_m3);
+      if (v && v !== w && v.kind === 'pit' && v.capacity_m3 > 0 && q > v.capacity_m3 + EPS) res.errors.push({ section: SECTION, message: `Line ${(t.ui_ix ?? i) + 1}, transfer: ${+q.toFixed(3)} m³ into ${v.name} is more than the total capacity of the tank (${+v.capacity_m3.toFixed(3)} m³).` });
     }
     res.fill_loc = fillLoc; res.fill_dist = SYS_LOC[fillLoc] && Array.isArray(data.fill_dist) ? data.fill_dist : null;
     for (const g of groupsOf(data.tx)) {

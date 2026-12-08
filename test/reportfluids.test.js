@@ -173,6 +173,34 @@ test('hole fill from the Active or the Reserve system: split over its tanks by v
   near(L(db.validateReportFluids(r2, { tx: [] }, { geometry: geo(1200) }), active2).opening_m3, 25, 1e-9);
 });
 
+test('tank to tank transfers: Active to Active, Active to Reserve, Reserve to Active, Reserve to Reserve; balance exact, capacity checked', async () => {
+  const { db, wellId, active, reserve, r1 } = await setup();
+  const active2 = db.savePit(wellId, { pit_code: 'P3', name: 'Active 2', pit_type: 'Active', shape: 'Rectangular', length_m: 6, width_m: 2.5, height_m: 2.4, initial_volume_m3: 5 });
+  const reserve2 = db.savePit(wellId, { pit_code: 'P4', name: 'Reserve 2', pit_type: 'Reserve', shape: 'Rectangular', length_m: 6, width_m: 2.5, height_m: 2.4, initial_volume_m3: 0 });
+  const T = (f, to, v) => ({ tx_type: 'transfer', from_loc: String(f), to_loc: String(to), volume_m3: v });
+  // Active 1 20, Active 2 5, Reserve 1 10, Reserve 2 0.
+  const tx = [T(active, active2, 3), T(active, reserve, 4), T(reserve, active2, 2), T(reserve, reserve2, 6)];
+  const v = db.validateReportFluids(r1, { tx });
+  const L = (k) => v.locations.find((l) => l.key === String(k)).closing_m3;
+  near(L(active), 13); near(L(active2), 10); near(L(reserve), 6); near(L(reserve2), 6);
+  assert.deepEqual(v.totals.transfer_dir, { active_active: 3, active_reserve: 4, reserve_active: 2, reserve_reserve: 6 });
+  near(v.totals.transfer_m3, 15); near(v.totals.closing_m3, 35); near(v.totals.closing_m3, v.totals.opening_m3);
+  near(v.totals.active_m3, 23); near(v.totals.reserve_m3, 12);
+  assert.ok(v.balance.ok, JSON.stringify(v.balance.checks.filter((c) => !c.ok)));
+  assert.equal(v.errors.length, 0, JSON.stringify(v.errors));
+  // More than the tank holds: the tank would go below empty; more than the receiving tank's capacity (36 m3): refused.
+  assert.match(db.validateReportFluids(r1, { tx: [T(active2, reserve2, 8)] }).errors.map((e) => e.message).join(' | '), /Active 2: closing volume would be -3/);
+  assert.match(db.validateReportFluids(r1, { tx: [{ tx_type: 'receipt', sub_type: 'Water', to_loc: String(active), volume_m3: 30 }, T(active, reserve2, 40)] }).errors.map((e) => e.message).join(' | '), /Line 2, transfer: 40 m³ into Reserve 2 is more than the total capacity of the tank \(36 m³\)/);
+  // A tank set to the Reserve system on this report counts as Reserve.
+  const v2 = db.validateReportFluids(r1, { tx: [T(active, active2, 1)], roles: { [String(active2)]: 'reserve' } });
+  assert.deepEqual(v2.totals.transfer_dir, { active_active: 0, active_reserve: 1, reserve_active: 0, reserve_reserve: 0 });
+  // Saved and carried to the next report.
+  db.saveReportFluids(r1, { tx }, { strict: true });
+  const r2 = db.saveReport({ well_id: wellId, report_no: 2, report_date: '2027-01-06' });
+  const n = db.validateReportFluids(r2, { tx: [] });
+  near(n.locations.find((l) => l.key === String(reserve2)).opening_m3, 6); near(n.locations.find((l) => l.key === String(active)).opening_m3, 13);
+});
+
 test('checks: negative closing, same pit both ends, missing locations, over capacity, measured difference; product volume can be left out', async () => {
   const { db, bar, active, reserve, r1 } = await setup();
   const v = db.validateReportFluids(r1, { tx: [
