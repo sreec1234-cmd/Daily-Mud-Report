@@ -18,6 +18,7 @@
 // All volumes are stored in m3. The day's figures are kept in step in the volumes table (report list, dashboard).
 const { num, isBlank, str } = require('../stage1/core');
 const { sectionName } = require('./sections');
+const Units = require('../services/units');
 const { addedBy, expandInvTx } = require('./reportinventory');
 const { holeVolume, cementBehindCasing } = require('../services/holevolume');
 const { cleanConc } = require('./wellprofile');
@@ -193,19 +194,23 @@ const V29_SQL = 'ALTER TABLE report_fluid ADD COLUMN fill_json TEXT;';
 const V30_SQL = 'ALTER TABLE report_fluid_tx ADD COLUMN entered_at TEXT; ALTER TABLE report_fluid_tx ADD COLUMN entered_by TEXT;';
 // The hole fill split over the tanks of a system: volumes typed for some tanks (dist) are taken from them; the rest is
 // split over the other tanks in proportion to their volume before the fill (all tanks when none was typed). A negative
-// fill (mud back from the hole) is always split by volume. Returns { parts, typed, error }.
-function splitFill(fill, pits, dist) {
+// fill (mud back from the hole) is always split by volume. Returns { parts, typed, error }. tol: the volumes typed match
+// the hole when they differ by less than what the volume decimals show (841 typed for 840.874 shown as 841 bbl); they are
+// then booked in proportion so that the tanks give exactly what the hole takes.
+function splitFill(fill, pits, dist, tol = 1e-6) {
   const keys = new Set(pits.map((l) => l.key));
   const sgn = fill < 0 ? -1 : 1; const mag = Math.abs(fill);
   // The volumes typed for the tanks (positive: taken from the tank for the hole; for a smaller hole, put back into it).
   const typed = Array.isArray(dist) ? dist.filter((d) => d && keys.has(String(d.loc)) && num(d.volume_m3) !== null && num(d.volume_m3) >= 0).map((d) => ({ key: String(d.loc), volume_m3: sgn * num(d.volume_m3), auto: false })) : [];
   const T = typed.reduce((a, d) => a + Math.abs(d.volume_m3), 0);
-  const diff = mag - T;
+  let diff = mag - T;
+  const tl = Math.max(1e-6, num(tol) || 0);
+  if (Math.abs(diff) <= tl && T > 1e-9 && Math.abs(diff) > 1e-12) { const k = mag / T; for (const d of typed) d.volume_m3 *= k; diff = 0; }
   let error = null;
   if (mag > 1e-6 || T > 1e-6) {
     const verb = sgn > 0 ? 'take from the tanks' : 'put back into the tanks';
-    if (diff > 1e-6) error = `${+T.toFixed(3)} of the ${+mag.toFixed(3)} m³ is typed; ${+diff.toFixed(3)} m³ still to ${verb}.`;
-    else if (diff < -1e-6) error = `${+T.toFixed(3)} m³ is typed but the hole ${sgn > 0 ? 'takes' : 'gives back'} only ${+mag.toFixed(3)} m³ today (${+(-diff).toFixed(3)} m³ too much).`;
+    if (diff > tl) error = `${+T.toFixed(3)} of the ${+mag.toFixed(3)} m³ is typed; ${+diff.toFixed(3)} m³ still to ${verb}.`;
+    else if (diff < -tl) error = `${+T.toFixed(3)} m³ is typed but the hole ${sgn > 0 ? 'takes' : 'gives back'} only ${+mag.toFixed(3)} m³ today (${+(-diff).toFixed(3)} m³ too much).`;
   }
   return { parts: typed, typed: T, error };
 }
@@ -309,7 +314,7 @@ function evaluateFluids(locs, tx, o = {}) {
       const pits = locs.filter((l) => l.kind === 'pit' && l.system === sysFill && l.status !== 'Out of service');
       const before = (l) => { const x = sums.get(l.key); return l.opening_m3 + x.base_fluid + x.water + x.built + x.product + x.weight + x.whole_mud + x.transfer_in - x.transfer_out_int - x.loss - x.sent_out + x.adj; };
       if (pits.length) {
-        const sp = splitFill(fill, pits, hole.fill_dist);
+        const sp = splitFill(fill, pits, hole.fill_dist, hole.fill_tol);
         fillLoc = hole.fill_loc; fillTanks = pits.map((l) => ({ key: l.key, before_m3: before(l) }));
         fillParts = sp.parts.map((p) => ({ ...p, before_m3: before(byKey.get(p.key)) }));
         for (const p of sp.parts) sums.get(p.key).fill -= p.volume_m3;
@@ -365,7 +370,7 @@ function evaluateFluids(locs, tx, o = {}) {
     active_m3: sumOf('closing_m3', sys('active')), hole_m3: sumOf('closing_m3', sys(HOLE)), reserve_m3: sumOf('closing_m3', sys('reserve')),
     capacity_m3: locations.filter((l) => l.kind === 'pit').reduce((a, l) => a + (l.capacity_m3 || 0), 0),
     mixed_m3: totals.base_fluid_m3 + totals.water_m3 + totals.built_m3 + totals.product_m3 + totals.weight_m3,
-    hole_fill_m3: fill, fill_loc: fillLoc, fill_parts: fillParts, fill_tanks: fillTanks, hole_untaken_m3: fill - fillTaken, hole_auto: auto, measured: locations.filter((l) => l.measured_m3 !== null).length, transactions: tx.length,
+    hole_fill_m3: fill, fill_tol_m3: hole.fill_tol || 1e-6, fill_loc: fillLoc, fill_parts: fillParts, fill_tanks: fillTanks, hole_untaken_m3: fill - fillTaken, hole_auto: auto, measured: locations.filter((l) => l.measured_m3 !== null).length, transactions: tx.length,
     stock_value: stock.reduce((a, s) => a + (s.value || 0), 0),
   });
   totals.circulating_m3 = totals.active_m3 + totals.hole_m3;
@@ -505,7 +510,10 @@ const methods = {
     const grouped = new Set(groups.flatMap((g) => g.keys));
     const measured = Object.fromEntries(Object.entries(data.measured || {}).filter(([k]) => !grouped.has(k)));
     const fillDist = SYS_LOC[fillLoc] ? (Array.isArray(data.fill_dist) ? data.fill_dist : this._savedFillDist(report.id, fillLoc)) : null;
-    const opts = { products, measured, hole: { calc, fill_loc: fillLoc, fill_dist: fillDist }, fluids };
+    // Half of the last volume digit shown for the well, in m³: the hole fill typed for the tanks matches within it.
+    let fillTol = 1e-6;
+    try { const wu = this.wellUnits(report.well_id); const u = wu.units.volume; const d = wu.decimals && wu.decimals.volume !== null && wu.decimals.volume !== undefined ? wu.decimals.volume : (Units.DECIMALS[Units.resolveUnit('volume', u)] ?? 2); fillTol = Units.toCanonical(0.5 * 10 ** -d, 'volume', u) || 1e-6; } catch (e) { fillTol = 1e-6; }
+    const opts = { products, measured, hole: { calc, fill_loc: fillLoc, fill_dist: fillDist, fill_tol: fillTol }, fluids };
     let res = evaluateFluids(locs, data.tx, opts);
     // Losses from the Active or the Reserve system: split over its tanks by their volume before the loss.
     const sysTx = splitSysLosses(res.locations, data.tx);

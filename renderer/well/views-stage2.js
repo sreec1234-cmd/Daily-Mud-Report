@@ -2689,7 +2689,7 @@ function fillPanel(fl, c, pits) {
     const mag = Math.abs(fill); const back = fill < -1e-9;
     const taken = parts.reduce((a, p) => a + Math.abs(p.volume_m3), 0);
     const left = mag - taken;
-    const ok = Math.abs(left) < 1e-6;
+    const ok = Math.abs(left) <= Math.max(1e-6, t.fill_tol_m3 || 0);
     const tooMuch = (k) => { const q = Number(typed.get(k)) || 0; const b = bef.has(k) ? bef.get(k) : 0; return !back && q > 1e-9 && q > Math.max(0, b) + 1e-6; };
     if (fl.fillHide) detail = `<div class="fill-tanks"><button class="btn sm" type="button" data-fillshow="1">▸ Show the tanks (${L.length})</button> <span class="fl-dist-sum ${ok ? 'ok' : 'warn'}">${back ? 'Put back' : 'Taken'} ${esc(vol(taken, 1) || '0')} of ${esc(vol(mag, 1) || '0')} ${esc(u)}${ok ? '' : ` · ${esc(vol(Math.abs(left), 1))} ${esc(u)} ${left > 0 ? 'still to type' : 'too much'}`}</span></div>`;
     else detail = `<div class="fill-tanks"><div class="fill-tanks-h"><span class="muted small">${back ? `The hole is ${esc(vol(mag, 1))} ${esc(u)} smaller today: type how much goes back into each tank` : `The hole takes ${esc(vol(mag, 1))} ${esc(u)} today: type how much is taken from each tank`}</span><button class="btn sm fill-close" type="button" data-fillclose="1" title="Close this table (the choice stays)">✕ Close</button></div><table class="compact"><thead><tr><th>Tank (${sys === 'active' ? 'Active' : 'Reserve'} system)</th><th class="num">${uh('Before the hole fill', 'volume')}</th><th class="num">${uh(back ? 'Back from the hole' : 'Taken for the hole', 'volume')}</th><th class="num">${uh('Closing', 'volume')}</th><th class="num">Capacity</th></tr></thead><tbody>

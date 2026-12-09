@@ -275,3 +275,14 @@ test('a version 4 database upgrades to version 5 with the SI profile given the n
   const oil = db._profileItems(db._scalar("SELECT id FROM unit_profiles WHERE kind = 'oilfield'"));
   assert.deepEqual([oil.force, oil.linear_weight, oil.area], ['klb', 'lb/ft', 'in2']);
 });
+
+test('3.0 Open hole: a cemented last casing (30" in 36" hole) raises no shoe or under-reamed warning', () => {
+  const { evaluate } = require('../src/stage2/report2');
+  const IN = 25.4; const FT = 0.3048;
+  const p = { md_m: 1445 * FT, casing: [{ description: '30"', od_mm: 30 * IN, id_mm: 28 * IN, top_md_m: 0, shoe_md_m: 1440 * FT, cemented: false }],
+    openhole: { hole_size_mm: 36 * IN, start_md_m: 0, end_md_m: 1445 * FT, washout_pct: 10 } };
+  const w = (q) => evaluate(q, { prevMd: null }).warnings.map((x) => x.message).join(' | ');
+  assert.match(w(p), /does not start at the last casing shoe/); assert.match(w(p), /under-reamed/);
+  const c = { ...p, casing: [{ ...p.casing[0], cemented: true, toc_md_m: 0, hole_mm: 36 * IN }] };
+  assert.doesNotMatch(w(c), /last casing shoe|under-reamed/);
+});

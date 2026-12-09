@@ -155,6 +155,12 @@ test('hole fill from the Active or the Reserve system: taken from its tanks as t
   const v2 = db.validateReportFluids(r1, { tx: [loss], fill_loc: 'sys:active', fill_dist: [{ loc: String(active), volume_m3: 2 }, { loc: String(active2), volume_m3: 3 }] });
   near(L(v2, active).closing_m3, 18, 1e-9); near(L(v2, active2).closing_m3, 27, 1e-9); near(v2.totals.hole_untaken_m3, 0, 1e-9);
   assert.equal(v2.errors.length, 0, JSON.stringify(v2.errors)); assert.ok(v2.balance.ok, JSON.stringify(v2.balance.checks.filter((c) => !c.ok)));
+  // Typed to what the screen shows (bbl to 1 decimal: half a digit is 0.05 bbl): a match, booked so the tanks give exactly
+  // what the hole takes; a bigger difference is still an error.
+  const vr = db.validateReportFluids(r1, { tx: [loss], fill_loc: 'sys:active', fill_dist: [{ loc: String(active), volume_m3: 2 }, { loc: String(active2), volume_m3: 3.005 }] });
+  assert.equal(vr.errors.length, 0, JSON.stringify(vr.errors)); near(vr.totals.hole_untaken_m3, 0, 1e-9); assert.ok(vr.balance.ok);
+  near(L(vr, active).closing_m3 + L(vr, active2).closing_m3, 45, 1e-9);
+  assert.match(db.validateReportFluids(r1, { tx: [loss], fill_loc: 'sys:active', fill_dist: [{ loc: String(active), volume_m3: 2 }, { loc: String(active2), volume_m3: 3.02 }] }).errors.map((e) => e.message).join(' | '), /too much/);
   // Part typed: the rest is still to type, nothing is filled in for the user.
   const v3 = db.validateReportFluids(r1, { tx: [loss], fill_loc: 'sys:active', fill_dist: [{ loc: String(active), volume_m3: 4 }] });
   near(L(v3, active).closing_m3, 16, 1e-9); near(L(v3, active2).closing_m3, 30, 1e-9);

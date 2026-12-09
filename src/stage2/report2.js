@@ -85,9 +85,11 @@ function evaluate(p0, ctx) {
   calc.oh_volume_washout_m3 = calc.oh_volume_m3 !== null ? calc.oh_volume_m3 * (1 + (num(oh.washout_pct) || 0) / 100) : null;
   if (calc.oh_length_m !== null && calc.oh_length_m < 0) errors.push({ section: '2.3', message: 'Open hole end MD is above its start MD.' });
   if (num(oh.washout_pct) !== null && (oh.washout_pct < 0 || oh.washout_pct > 200)) errors.push({ section: '2.3', message: 'Washout must be 0 to 200 %.' });
-  if (calc.last_shoe_m !== null && num(oh.start_md_m) !== null && Math.abs(oh.start_md_m - calc.last_shoe_m) > 0.5) warnings.push({ section: '2.3', message: 'Open hole does not start at the last casing shoe.' });
+  // A cemented last casing: the open hole shown is the hole it was cemented in (e.g. 30" in 36" hole), no shoe / under-ream check.
+  const cemented = !!(last && last.cemented);
+  if (!cemented && calc.last_shoe_m !== null && num(oh.start_md_m) !== null && Math.abs(oh.start_md_m - calc.last_shoe_m) > 0.5) warnings.push({ section: '2.3', message: 'Open hole does not start at the last casing shoe.' });
   if (md !== null && num(oh.end_md_m) !== null && Math.abs(oh.end_md_m - md) > 0.5) warnings.push({ section: '2.3', message: 'Open hole end MD differs from the report MD.' });
-  if (last && num(last.id_mm) !== null && num(oh.hole_size_mm) !== null && oh.hole_size_mm > last.id_mm + 0.5) warnings.push({ section: '2.3', message: `Hole size is larger than the ${last.description} ID: an under-reamed section?` });
+  if (!cemented && last && num(last.id_mm) !== null && num(oh.hole_size_mm) !== null && oh.hole_size_mm > last.id_mm + 0.5) warnings.push({ section: '2.3', message: `Hole size is larger than the ${last.description} ID: an under-reamed section?` });
 
   // 2.4 bit: total flow area from the nozzles.
   const bit = p.bit || {};
