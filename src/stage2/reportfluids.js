@@ -813,18 +813,18 @@ const TOL = 0.0005; // m3 (0.5 litre)
 function volumeBalance(res, txIn) {
   const checks = [];
   const V = (x) => `⟦${+Number(x).toFixed(6)}⟧`;
-  const add = (key, label, ok, detail, diff = null) => checks.push({ key, label, ok, detail, diff_m3: diff });
+  const add = (key, label, ok, detail, diff = null, items = []) => checks.push({ key, label, ok, detail, diff_m3: diff, items });
   const t = res.totals; const locs = res.locations;
   // 1. Each pit and the hole: closing again from the opening and the lines (a second calculation).
   const net = new Map(locs.map((l) => [l.key, 0]));
   for (const x of txIn || []) if (complete(x)) for (const [k, v] of moves(x)) if (net.has(k)) net.set(k, net.get(k) + v);
-  const bad = [];
+  const bad = []; const badI = [];
   for (const l of locs) {
     const again = l.opening_m3 + net.get(l.key) + l.product + l.weight + l.fill;
     const d = l.closing_m3 - again;
-    if (Math.abs(d) > TOL) bad.push(`${l.name} ${d > 0 ? '+' : ''}${V(d)}`);
+    if (Math.abs(d) > TOL) { bad.push(`${l.name} ${d > 0 ? '+' : ''}${V(d)}`); badI.push({ key: l.key, name: l.name, diff_m3: d }); }
   }
-  add('locations', 'Each pit and the hole: opening + movements = closing', !bad.length, bad.length ? bad.join(', ') : `${locs.length} locations checked`);
+  add('locations', 'Each pit and the hole: opening + movements = closing', !bad.length, bad.length ? bad.join(', ') : `${locs.length} locations checked`, null, badI);
   // 2. The whole location: opening + received + products − losses − sent out ± adjustments = closing.
   const dTot = t.closing_m3 - t.balance_m3;
   add('location', 'Total on location: opening + in − out = closing', Math.abs(dTot) <= TOL, `opening ${V(t.opening_m3)} + received ${V(t.received_m3)} + products ${V((t.product_m3 + t.weight_m3))} − losses ${V(t.loss_m3)} − sent out ${V(t.sent_out_m3)} ${t.adjust_m3 < 0 ? '−' : '+'} adjustments ${V(Math.abs(t.adjust_m3))}${t.hole_auto && Math.abs(t.hole_untaken_m3 || 0) > 1e-9 ? ` + hole change not taken from a tank ${V(t.hole_untaken_m3)}` : ''} = ${V(t.balance_m3)}; closing ${V(t.closing_m3)}`, dTot);
@@ -832,18 +832,23 @@ function volumeBalance(res, txIn) {
   const tin = locs.reduce((a, l) => a + l.transfer_in, 0); const tout = locs.reduce((a, l) => a + l.transfer_out_int, 0);
   const fill = locs.reduce((a, l) => a + l.fill, 0);
   const dTr = tin - tout + (t.fill_loc ? fill : 0) - (SYS_LOC[t.fill_loc] ? (t.hole_untaken_m3 || 0) : 0);
-  add('transfers', 'Internal transfers and hole fill: out = in', Math.abs(dTr) <= TOL, `transfers out ${V(tout)}, in ${V(tin)}${t.hole_auto ? `; hole fill ${V(t.hole_fill_m3 || 0)} ${SYS_LOC[t.fill_loc] ? `from ${(t.fill_parts || []).length} tank${(t.fill_parts || []).length === 1 ? '' : 's'} of the ${SYS_LOC[t.fill_loc] === 'active' ? 'Active' : 'Reserve'} system${Math.abs(t.hole_untaken_m3 || 0) > 1e-9 ? ` (${V(t.hole_untaken_m3)} not yet taken from a tank)` : ''}` : t.fill_loc ? 'from the fill pit' : 'from no pit'}` : ''}`, dTr);
+  const untaken = t.hole_auto && SYS_LOC[t.fill_loc] ? t.hole_untaken_m3 || 0 : 0;
+  add('transfers', 'Internal transfers and hole fill: out = in', Math.abs(dTr) <= TOL && Math.abs(untaken) <= TOL, `transfers out ${V(tout)}, in ${V(tin)}${t.hole_auto ? `; hole fill ${V(t.hole_fill_m3 || 0)} ${SYS_LOC[t.fill_loc] ? `from ${(t.fill_parts || []).length} tank${(t.fill_parts || []).length === 1 ? '' : 's'} of the ${SYS_LOC[t.fill_loc] === 'active' ? 'Active' : 'Reserve'} system${Math.abs(t.hole_untaken_m3 || 0) > 1e-9 ? ` (${V(t.hole_untaken_m3)} not yet taken from a tank)` : ''}` : t.fill_loc ? 'from the fill pit' : 'from no pit'}` : ''}`, dTr,
+    Math.abs(untaken) > TOL ? [{ untaken_m3: untaken, fill_m3: t.hole_fill_m3 || 0, system: SYS_LOC[t.fill_loc] }] : []);
   // 4. Receipts: the volume received is all in tanks.
   const groups = groupsOf((txIn || []).filter((x) => x.tx_type === 'receipt'));
   const open = groups.filter((g) => g.total !== null && Math.abs(g.total - g.sum) > 1e-6);
-  add('receipts', 'Receipts: volume received = volume put into tanks', !open.length, groups.length ? (open.length ? open.map((g) => `line ${g.ui_ix + 1}: ${V(g.sum)} of ${V(g.total)}`).join(', ') : `${groups.length} receipt${groups.length > 1 ? 's' : ''} fully distributed`) : 'no receipts today');
+  add('receipts', 'Receipts: volume received = volume put into tanks', !open.length, groups.length ? (open.length ? open.map((g) => `line ${g.ui_ix + 1}: ${V(g.sum)} of ${V(g.total)}`).join(', ') : `${groups.length} receipt${groups.length > 1 ? 's' : ''} fully distributed`) : 'no receipts today', null,
+    open.map((g) => ({ ui_ix: g.ui_ix, sum_m3: g.sum, total_m3: g.total })));
   // 5. Strapped (measured) volumes against the calculated closing volumes.
   const meas = locs.filter((l) => l.measured_m3 !== null && !l.calculated);
   const off = meas.filter((l) => Math.abs(l.diff_m3) > TOL);
-  add('measured', 'Measured (strapped) = calculated volume', !off.length, meas.length ? (off.length ? off.map((l) => `${l.name} ${l.diff_m3 > 0 ? '+' : ''}${V(l.diff_m3)}`).join(', ') : `${meas.length} pit${meas.length > 1 ? 's' : ''} measured, all match`) : 'no pit measured today (type the strapped volumes to compare)');
+  add('measured', 'Measured (strapped) = calculated volume', !off.length, meas.length ? (off.length ? off.map((l) => `${l.name} ${l.diff_m3 > 0 ? '+' : ''}${V(l.diff_m3)}`).join(', ') : `${meas.length} pit${meas.length > 1 ? 's' : ''} measured, all match`) : 'no pit measured today (type the strapped volumes to compare)', null,
+    off.map((l) => ({ key: l.key, name: l.name, diff_m3: l.diff_m3, measured_m3: l.measured_m3, closing_m3: l.closing_m3 })));
   // 6. No pit below empty or over its capacity.
-  const neg = locs.filter((l) => l.closing_m3 < -1e-6); const over = locs.filter((l) => l.capacity_m3 > 0 && l.closing_m3 > l.capacity_m3 + 1e-6);
-  add('limits', 'No pit below empty or over capacity', !neg.length && !over.length, [...neg.map((l) => `${l.name} below empty`), ...over.map((l) => `${l.name} over capacity`)].join(', ') || 'all pits within 0 and their capacity');
+  const neg = locs.filter((l) => l.closing_m3 < -VTOL); const over = locs.filter((l) => l.capacity_m3 > 0 && l.closing_m3 > l.capacity_m3 + VTOL);
+  add('limits', 'No pit below empty or over capacity', !neg.length && !over.length, [...neg.map((l) => `${l.name} below empty`), ...over.map((l) => `${l.name} over capacity`)].join(', ') || 'all pits within 0 and their capacity', null,
+    [...neg.map((l) => ({ key: l.key, name: l.name, kind: 'below', closing_m3: l.closing_m3 })), ...over.map((l) => ({ key: l.key, name: l.name, kind: 'over', closing_m3: l.closing_m3, capacity_m3: l.capacity_m3 }))]);
   // 7. Hole: closing = calculated hole volume (mud), the other fluids taken off.
   if (t.hole_auto && res.hole) {
     const h = locs.find((l) => l.kind === HOLE); const dH = h ? h.closing_m3 - res.hole.hole_m3 : 0;
@@ -851,7 +856,8 @@ function volumeBalance(res, txIn) {
   }
   // 8. Fluid stock of the fluid master never below zero.
   const ns = res.stock.filter((s) => s.closing < -1e-6);
-  add('stock', 'Whole mud stock: no fluid below zero', !ns.length, ns.length ? ns.map((s) => `${s.label} ${V(s.closing)}`).join(', ') : `${res.stock.length} fluid${res.stock.length === 1 ? '' : 's'} checked`);
+  add('stock', 'Whole mud stock: no fluid below zero', !ns.length, ns.length ? ns.map((s) => `${s.label} ${V(s.closing)}`).join(', ') : `${res.stock.length} fluid${res.stock.length === 1 ? '' : 's'} checked`, null,
+    ns.map((s) => ({ name: s.label, closing_m3: s.closing })));
   // 9. Errors left on the lines (incomplete or wrong lines are not in the figures).
   const errs = res.errors.filter((e) => e.section === SECTION);
   add('lines', 'Every line complete and correct', !errs.length, errs.length ? `${errs.length} to correct (see the checks)` : `${(txIn || []).length} line${(txIn || []).length === 1 ? '' : 's'}`);

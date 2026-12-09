@@ -302,3 +302,14 @@ test('a tank emptied with the volume shown (rounded in bbl) is not below empty; 
   const { noZero } = require('../src/stage2/dmr');
   assert.deepEqual(['0', '0.00', '0/0.0', '1264.00/0.00', '0.00 - 0.00', '12.50', '3/2/2027', 'Rig 0'].map(noZero), ['', '', '', '1264.00/-', '', '12.50', '3/2/2027', 'Rig 0']);
 });
+
+test('volume balance: the checks carry their items for the screen (tank out of range, strapped volume)', async () => {
+  const { db, active, reserve, r1 } = await setup();
+  const v = db.validateReportFluids(r1, { tx: [{ tx_type: 'transfer', from_loc: String(reserve), to_loc: String(active), volume_m3: 12 }], measured: { [active]: 30 } });
+  const lim = v.balance.checks.find((c) => c.key === 'limits');
+  assert.equal(lim.ok, false);
+  assert.deepEqual(lim.items.map((i) => [i.key, i.kind]), [[String(reserve), 'below']]);
+  const meas = v.balance.checks.find((c) => c.key === 'measured');
+  assert.equal(meas.items.length, 1);
+  assert.equal(meas.items[0].key, String(active));
+});
