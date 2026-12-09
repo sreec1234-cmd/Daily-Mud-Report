@@ -227,6 +227,8 @@ test('Volume to mix left empty: no message about the volume to mix or the mix ba
       const c = db.validateReportInventory(r1, tx, { mixes });
       assert.deepEqual(mixMsgs(c), [], `target ${target}, ${transfers.length} rows`);
       assert.equal(c.mixes[0].treatment, true); assert.equal(c.mixes[0].balanced, true);
+      // Added to the Active system: no tank asked, no "not put into any tank yet" check.
+      assert.ok(![...c.errors, ...c.warnings].some((e) => /tank yet|choose the tank/i.test(e.message)), JSON.stringify(c.warnings));
     }
   }
   // Saved: the products are consumed in full (in the tank of the rows, the rest without a tank).

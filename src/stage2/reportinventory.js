@@ -172,7 +172,9 @@ function evaluateInventory(catalog, tx, pits = []) {
         if (!SYSTEMS.includes(t.system)) errors.push({ section: SECTION, message: `${label}: choose the Active or the Reserve system.` });
         const ds = t.dist.filter((d) => d && (num(d.pit_id) || (num(d.qty) || 0) !== 0));
         const put = ds.reduce((a, d) => a + (num(d.qty) || 0), 0);
-        if (!ds.length) warnings.push({ section: SECTION, message: `${label}: not put into any tank yet.` });
+        // Added to the Active or the Reserve system: counted against that system, no tank asked (the mix under 14.0 → Mixing
+        // shares it into tanks when the user does so).
+        if (!ds.length) { if (!SYSTEMS.includes(t.system)) warnings.push({ section: SECTION, message: `${label}: not put into any tank yet.` }); }
         else if (qty !== null && Math.abs(qty - put) > EPS_Q * Math.max(1, Math.abs(qty)) && !t.mix_id) {
           const u = unitWord(p.unit); const q2 = (x) => +x.toFixed(2);
           errors.push({ section: SECTION, message: `${label}: ${q2(put)} of the ${q2(qty)} ${u} used ${qty > put ? `is put into tanks; ${q2(qty - put)} ${u} still to put into a tank` : `is put into tanks; ${q2(put - qty)} ${u} too much`}.`.replace(/\s+/g, ' ') });
