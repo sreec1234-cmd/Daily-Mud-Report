@@ -6,7 +6,7 @@
 //   Monthly fluid transactions: whole mud delivered and backloaded, line by line.
 // The figures come from src/stage2/recap.js; this screen converts them to the user's units and exports them to Excel.
 
-const RECAP_KINDS = [['interval', 'Interval / section cumulative usage'], ['products', 'Monthly product usage'], ['fluids', 'Monthly fluid transactions'], ['conc', 'Product concentration']];
+const RECAP_KINDS = [['eow', 'End of Well recap'], ['interval', 'Interval / section cumulative usage'], ['products', 'Monthly product usage'], ['fluids', 'Monthly fluid transactions'], ['conc', 'Product concentration']];
 const RC = { kind: 'interval', toReportId: '', month: null, from: null, to: null, sof: '' };
 
 s1view('s2-recap', async (o = {}) => {
@@ -30,6 +30,8 @@ s1view('s2-recap', async (o = {}) => {
   if (RC.kind === 'interval') {
     opts.innerHTML = `<div class="field"><label>Cumulative up to</label><select id="rcTo"><option value="">All reports (to date)</option>${reports.map((r) => `<option value="${r.id}" ${String(r.id) === String(RC.toReportId) ? 'selected' : ''}>Report #${esc(r.report_no)} · ${esc(r.report_date)}</option>`).join('')}</select></div>`;
     $('#rcTo').onchange = (e) => { RC.toReportId = e.target.value; draw(); };
+  } else if (RC.kind === 'eow') {
+    opts.innerHTML = '';
   } else if (RC.kind !== 'conc') {
     opts.innerHTML = `<div class="field"><label>Month</label><input type="month" id="rcMonth" value="${esc(RC.month)}"></div>
       <div class="field"><label>Period from</label><input type="date" id="rcFrom" value="${esc(RC.from || '')}"></div>
@@ -46,6 +48,7 @@ s1view('s2-recap', async (o = {}) => {
     body.innerHTML = '<div class="empty">Working…</div>';
     try {
       const per = { month: RC.month, from: RC.from, to: RC.to };
+      if (RC.kind === 'eow') { spec = null; await eowRecap(body, wellId, opts); return; }
       if (RC.kind === 'interval') spec = intervalRecap(body, await call('recapIntervalUsage', wellId, { toReportId: RC.toReportId ? Number(RC.toReportId) : null }));
       else if (RC.kind === 'conc') { opts.onSpec = (x) => { spec = x; }; spec = await concRecap(body, wellId, opts); }
       else if (RC.kind === 'products') spec = productRecap(body, await call('recapMonthlyProducts', wellId, per));
@@ -57,6 +60,7 @@ s1view('s2-recap', async (o = {}) => {
     }
   }
   $('#rcXl').onclick = async () => {
+    if (RC.kind === 'eow') { await eowSave(wellId); return; }
     if (!spec) { toast('Nothing to export', true); return; }
     const bytes = await call('recapWorkbook', spec);
     downloadBytes(bytes, `${spec.file}.xlsx`);
@@ -103,6 +107,74 @@ function rcTable({ id, columns, num = [], rows, foot = null, cls = '' }) {
   const td = (r, tag = 'td') => r.map((v, j) => `<${tag} class="${num[j] ? 'num' : ''}">${esc(v ?? '')}</${tag}>`).join('');
   return `<div class="checks"><table class="data compact recap-table ${cls}" id="${id}"><thead><tr>${th}</tr></thead><tbody>${rows.length ? rows.map((r) => `<tr>${td(r)}</tr>`).join('') : `<tr><td colspan="${columns.length}" class="empty">Nothing in this period.</td></tr>`}</tbody>
     ${foot ? `<tfoot><tr>${td(foot, 'th')}</tr></tfoot>` : ''}</table></div>`;
+}
+
+// ---------- End of Well recap / Section recap ----------
+// The whole well, or one hole section, in the End of Well recap layout (Excel), from the saved reports. What the
+// reports do not hold (well objectives, who prepared / reviewed / approved, lessons learned) is typed here and kept
+// on this computer for the well.
+const EOW = { sectionId: '' };
+const eowKey = (wellId) => `dmr.eowCover.${wellId}`;
+function eowCover(wellId) { try { return JSON.parse(localStorage.getItem(eowKey(wellId)) || '{}') || {}; } catch (e) { return {}; } }
+function eowArgs(wellId) { return { sectionId: EOW.sectionId === '' ? null : EOW.sectionId === 'none' ? 'none' : Number(EOW.sectionId), cover: eowCover(wellId) }; }
+async function eowSave(wellId) {
+  const b = $('#eoSave'); if (b) { b.disabled = true; b.textContent = 'Preparing…'; }
+  try {
+    const out = await call('generateEndOfWellRecap', wellId, eowArgs(wellId));
+    downloadBytes(out.bytes, out.filename);
+    toast(`Saved ${out.filename}`);
+  } catch (err) { toast(err.message, true); } finally { if (b) { b.disabled = false; b.textContent = 'Save as Excel'; } }
+}
+async function eowRecap(body, wellId, opts) {
+  const secs = await call('eowRecapSections', wellId);
+  if (EOW.wellId !== wellId) Object.assign(EOW, { wellId, sectionId: '' });
+  const cv = eowCover(wellId);
+  const person = (k, label) => { const x = cv[k] || {}; return `<tr><th>${label}</th><td><input data-cv="${k}.title" value="${esc(x.title || '')}" placeholder="Title"></td><td><input data-cv="${k}.name" value="${esc(x.name || '')}" placeholder="Name"></td><td><input data-cv="${k}.contact" value="${esc(x.contact || '')}" placeholder="E-mail / phone"></td></tr>`; };
+  opts.innerHTML = `<div class="field"><label>Recap of</label><select id="eoSec"><option value="">Whole well · End of Well recap</option>${secs.map((s) => `<option value="${s.id === null ? 'none' : s.id}" ${String(s.id === null ? 'none' : s.id) === String(EOW.sectionId) ? 'selected' : ''}>Section recap · ${esc(s.label)}${s.reports ? '' : ' (no reports)'}</option>`).join('')}</select></div>
+    <button class="btn" id="eoPrev" type="button">Preview</button><button class="btn primary" id="eoSave" type="button">Save as Excel</button>`;
+  body.innerHTML = `<details class="panel eow-cover" ${cv.objectives || (cv.prepared && cv.prepared.name) ? '' : 'open'}><summary><b>Cover page, sign-off and lessons learned</b> <span class="muted small">typed here (the reports do not hold them), kept on this computer for the well</span></summary>
+      <div class="grid2" style="margin-top:8px"><div class="field"><label>Well objectives</label><textarea data-cv="objectives" rows="3">${esc(cv.objectives || '')}</textarea></div>
+        <div><div class="field"><label>Project engineer</label><input data-cv="project_engineer" value="${esc(cv.project_engineer || '')}"></div>
+        <div class="field"><label>Operator mud specialist</label><input data-cv="client_specialist" value="${esc(cv.client_specialist || '')}"></div></div></div>
+      <table class="tbl eow-sign"><thead><tr><th>Recap status</th><th>Title</th><th>Name</th><th>Contact details</th></tr></thead><tbody>${person('prepared', 'Prepared by')}${person('reviewed', 'Reviewed by')}${person('approved', 'Approved by')}</tbody></table>
+      <div class="field" style="margin-top:8px"><label>Lessons learned, per interval</label>${secs.map((s) => `<div class="eow-lesson"><span class="muted small">${esc(s.label)}</span><textarea rows="2" data-cv="lessons.${s.id === null ? 'none' : s.id}">${esc((cv.lessons || {})[String(s.id === null ? 'none' : s.id)] || '')}</textarea></div>`).join('')}</div>
+    </details>
+    <div class="muted small" style="margin:6px 0">Made from the saved daily reports: dates, depths, mud properties (min / max / average against the mud programme), volumes (14.0), products (13.0) with the planned products of the mud programme, whole mud received and sent out, engineering and services (18.0), time distribution (8.0), solids control (12.0), formations, LCM and the operations of each day. Oilfield units, as GENERATE DMR.</div>
+    <div id="eoView"></div>`;
+  $$('[data-cv]', body).forEach((el) => el.addEventListener('input', () => {
+    const c = eowCover(wellId); const path = el.dataset.cv.split('.');
+    let o = c; for (let i = 0; i < path.length - 1; i++) { o[path[i]] = o[path[i]] && typeof o[path[i]] === 'object' ? o[path[i]] : {}; o = o[path[i]]; }
+    o[path[path.length - 1]] = el.value;
+    localStorage.setItem(eowKey(wellId), JSON.stringify(c));
+  }));
+  $('#eoSec').onchange = (e) => { EOW.sectionId = e.target.value; preview(); };
+  $('#eoPrev').onclick = () => preview();
+  $('#eoSave').onclick = () => eowSave(wellId);
+  async function preview() {
+    const view = $('#eoView');
+    view.innerHTML = '<div class="empty">Preparing the preview…</div>';
+    try {
+      const p = await call('previewEndOfWellRecap', wellId, eowArgs(wellId));
+      let page = 0;
+      view.innerHTML = `<div class="dmr-prev-bar"><div class="seg">${p.pages.map((pg, i) => `<button type="button" class="btn sm ${i ? '' : 'on'}" data-pg="${i}">${esc(pg.name)}</button>`).join('')}</div></div>
+        <div class="dmr-prev-view eow-view"><div class="dmr-prev-scale"></div></div>`;
+      const pv = $('.dmr-prev-view', view); const sc = $('.dmr-prev-scale', view);
+      const draw = () => {
+        const pg = p.pages[page];
+        sc.innerHTML = pg.html;
+        const inner = sc.firstElementChild;
+        if (inner && pg.width) {
+          const s = Math.min(1.25, (pv.clientWidth - 24) / pg.width);
+          inner.style.transform = `scale(${s})`; inner.style.transformOrigin = '0 0';
+          sc.style.width = `${pg.width * s}px`; sc.style.height = `${pg.height * s}px`;
+        }
+        $$('[data-pg]', view).forEach((b) => b.classList.toggle('on', Number(b.dataset.pg) === page));
+      };
+      $$('[data-pg]', view).forEach((b) => { b.onclick = () => { page = Number(b.dataset.pg); draw(); pv.scrollTop = 0; }; });
+      requestAnimationFrame(draw);
+    } catch (err) { view.innerHTML = `<div class="notice">${esc(err.message)}</div>`; }
+  }
+  await preview();
 }
 
 // ---------- Interval / section cumulative usage ----------

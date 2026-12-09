@@ -598,3 +598,11 @@ tr.go-hl > td { background: #fff3c4 !important; }
 
 /* 13.0 mix without a volume to mix: a neutral note. */
 .bal-panel.note { border: 1px solid var(--line, #d9dee5); background: var(--surface-2, #f6f8fa); }
+
+/* RECAP → End of Well recap */
+.eow-cover summary { cursor: pointer; }
+.eow-cover textarea { width: 100%; }
+.eow-sign { margin-top: 8px; width: 100%; }
+.eow-sign input { width: 100%; }
+.eow-lesson { display: grid; grid-template-columns: 160px 1fr; gap: 8px; align-items: start; margin-top: 4px; }
+.dmr-prev-view.eow-view { height: calc(100vh - 330px); min-height: 420px; }
