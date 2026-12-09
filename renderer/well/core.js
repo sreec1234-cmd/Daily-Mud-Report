@@ -24,6 +24,8 @@ const fixedNum = (x, d) => { const s = Number(x).toLocaleString('en-US', { minim
 const fmtCost = (v, def = 2) => (blank(v) || Number.isNaN(Number(v)) ? '' : fixedNum(v, decOf('cost') ?? def));
 // A volume with the well's volume decimals (always that many); other quantities as their unit.
 const dv = (v, q, d) => (blank(v) ? '' : q === 'volume' && decOf('volume') !== null ? fixedNum(Units.fromCanonical(v, q, uu(q)), decOf('volume')) : q ? Units.format(v, q, uu(q), d) : Number(v).toLocaleString('en-US', { maximumFractionDigits: d ?? 2 }));
+// A volume with the decimals of the well, never a misleading 0: a small volume that rounds to 0 shows 3 decimals.
+const dvx = (v) => { const s0 = dv(v, 'volume', 2) || '0'; return Number(String(s0).replace(/,/g, '')) === 0 && Math.abs(Number(v) || 0) > 1e-9 ? String(+Units.fromCanonical(Number(v), 'volume', uu('volume')).toFixed(3)) : s0; };
 // Values in input boxes: 8 significant digits (no long tails from unit conversion), at most 6 decimals.
 const sig8 = (x) => (Number.isFinite(Number(x)) ? Number(Number(x).toPrecision(8)) : x);
 // Volumes: 3 decimals at most (the value kept is exact until the box is changed).
@@ -55,7 +57,7 @@ const progress = (p) => `<div class="progress" title="${p}%"><i style="width:${M
 const opt = (list, cur, { blankLabel = null } = {}) => (blankLabel !== null ? `<option value="">${esc(blankLabel)}</option>` : '')
   + list.map((o) => { const [v, l] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}" ${String(v) === String(cur ?? '') ? 'selected' : ''}>${esc(l)}</option>`; }).join('');
 // Messages from the checks are written in m³: shown in the volume unit of the user (bbl…), 2 decimals.
-const msgUnits = (s) => String(s ?? '').replace(/(-?\d[\d,]*(?:\.\d+)?) m³(?![\w/])/g, (all, n) => { const v = Number(n.replace(/,/g, '')); return Number.isFinite(v) ? `${dv(v, 'volume', 2) || '0'} ${ul('volume')}` : all; });
+const msgUnits = (s) => String(s ?? '').replace(/(-?\d[\d,]*(?:\.\d+)?) m³(?![\w/])/g, (all, n) => { const v = Number(n.replace(/,/g, '')); return Number.isFinite(v) ? `${dvx(v)} ${ul('volume')}` : all; });
 const issuesList = (issues, okText = 'No problems found.') => (issues && issues.length
   ? `<ul class="issues-list">${issues.map((i) => `<li class="${i.severity || 'error'}">${esc(msgUnits(i.message))}</li>`).join('')}</ul>`
   : `<ul class="issues-list"><li class="ok">${esc(okText)}</li></ul>`);

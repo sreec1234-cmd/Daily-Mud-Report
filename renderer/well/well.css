@@ -588,3 +588,5 @@ tr.go-hl > td { background: #fff3c4 !important; }
 .bal-all summary { cursor: pointer; font-size: 12.5px; color: var(--muted); }
 .bal-sum { width: 100%; min-width: 0; }
 .bal-sum th, .bal-sum td { white-space: nowrap; padding-left: 6px; padding-right: 6px; }
+
+.mix-tgt-note { color: var(--warn); margin-top: 2px; }

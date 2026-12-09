@@ -1823,7 +1823,7 @@ function mixChecks(m, r, fi, tanks) {
   const sum = r.weight_m3 + r.product_m3 + r.water_m3 + r.base_m3;
   add('Volume mixed = weighting material + products + water + base fluid', Math.abs(sum - r.mixed_m3) <= 1e-6 && !r.unknown && r.mixed_m3 > 0,
     `${V(r.weight_m3)} + ${V(r.product_m3)} + ${V(r.water_m3)} + ${V(r.base_m3)} = ${V(sum)}${r.unknown ? `; ${r.unknown} product${r.unknown > 1 ? 's' : ''} not counted (no pack size or density)` : ''}`);
-  add('Volume mixed = volume to mix', r.target_m3 !== null && r.target_m3 > 0 && Math.abs(r.diff_m3) <= 1e-3,
+  add('Volume mixed = volume to mix (within 0.5 %)', mixTgtOk(r),
     r.target_m3 === null || !(r.target_m3 > 0) ? 'enter the volume to mix' : `mixed ${V(r.mixed_m3)}, to mix ${V(r.target_m3)}, difference ${r.diff_m3 < 0 ? '−' : r.diff_m3 > 0 ? '+' : ''}${V(Math.abs(r.diff_m3))}`);
   if (m.tank) {
     add('Volume mixed = transferred + left in the mix tank (mix saved with a mix tank)', r.left_m3 >= -1e-3, `${V(r.transferred_m3)} + ${V(Math.max(0, r.left_m3))}`);
@@ -1837,7 +1837,7 @@ function mixChecks(m, r, fi, tanks) {
   const fp = mixFillPit(tanks, fi);
   const keys = [m.tank, ...rows.map((t) => (t.to === 'hole' ? (t.via === 'active' ? fp && fp.id : t.via) : t.to))].filter(Boolean).map(Number);
   const touched = tanks.filter((x) => keys.includes(x.id));
-  const neg = touched.filter((x) => Number(x.closing_m3) < -1e-6); const over = touched.filter((x) => x.capacity_m3 > 0 && Number(x.closing_m3) > x.capacity_m3 + 1e-6);
+  const neg = touched.filter((x) => Number(x.closing_m3) < -1e-3); const over = touched.filter((x) => x.capacity_m3 > 0 && Number(x.closing_m3) > x.capacity_m3 + 1e-3);
   add('Tanks: not below empty, not over capacity (14.0 closing)', !neg.length && !over.length,
     [...neg.map((x) => `${x.name} below empty (${V(x.closing_m3)})`), ...over.map((x) => `${x.name} over capacity (${V(x.closing_m3)} of ${V(x.capacity_m3)})`)].join(', ') || touched.map((x) => `${x.name} ${V(x.closing_m3)}`).join(', ') || 'no tank');
   const ah = rows.find((t) => t.to === 'hole' && t.auto);
@@ -1857,20 +1857,25 @@ function mixBalancePanel(m, checks) {
     <div class="small">${n ? 'Correct what is marked below, then check again.' : `Every volume of ${esc(m.name)} adds up.`}</div></div><button class="btn sm" type="button" data-mxbalx="1" title="Close this panel">Close ×</button></div>
     <ul class="bal-list">${checks.map((x) => `<li class="${x.ok ? 'ok' : 'bad'}"><span class="bal-mk">${x.ok ? '✓' : '✗'}</span><span><b>${esc(x.label)}</b><br><span class="muted small">${esc(x.detail)}</span></span></li>`).join('')}</ul></div>`;
 }
-// The balance bar of a mix, always shown: volume mixed = put into tanks + hole, and against the volume to mix.
+// Volume mixed against the volume to mix, as the 13.0 check: the volume to mix is a target, so a difference within
+// 0.5 % of it (at least 1 litre), or one that shows as 0 in the decimals of the well, is the volume to mix.
+const mixTgtOk = (r) => r.target_m3 !== null && r.target_m3 !== undefined && r.target_m3 > 0 && r.diff_m3 !== null
+  && (Math.abs(r.diff_m3) <= Math.max(1e-3, 0.005 * Math.abs(r.target_m3)) || Number(String(dv(Math.abs(r.diff_m3), 'volume', 2) || '0').replace(/,/g, '')) === 0);
+// The balance bar of a mix, always shown: volume mixed = put into tanks + hole (the balance), and against the volume to
+// mix (a note: the volume to mix is a target).
 function mixBar(m, r) {
-  const V = (x) => `${dv(x, 'volume', 2) || '0'} ${ul('volume')}`;
+  const V = (x) => `${dvx(x)} ${ul('volume')}`;
   if (!(r.mixed_m3 > 0)) return '<div class="bal-panel bad" style="margin:0 0 8px;padding:6px 10px"><b>⚠ Nothing mixed yet</b> <span class="small">add products to this mix, water or base fluid.</span></div>';
   const putOk = m.tank ? r.left_m3 >= -1e-3 : Math.abs(r.left_m3) <= 1e-3;
-  const tgtOk = r.target_m3 !== null && r.target_m3 > 0 && Math.abs(r.diff_m3) <= 1e-3;
-  const ok = putOk && tgtOk;
+  const tgtOk = mixTgtOk(r);
+  const ok = putOk && !(r.unplaced_m3 > 1e-3);
   const parts = [`<b>${V(r.mixed_m3)}</b> mixed`, `${V(r.to_tanks_m3 || 0)} into tanks`, `${V(r.to_hole_m3 || 0)} into the hole`];
   const why = [];
   if (r.unplaced_m3 > 1e-3) why.push(`${V(r.unplaced_m3)} in rows without a tank (or a hole without its pit): not counted`);
   if (!m.tank && r.left_m3 > 1e-3) why.push(`${V(r.left_m3)} still to put into a tank or the hole`);
   if (r.left_m3 < -1e-3) why.push(`${V(-r.left_m3)} more put in than mixed`);
-  if (!tgtOk) why.push(r.target_m3 > 0 ? `volume mixed ${r.diff_m3 < 0 ? 'short of' : 'over'} the volume to mix by ${V(Math.abs(r.diff_m3))}` : 'no volume to mix');
-  return `<div class="bal-panel ${ok ? 'ok' : 'bad'}" style="margin:0 0 8px;padding:6px 10px"><b>${ok ? '✓ Volume balanced' : '⚠ Not balanced'}</b> <span class="small">${parts.join(' · ')}${m.tank ? ` · ${V(Math.max(0, r.left_m3))} left in the mix tank` : ''}${why.length ? ` — ${esc(why.join('; '))}` : ''}</span></div>`;
+  const note = tgtOk ? '' : r.target_m3 > 0 ? `volume mixed is ${V(Math.abs(r.diff_m3))} ${r.diff_m3 < 0 ? 'short of' : 'over'} the volume to mix (${V(r.target_m3)})` : 'enter the volume to mix';
+  return `<div class="bal-panel ${ok ? 'ok' : 'bad'}" style="margin:0 0 8px;padding:6px 10px"><b>${ok ? '✓ Volume balanced' : '⚠ Not balanced'}</b> <span class="small">${parts.join(' · ')}${m.tank ? ` · ${V(Math.max(0, r.left_m3))} left in the mix tank` : ''}${why.length ? ` — ${esc(why.join('; '))}` : ''}</span>${note ? `<div class="small mix-tgt-note">⚠ ${esc(note)}</div>` : ''}</div>`;
 }
 // Calculated figures of the mixes, from the checks.
 function mixRefresh(body, iv, c) {
@@ -1887,7 +1892,7 @@ function mixRefresh(body, iv, c) {
       const td = $(`[data-mxv="${k}:${key}"]`, body); if (!td) continue;
       const v = r[key];
       td.innerHTML = key === 'mixed_m3' ? `<b>${esc(v3(v))}</b>` : key === 'diff_m3' && v !== null ? `${v > 0 ? '+' : v < 0 ? '−' : ''}${esc(v3(Math.abs(v)))}` : esc(v3(v));
-      if (key === 'diff_m3') td.classList.toggle('warn', v !== null && Math.abs(v) > 1e-3);
+      if (key === 'diff_m3') td.classList.toggle('warn', v !== null && !mixTgtOk(r));
     }
     const ow = $(`[data-mxowr="${k}"]`, body);
     if (ow) ow.textContent = r.owr ? `Liquids put in: base fluid ${r.owr.oil_pct.toFixed(1)} % : water ${r.owr.water_pct.toFixed(1)} %` : '';
