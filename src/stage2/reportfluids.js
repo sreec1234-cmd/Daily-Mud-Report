@@ -55,6 +55,8 @@ const lossGroup = (sub) => Object.keys(LOSS_GROUPS).find((g) => LOSS_GROUPS[g].i
 // Pits counted in the active (circulating) system with the hole; every other pit type is reserve / storage.
 const ACTIVE_TYPES = ['Active', 'Suction'];
 const EPS = 1e-6;
+// Tank volume checks (below empty, over capacity): 1 litre, so the rounding of a volume typed in bbl is not an error.
+const VTOL = 1e-3;
 const VOL = { bbl: 0.158987294928, m3: 1, 'm³': 1, l: 0.001, ltr: 0.001, litre: 0.001, liter: 0.001, gal: 0.003785411784, usg: 0.003785411784 };
 
 // "1 bbl", "1 /bbl", "per bbl", "m3", "1000 L" → m3 per price unit; null when it is not a volume.
@@ -328,8 +330,8 @@ function evaluateFluids(locs, tx, o = {}) {
     const m = num(measured[l.key]);
     const out = { ...l, ...s, mixed, closing_m3: closing, measured_m3: m, diff_m3: m === null ? null : m - closing, calculated: l.kind === HOLE && auto,
       fill_pct: l.capacity_m3 > 0 ? closing / l.capacity_m3 * 100 : null };
-    if (closing < -EPS) errors.push({ section: SECTION, message: `${l.name}: closing volume would be ${+closing.toFixed(3)} m³; more fluid leaves than is in it.` });
-    else if (l.capacity_m3 > 0 && closing > l.capacity_m3 + EPS) errors.push({ section: SECTION, message: `${l.name}: closing volume ${+closing.toFixed(2)} m³ is more than its capacity of ${+l.capacity_m3.toFixed(2)} m³ (a tank cannot hold more than its capacity).` });
+    if (closing < -VTOL) errors.push({ section: SECTION, message: `${l.name}: closing volume would be ${+closing.toFixed(3)} m³; more fluid leaves than is in it.` });
+    else if (l.capacity_m3 > 0 && closing > l.capacity_m3 + VTOL) errors.push({ section: SECTION, message: `${l.name}: closing volume ${+closing.toFixed(2)} m³ is more than its capacity of ${+l.capacity_m3.toFixed(2)} m³ (a tank cannot hold more than its capacity).` });
     if (m !== null && m < 0) errors.push({ section: SECTION, message: `${l.name}: the measured volume cannot be negative.` });
     else if (out.diff_m3 !== null && Math.abs(out.diff_m3) > 0.0005 && !out.calculated) warnings.push({ section: SECTION, message: `${l.name}: measured ${+m.toFixed(2)} m³ differs from the calculated ${+closing.toFixed(2)} m³ by ${out.diff_m3 > 0 ? '+' : ''}${+out.diff_m3.toFixed(2)} m³ (add a correction to book it).` });
     return out;
@@ -518,7 +520,7 @@ const methods = {
     res.equal = { before: EQ.E.before.map(lab), after: groups.map(lab), changes: EQ.E.changes };
     for (const v of res.tanks) {
       if (!v.equalized) continue;
-      if (v.capacity_m3 > 0 && v.closing_m3 > v.capacity_m3 + EPS) res.errors.push({ section: SECTION, message: `${v.name}: closing volume ${+v.closing_m3.toFixed(2)} m³ is more than its capacity of ${+v.capacity_m3.toFixed(2)} m³ (a tank cannot hold more than its capacity).` });
+      if (v.capacity_m3 > 0 && v.closing_m3 > v.capacity_m3 + VTOL) res.errors.push({ section: SECTION, message: `${v.name}: closing volume ${+v.closing_m3.toFixed(2)} m³ is more than its capacity of ${+v.capacity_m3.toFixed(2)} m³ (a tank cannot hold more than its capacity).` });
       if (v.diff_m3 !== null && Math.abs(v.diff_m3) > 0.0005) res.warnings.push({ section: SECTION, message: `${v.name}: measured ${+v.measured_m3.toFixed(2)} m³ differs from the calculated ${+v.closing_m3.toFixed(2)} m³ by ${v.diff_m3 > 0 ? '+' : ''}${+v.diff_m3.toFixed(2)} m³ (add a correction to book it).` });
     }
     // A tank cannot take more than its total capacity in one receipt (an equalized tank: the capacity of its pits).
@@ -526,12 +528,12 @@ const methods = {
     for (const t of data.tx) {
       if (t.tx_type !== 'receipt' || !t.to_loc) continue;
       const v = tankOf.get(t.to_loc); const q = num(t.volume_m3);
-      if (v && v.kind === 'pit' && v.capacity_m3 > 0 && q > v.capacity_m3 + EPS) res.errors.push({ section: SECTION, message: `${t.mix_id ? `Mixing "${t.mix_name || 'mix'}" (13.0), ${t.sub_type ? t.sub_type.toLowerCase() : 'receipt'}` : `Line ${(t.ui_ix ?? 0) + 1}, receipt`}: ${+q.toFixed(3)} m³ into ${v.name} is more than the total capacity of the tank (${+v.capacity_m3.toFixed(3)} m³).` });
+      if (v && v.kind === 'pit' && v.capacity_m3 > 0 && q > v.capacity_m3 + VTOL) res.errors.push({ section: SECTION, message: `${t.mix_id ? `Mixing "${t.mix_name || 'mix'}" (13.0), ${t.sub_type ? t.sub_type.toLowerCase() : 'receipt'}` : `Line ${(t.ui_ix ?? 0) + 1}, receipt`}: ${+q.toFixed(3)} m³ into ${v.name} is more than the total capacity of the tank (${+v.capacity_m3.toFixed(3)} m³).` });
     }
     for (const [i, t] of data.tx.entries()) {
       if (t.tx_type !== 'transfer' || t.mix_id || !t.to_loc || !t.from_loc) continue;
       const v = tankOf.get(t.to_loc); const w = tankOf.get(t.from_loc); const q = num(t.volume_m3);
-      if (v && v !== w && v.kind === 'pit' && v.capacity_m3 > 0 && q > v.capacity_m3 + EPS) res.errors.push({ section: SECTION, message: `Line ${(t.ui_ix ?? i) + 1}, transfer: ${+q.toFixed(3)} m³ into ${v.name} is more than the total capacity of the tank (${+v.capacity_m3.toFixed(3)} m³).` });
+      if (v && v !== w && v.kind === 'pit' && v.capacity_m3 > 0 && q > v.capacity_m3 + VTOL) res.errors.push({ section: SECTION, message: `Line ${(t.ui_ix ?? i) + 1}, transfer: ${+q.toFixed(3)} m³ into ${v.name} is more than the total capacity of the tank (${+v.capacity_m3.toFixed(3)} m³).` });
     }
     res.fill_loc = fillLoc; res.fill_dist = fillDist;
     for (const g of groupsOf(data.tx)) {

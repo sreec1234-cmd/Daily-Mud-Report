@@ -54,8 +54,10 @@ const kpi = (k, v, s = '') => `<div class="kpi"><div class="k">${k}</div><div cl
 const progress = (p) => `<div class="progress" title="${p}%"><i style="width:${Math.max(0, Math.min(100, p))}%"></i></div>`;
 const opt = (list, cur, { blankLabel = null } = {}) => (blankLabel !== null ? `<option value="">${esc(blankLabel)}</option>` : '')
   + list.map((o) => { const [v, l] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}" ${String(v) === String(cur ?? '') ? 'selected' : ''}>${esc(l)}</option>`; }).join('');
+// Messages from the checks are written in m³: shown in the volume unit of the user (bbl…), 2 decimals.
+const msgUnits = (s) => String(s ?? '').replace(/(-?\d[\d,]*(?:\.\d+)?) m³(?![\w/])/g, (all, n) => { const v = Number(n.replace(/,/g, '')); return Number.isFinite(v) ? `${dv(v, 'volume', 2) || '0'} ${ul('volume')}` : all; });
 const issuesList = (issues, okText = 'No problems found.') => (issues && issues.length
-  ? `<ul class="issues-list">${issues.map((i) => `<li class="${i.severity || 'error'}">${esc(i.message)}</li>`).join('')}</ul>`
+  ? `<ul class="issues-list">${issues.map((i) => `<li class="${i.severity || 'error'}">${esc(msgUnits(i.message))}</li>`).join('')}</ul>`
   : `<ul class="issues-list"><li class="ok">${esc(okText)}</li></ul>`);
 
 // ---------- forms ----------

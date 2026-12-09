@@ -43,7 +43,7 @@ test('OBM report: header, volume balance, mud checks, products and costs', async
   assert.equal(D('BL21'), tfa.toFixed(3));
 
   // Active volume balance (bbl). Daily: 40 whole mud in, 5 to reserve, losses 3 + 2 + 1.5 from active pits.
-  assert.equal(D('M30'), '40.00'); assert.equal(D('M32'), '5.00'); assert.equal(D('M25'), '0.00');
+  assert.equal(D('M30'), '40.00'); assert.equal(D('M32'), '5.00'); assert.equal(D('M25'), '', 'zero shown blank');
   assert.equal(D('AB25'), '3.00'); assert.equal(D('AB31'), '2.00'); assert.equal(D('AB26'), '1.50'); assert.equal(D('AB33'), '6.50');
   // Products: 5 sacks of 25 kg lime at SG 2.2; weight material: 60 sacks of 100 lb barite at SG 4.2.
   assert.equal(D('M26'), (5 * 25 / 2200 / BBL).toFixed(2)); assert.equal(D('M27'), (60 * 100 * 0.45359237 / 4200 / BBL).toFixed(2));
@@ -52,7 +52,7 @@ test('OBM report: header, volume balance, mud checks, products and costs', async
   assert.equal(D('AB34'), D('AU27'), 'final active volume = total circulating volume');
   // Interval: report 1 took 30 bbl from reserve, 10 base oil, 5 water; 4 + 5 to reserve; 3 backloaded; reserve losses left out.
   assert.equal(D('P25'), '30.00'); assert.equal(D('P28'), '10.00'); assert.equal(D('P29'), '5.00'); assert.equal(D('P32'), '9.00'); assert.equal(D('P33'), '3.00');
-  assert.equal(D('AF24'), '6.00'); assert.equal(D('AF29'), '8.00'); assert.equal(D('AF27'), '1.00'); assert.equal(D('AF28'), '0.00'); assert.equal(D('AF33'), '21.50');
+  assert.equal(D('AF24'), '6.00'); assert.equal(D('AF29'), '8.00'); assert.equal(D('AF27'), '1.00'); assert.equal(D('AF28'), '', 'zero shown blank'); assert.equal(D('AF33'), '21.50');
   assert.equal(D('AU31'), '6.50/1.00');
   assert.equal(n(D('AU34')).toFixed(2), (n(D('AU27')) + n(D('AU29'))).toFixed(2));
 

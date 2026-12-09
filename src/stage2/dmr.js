@@ -79,6 +79,21 @@ function mdy(iso) {
   return m ? `${Number(m[2])}/${Number(m[3])}/${m[1]}` : '';
 }
 const sum = (xs) => xs.reduce((a, b) => a + (num(b) || 0), 0);
+// The DMR shows no zeros, so it reads clean: a cell whose value is zero ("0", "0.00", "0/0.0", "0.00 - 0.00") is left
+// blank; in a cell of several values ("1264.00/0.00", gels "10/0/0") a zero value is shown as "-". Text is untouched.
+const NUM = /^-?\d[\d,]*(\.\d+)?$/;
+const isZero = (p) => NUM.test(p.trim()) && Number(p.trim().replace(/,/g, '')) === 0;
+function noZero(v) {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'number') return v === 0 ? '' : v;
+  const str0 = String(v); const t = str0.trim();
+  if (!t || !/\d/.test(t) || !/^[-\d.,\s/]+$/.test(t)) return str0;
+  if (isZero(t)) return '';
+  const empty = (p) => isZero(p) || !p.trim() || p.trim() === '-';
+  if (t.includes('/')) { const parts = t.split('/'); return parts.every(empty) ? '' : parts.map((p) => (isZero(p) ? '-' : p)).join('/'); }
+  if (t.includes(' - ')) { const parts = t.split(' - '); return parts.every(empty) ? '' : parts.map((p) => (isZero(p) ? '' : p.trim())).join(' - ').trim(); }
+  return str0;
+}
 
 // ---------- layout ----------
 const TEMPLATES = { WBM: 'dmr-wbm.xlsx', OBM: 'dmr-obm.xlsx' };
@@ -722,7 +737,7 @@ const methods = {
     const wb = new Workbook(fs.readFileSync(file));
     for (const [sheet, cells] of Object.entries(data.cells)) {
       const sh = wb.sheet(sheet);
-      for (const [ref, v] of Object.entries(cells)) sh.set(ref, v === null || v === undefined ? '' : String(v));
+      for (const [ref, v] of Object.entries(cells)) sh.set(ref, noZero(v === null || v === undefined ? '' : String(v)));
     }
     for (const [sheet, cells] of Object.entries(data.rich || {})) {
       const sh = wb.sheet(sheet);
@@ -756,4 +771,4 @@ const methods = {
 };
 
 const perms = { getDmr: 'read', saveDmr: 'edit', generateDmr: 'read', previewDmr: 'read' };
-module.exports = { methods, perms, V19_SQL, V27_SQL, formatFor, f, mdy };
+module.exports = { methods, perms, V19_SQL, V27_SQL, formatFor, f, mdy, noZero };

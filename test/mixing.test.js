@@ -98,7 +98,7 @@ test('mix checks: tank, volume to mix, transfers and removed mixes', async () =>
   ] });
   const msg = c.errors.map((e) => e.message).join(' | ');
   assert.match(msg, /its mix has been removed/);
-  assert.match(msg, /Mix A": volume not balanced: 5 m³ mixed, 0 m³ put into the tanks and the hole .5 m³ not distributed./);
+  assert.match(msg, /Mix A": 5 m³ mixed but only 0 m³ put into the tanks and the hole; put the other 5 m³ into tanks/);
   assert.match(msg, /transfer 1: the tank is the mix tank itself/);
   assert.match(msg, /transfer 2: enter the volume/);
   const w = c.warnings.map((e) => e.message).join(' | ');
@@ -155,7 +155,7 @@ test('mix without a mix tank: the volume mixed is shared into the tanks and the 
   // Not balanced: 100 bbl not put anywhere is an error; a hole share without its pit too.
   const bad = db.validateReportInventory(r1, tx, { mixes: [{ ...mixes[0], transfers: [{ to: A2, volume_m3: toA2 }, { to: R1, volume_m3: toR1 }, { to: 'hole', volume_m3: toHole - 100 * BBL }] }] });
   const msg = bad.errors.map((e) => e.message).join(' | ');
-  assert.match(msg, /volume not balanced: .* \(15\.899 m³ not distributed\)/);
+  assert.match(msg, /put the other 15\.899 m³ into tanks/);
   assert.match(msg, /transfer 3: choose the pit the hole is filled from/);
 });
 

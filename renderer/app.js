@@ -15,7 +15,7 @@ const money = (v) => fmtCost(Number(v || 0));
 let toastTimer;
 function toast(msg, isError = false) {
   const t = $('#toast');
-  t.textContent = msg;
+  t.textContent = typeof msgUnits === 'function' ? msgUnits(msg) : msg;
   t.className = `toast${isError ? ' error' : ''}`;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.add('hidden'), isError ? 6000 : 2500);

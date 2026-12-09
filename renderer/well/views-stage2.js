@@ -403,9 +403,9 @@ async function mountReportSections(host, o) {
   const dmCheck = () => {
     const errors = [];
     for (const k of ['engineering', 'services']) {
-      const nm = k === 'engineering' ? 'Mud engineer service' : 'Daily services';
+      const nm = k === 'engineering' ? 'Daily mud engineer service' : 'Daily services';
       dmLines(k).forEach((l, i) => {
-        if (!String(l.description || '').trim()) errors.push({ section: 'sc', message: `${nm}, line ${i + 1}: a description is needed.` });
+        if (!String(l.description || '').trim()) errors.push({ section: 'sc', message: `${nm}, line ${i + 1}: type a description (for example ${k === 'engineering' ? 'Mud Supervisor-1' : 'Solids control package'}) or remove the line.` });
         if ((l.qty !== null && l.qty < 0) || (l.rate !== null && l.rate < 0)) errors.push({ section: 'sc', message: `${nm}, line ${i + 1}: quantity and rate cannot be negative.` });
       });
     }
@@ -2347,7 +2347,7 @@ function mountLossBox(el, fl, cb) {
   const sysName = q.sys === 'active' ? 'Active' : 'Reserve';
   const vOf = (k) => Number(q.vols[k]) || 0;
   const sum = () => L.reduce((a, l) => a + vOf(l.key), 0);
-  const over = (l) => vOf(l.key) > 1e-9 && vOf(l.key) > Math.max(0, Number(l.closing_m3) || 0) + 1e-6;
+  const over = (l) => vOf(l.key) > 1e-9 && vOf(l.key) > Math.max(0, Number(l.closing_m3) || 0) + 1e-3;
   el.innerHTML = `<div class="xfer-box"><div class="fill-q">Daily mud losses <span class="muted small" style="font-weight:400">Choose ACTIVE or RESERVE, type the volume lost from each tank, then Confirm. Losses downhole come from the hole (Formation, cuttings…): add them with "+ Add loss" below.</span></div>
     <div class="fill-row">${sysCards('data-lqsys', q.sys, tot, n, (s) => (s === 'active' ? 'ACTIVE MUD LOSS' : 'RESERVE MUD LOSS'))}
       <label class="fill-other">Kind of loss<select data-lq="kind">${kinds.map((k) => `<option value="${esc(k)}" ${q.kind === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></label></div>
@@ -2411,14 +2411,14 @@ const xferProblems = (locs, q) => {
   if (!b) out.push('Choose the tank to transfer to.');
   if (a && b && a.key === b.key) out.push('From and to are the same tank.');
   if (!(v > 0)) out.push('Enter the volume to transfer.');
-  if (a && v > 0 && v > (Number(a.closing_m3) || 0) + 1e-6) out.push(`${a.name} holds only ${dv(Math.max(0, a.closing_m3), 'volume', 2)} ${ul('volume')}.`);
+  if (a && v > 0 && v > (Number(a.closing_m3) || 0) + 1e-3) out.push(`${a.name} holds only ${dv(Math.max(0, a.closing_m3), 'volume', 2)} ${ul('volume')}.`);
   return out;
 };
 // The receiving tank short of room: allowed (the mud taken from it for the hole, or moved on, may make room before the
 // end of the day), but the closing must be within its capacity when the report is validated.
 const xferWarn = (locs, q) => {
   const b = locs.find((l) => l.key === q.to); const v = Number(q.vol);
-  if (b && v > 0 && b.capacity_m3 > 0 && (Number(b.closing_m3) || 0) + v > b.capacity_m3 + 1e-6) return `${b.name} would hold ${dv(b.closing_m3 + v, 'volume', 1)} of its ${dv(b.capacity_m3, 'volume', 1)} ${ul('volume')}: take mud out of it (hole fill or another transfer) so it closes within its capacity.`;
+  if (b && v > 0 && b.capacity_m3 > 0 && (Number(b.closing_m3) || 0) + v > b.capacity_m3 + 1e-3) return `${b.name} would hold ${dv(b.closing_m3 + v, 'volume', 1)} of its ${dv(b.capacity_m3, 'volume', 1)} ${ul('volume')}: take mud out of it (hole fill or another transfer) so it closes within its capacity.`;
   return null;
 };
 const xferPreview = (locs, q) => {

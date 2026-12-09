@@ -286,3 +286,19 @@ test('receipt into Active or Reserve inventory: only tanks of that inventory, in
   near(db.fluidTankLedger(wellId, active).closing_m3, 20 + 4 + 6 + 1);
   assert.throws(() => db.fluidTankLedger(wellId, 999999), /Tank not found/);
 });
+
+test('a tank emptied with the volume shown (rounded in bbl) is not below empty; the DMR shows no zeros', async () => {
+  const { db, active, reserve, r1 } = await setup();
+  const BBL = 0.158987294928;
+  const L = (res, k) => res.locations.find((l) => l.key === String(k));
+  // Reserve 1 holds 10 m3 = 62.898 bbl; the user types 62.9 bbl (a few litres more, from rounding): not an error.
+  const t = (v) => ({ tx_type: 'transfer', from_loc: String(reserve), to_loc: String(active), volume_m3: v });
+  const ok = db.validateReportFluids(r1, { tx: [t(62.9 * BBL)] });
+  assert.ok(!ok.errors.some((e) => /below|more fluid leaves/.test(e.message)), JSON.stringify(ok.errors));
+  assert.ok(L(ok, reserve).closing_m3 > -1e-3);
+  // A real overdraw (1 bbl more than it holds) is still an error.
+  const bad = db.validateReportFluids(r1, { tx: [t(63.9 * BBL)] });
+  assert.ok(bad.errors.some((e) => /Reserve 1: closing volume would be/.test(e.message)));
+  const { noZero } = require('../src/stage2/dmr');
+  assert.deepEqual(['0', '0.00', '0/0.0', '1264.00/0.00', '0.00 - 0.00', '12.50', '3/2/2027', 'Rig 0'].map(noZero), ['', '', '', '1264.00/-', '', '12.50', '3/2/2027', 'Rig 0']);
+});

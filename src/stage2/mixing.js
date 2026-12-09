@@ -171,7 +171,7 @@ function evaluateMixes(mixesIn, tx, products, addedBy, pits = []) {
     const mixed = weight + product + water + base;
     const diff = m.target_m3 === null ? null : mixed - m.target_m3;
     if (m.target_m3 === null || m.target_m3 === 0) warnings.push({ section: SECTION, message: `${label}: enter the volume to mix.` });
-    else if (Math.abs(diff) > TOL) warnings.push({ section: SECTION, message: `${label}: volume mixed ${+mixed.toFixed(3)} m³ is ${+Math.abs(diff).toFixed(3)} m³ ${diff < 0 ? 'less' : 'more'} than the volume to mix (${+m.target_m3.toFixed(3)} m³).` });
+    else if (Math.abs(diff) > Math.max(TOL, 0.005 * Math.abs(m.target_m3))) warnings.push({ section: SECTION, message: `${label}: volume mixed ${+mixed.toFixed(3)} m³ is ${+Math.abs(diff).toFixed(3)} m³ ${diff < 0 ? 'less' : 'more'} than the volume to mix (${+m.target_m3.toFixed(3)} m³).` });
     if (mixed <= 0) warnings.push({ section: SECTION, message: `${label}: nothing mixed yet (no products put into the mix, no water or base fluid).` });
     // Transfers of the mixed mud.
     let moved = 0; const seen = new Set();
@@ -196,7 +196,7 @@ function evaluateMixes(mixesIn, tx, products, addedBy, pits = []) {
     const left = mixed - moved;
     const balanced = mixed > TOL && Math.abs(left) <= TOL;
     if (m.tank) { if (moved > mixed + TOL) warnings.push({ section: SECTION, message: `${label}: ${+moved.toFixed(3)} m³ transferred is more than the ${+mixed.toFixed(3)} m³ mixed; the rest comes from the mud already in ${pitName(m.tank) || 'the mix tank'}.` }); }
-    else if (mixed > TOL && !balanced) errors.push({ section: SECTION, message: `${label}: volume not balanced: ${+mixed.toFixed(3)} m³ mixed, ${+moved.toFixed(3)} m³ put into the tanks and the hole (${left > 0 ? `${+left.toFixed(3)} m³ not distributed` : `${+(-left).toFixed(3)} m³ more than mixed`}).` });
+    else if (mixed > TOL && !balanced) errors.push({ section: SECTION, message: left > 0 ? `${label}: ${+mixed.toFixed(3)} m³ mixed but only ${+moved.toFixed(3)} m³ put into the tanks and the hole; put the other ${+left.toFixed(3)} m³ into tanks (its products go with it).` : `${label}: ${+moved.toFixed(3)} m³ put into the tanks and the hole is ${+(-left).toFixed(3)} m³ more than the ${+mixed.toFixed(3)} m³ mixed.` });
     return { id: m.id, name: m.name, system: m.system, tank: m.tank, tank_name: pitName(m.tank), target_m3: m.target_m3, water_m3: water, base_m3: base, product_m3: product, weight_m3: weight,
       product_mass_kg: mass, unknown, mixed_m3: mixed, diff_m3: diff, transferred_m3: moved, left_m3: left, balanced: m.tank ? null : balanced, lines,
       to_hole_m3: m.transfers.filter((t) => t.to === HOLE && t.volume_m3 > 0 && (m.tank || !pits.length || pitName(t.via))).reduce((a, t) => a + t.volume_m3, 0),

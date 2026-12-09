@@ -137,6 +137,8 @@ function addedBy(p, qty) {
 }
 
 // tx: the day's transactions. catalog: products by id with opening, price, min_stock, density and pack.
+// The unit of a product in a message: its unit name (sack, drum…), "units" when the unit is a number or blank.
+const unitWord = (u) => { const s = String(u || '').trim(); return !s || /^[\d.,\s]+$/.test(s) ? 'units' : s; };
 function evaluateInventory(catalog, tx, pits = []) {
   const errors = []; const warnings = [];
   const byId = new Map(catalog.map((p) => [p.product_id, p]));
@@ -171,8 +173,9 @@ function evaluateInventory(catalog, tx, pits = []) {
         const ds = t.dist.filter((d) => d && (num(d.pit_id) || (num(d.qty) || 0) !== 0));
         const put = ds.reduce((a, d) => a + (num(d.qty) || 0), 0);
         if (!ds.length) warnings.push({ section: SECTION, message: `${label}: not put into any tank yet.` });
-        else if (qty !== null && Math.abs(qty - put) > EPS_Q * Math.max(1, Math.abs(qty))) {
-          errors.push({ section: SECTION, message: `${label}: ${+put.toFixed(4)} of the ${+qty.toFixed(4)} ${p.unit || ''} used ${qty > put ? `is put into tanks; ${+(qty - put).toFixed(4)} still to distribute` : `is put into tanks; ${+(put - qty).toFixed(4)} too much`}.`.replace(/\s+/g, ' ') });
+        else if (qty !== null && Math.abs(qty - put) > EPS_Q * Math.max(1, Math.abs(qty)) && !t.mix_id) {
+          const u = unitWord(p.unit); const q2 = (x) => +x.toFixed(2);
+          errors.push({ section: SECTION, message: `${label}: ${q2(put)} of the ${q2(qty)} ${u} used ${qty > put ? `is put into tanks; ${q2(qty - put)} ${u} still to put into a tank` : `is put into tanks; ${q2(put - qty)} ${u} too much`}.`.replace(/\s+/g, ' ') });
         }
         const seen = new Set();
         for (const d of ds) {
@@ -202,7 +205,7 @@ function evaluateInventory(catalog, tx, pits = []) {
   const stock = catalog.filter((p) => Math.abs(p.opening) > 1e-9 || sums.has(p.product_id)).map((p) => {
     const s = sums.get(p.product_id) || sum(p.product_id);
     const closing = p.opening + s.receipt - s.consumption - s.transfer_out + s.adj_plus - s.adj_minus;
-    if (closing < -1e-9) errors.push({ section: SECTION, message: `${p.name}: closing stock would be ${+closing.toFixed(3)} ${p.unit || ''}; more is used or sent out than is on location.`.replace(' .', '.') });
+    if (closing < -1e-9) errors.push({ section: SECTION, message: `${p.name}: closing stock would be ${+closing.toFixed(2)} ${unitWord(p.unit)}; more is used or sent out than is on location.` });
     else if (p.min_stock !== null && p.min_stock !== undefined && closing < p.min_stock) warnings.push({ section: SECTION, message: `${p.name}: closing stock ${+closing.toFixed(3)} is below the minimum of ${p.min_stock}.` });
     return { product_id: p.product_id, code: p.code, name: p.name, unit: p.unit, category: p.category, opening: p.opening, ...s, closing, min_stock: p.min_stock, price: p.price,
       below_min: p.min_stock !== null && p.min_stock !== undefined && closing < p.min_stock, value: p.price === null ? null : closing * p.price };

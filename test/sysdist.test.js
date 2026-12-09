@@ -66,12 +66,12 @@ test('a split that does not add up, or no system, is an error; what is not put i
   const { db, r2, lime, R1 } = await buildDmrWell({ fluid: 'OBM' });
   const base = { tx_type: 'consumption', sub_type: 'Fresh mix', product_id: lime, qty: 10 };
   const e1 = db.validateReportInventory(r2, [{ ...base, system: 'reserve', dist: [{ pit_id: R1, qty: 6 }] }]).errors.map((e) => e.message).join(' ');
-  assert.match(e1, /6 of the 10 sack used is put into tanks; 4 still to distribute/);
+  assert.match(e1, /6 of the 10 sack used is put into tanks; 4 sack still to put into a tank/);
   const e2 = db.validateReportInventory(r2, [{ ...base, system: 'reserve', dist: [{ pit_id: R1, qty: 12 }] }]).errors.map((e) => e.message).join(' ');
-  assert.match(e2, /2 too much/);
+  assert.match(e2, /2 sack too much/);
   const e3 = db.validateReportInventory(r2, [{ ...base, system: null, dist: [{ pit_id: R1, qty: 10 }] }]).errors.map((e) => e.message).join(' ');
   assert.match(e3, /choose the Active or the Reserve system/);
-  assert.throws(() => db.saveReportInventory(r2, [{ ...base, system: 'reserve', dist: [{ pit_id: R1, qty: 6 }] }], { strict: true }), /still to distribute/);
+  assert.throws(() => db.saveReportInventory(r2, [{ ...base, system: 'reserve', dist: [{ pit_id: R1, qty: 6 }] }], { strict: true }), /still to put into a tank/);
   // A plain save keeps all 10 sacks: 6 into Reserve 1, 4 without a tank.
   db.saveReportInventory(r2, [{ ...base, system: 'reserve', dist: [{ pit_id: R1, qty: 6 }] }]);
   const rows = db._all("SELECT pit_id, qty FROM report_inventory_tx WHERE report_id = ? AND tx_type = 'consumption'", [r2]);
