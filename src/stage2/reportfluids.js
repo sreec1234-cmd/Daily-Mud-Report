@@ -25,6 +25,7 @@ const { cleanConc } = require('./wellprofile');
 const { cleanRoles } = require('./tankroles');
 const { isEq, cleanEqual, equalizeLines, mergeView, emptyEqual } = require('./equalize');
 const MIX = require('./mixing');
+const CONV = require('./conversion');
 
 const SECTION = '2.14';
 const HOLE = 'hole';
@@ -236,8 +237,8 @@ function evaluateFluids(locs, tx, o = {}) {
   const fluidById = new Map(fluids.map((f) => [f.id, f]));
   const rows = tx.map((t, i) => {
     const T = TYPES[t.tx_type];
-    const n = t.mix_id ? `Mixing "${t.mix_name || 'mix'}" (13.0)` : `Line ${(t.ui_ix ?? i) + 1}`;
-    const out = { cost: null, ui_ix: t.mix_id ? -1 : t.ui_ix ?? i, mix_id: t.mix_id || null };
+    const n = t.mix_id ? `Mixing "${t.mix_name || 'mix'}" (13.0)` : CONV.isConv(t) ? 'Mud conversion' : `Line ${(t.ui_ix ?? i) + 1}`;
+    const out = { cost: null, ui_ix: t.mix_id || CONV.isConv(t) ? -1 : t.ui_ix ?? i, mix_id: t.mix_id || null, conv: CONV.isConv(t) || undefined };
     if (!T) { errors.push({ section: SECTION, message: `${n}: unknown transaction type.` }); return out; }
     const v = num(t.volume_m3);
     const label = `${T.label}${t.sub_type ? ` (${t.sub_type})` : ''}`;
@@ -581,6 +582,16 @@ const methods = {
     res.other = { fluids: plugs, cement: cement.rows, fluids_m3: plugM3, cement_m3: cement.volume_m3, cement_open_m3: cement.open_m3, cement_cased_m3: cement.cased_m3, total_m3: plugM3 + cement.volume_m3 };
     Object.assign(res.totals, { other_fluids_m3: plugM3, cement_m3: cement.volume_m3, non_mud_m3: plugM3 + cement.volume_m3, in_well_m3: (res.totals.hole_m3 || 0) + plugM3 + cement.volume_m3 });
     res.balance = volumeBalance(res, [...data.tx, ...sysTx, ...eqTx]);
+    if (data.conv && data.conv_ctx) {
+      const C = data.conv_ctx;
+      const mudFluid = data.mud_fluid || (this._get('SELECT fluid_type FROM report_mud WHERE report_id = ?', [report.id]) || {}).fluid_type || null;
+      const before = C.before || new Map(res.locations.map((l) => [l.key, l.closing_m3]));
+      res.conv = CONV.convSummary(data.conv, C.locs || res.locations, before, res, C.lines, { fluid_type: mudFluid });
+      res.conv.fluid_label = C.fluid_label;
+      res.conv.dmr_text = CONV.convText(res.conv, (m3) => `${(m3 / BBL).toFixed(1)} bbl`);
+      for (const m of [...C.errors, ...res.conv.errors]) res.errors.push({ section: SECTION, message: m });
+      for (const m of res.conv.warnings) res.warnings.push({ section: SECTION, message: m });
+    }
     return res;
   },
 
@@ -640,14 +651,14 @@ const methods = {
     const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
     if (!report) throw new Error('Report not found.');
     const saved = this._get('SELECT * FROM report_fluid WHERE report_id = ?', [reportId]);
-    const tx = this._all('SELECT * FROM report_fluid_tx WHERE report_id = ? ORDER BY seq', [reportId]).filter((t) => !isEq(t) && !t.mix_id).map((t) => Object.fromEntries(['id', ...TX_COLS].map((k) => [k, t[k]])))
+    const tx = this._all('SELECT * FROM report_fluid_tx WHERE report_id = ? ORDER BY seq', [reportId]).filter((t) => !isEq(t) && !t.mix_id && !CONV.isConv(t)).map((t) => Object.fromEntries(['id', ...TX_COLS].map((k) => [k, t[k]])))
       .map((t) => ({ ...t, conc: cleanConc(t.conc_json) }));
     let measured = {};
     try { measured = saved && saved.measured ? JSON.parse(saved.measured) : {}; } catch (e) { measured = {}; }
     const data = { tx: collapseSysLosses(collapseReceipts(tx)), measured, include_treatment: saved ? !!saved.include_treatment : true, fill_loc: saved ? saved.fill_loc : null,
       fill_dist: saved ? this._savedFillDist(reportId, saved.fill_loc) : null,
       roles: saved && saved.roles_json ? JSON.parse(saved.roles_json) : {}, equal: cleanEqual(saved && saved.equal_json ? JSON.parse(saved.equal_json) : {}),
-      mixes: this._savedMixes ? this._savedMixes(reportId) : [] };
+      mixes: this._savedMixes ? this._savedMixes(reportId) : [], conv: saved ? CONV.parseConv(saved.conv_json) : null };
     const prev = this._get('SELECT report_no FROM reports WHERE well_id = ? AND (report_date < ? OR (report_date = ? AND report_no < ?)) ORDER BY report_date DESC, report_no DESC LIMIT 1', [report.well_id, report.report_date, report.report_date, report.report_no]);
     // Volumes typed on the old daily report screen, for reference.
     const legacy = saved || tx.length ? null : this._get('SELECT * FROM volumes WHERE report_id = ?', [reportId]);
@@ -658,7 +669,7 @@ const methods = {
     return {
       base_roles: R.before,
       ...data, well_id: report.well_id, fill_loc: check.fill_loc, saved: !!saved, sections: this._recapSections(report.well_id), report_section_id: report.section_id || null, prev_report_no: prev ? prev.report_no : null, legacy: legacy || null, legacy_unit: this.getSettings().volume_unit, cost_before: costBefore,
-      fluids: this._fluidCatalog(report), formulations: this._fluidFormulationConc(report), conc_products: this.fluidConcProducts(), options: { types: TYPES, whole_mud: WHOLE_MUD, from_hole: FROM_HOLE, active_types: ACTIVE_TYPES, loss_groups: LOSS_GROUPS },
+      conv_options: { from: CONV.SYSTEMS, to: CONV.TO_SYSTEMS, actions: CONV.ACTIONS }, fluids: this._fluidCatalog(report), formulations: this._fluidFormulationConc(report), conc_products: this.fluidConcProducts(), options: { types: TYPES, whole_mud: WHOLE_MUD, from_hole: FROM_HOLE, active_types: ACTIVE_TYPES, loss_groups: LOSS_GROUPS },
       updated_at: saved ? saved.updated_at : null, updated_by: saved ? saved.updated_by : null, check,
     };
   },
@@ -707,6 +718,18 @@ const methods = {
       // Receipts carry the price (cost); a transfer out keeps its rate for the value of the backload (no credit).
       if (t.tx_type !== 'receipt' && !(t.tx_type === 'transfer_out' && f)) { t.unit_price = null; t.price_unit_m3 = null; }
     }
+    // Mud conversion (WBM → OBM / SBM): its lines from the volumes before it (the report without the conversion).
+    if (x.conv === undefined) { const sv = this._get('SELECT conv_json FROM report_fluid WHERE report_id = ?', [report.id]); x.conv = sv ? CONV.parseConv(sv.conv_json) : null; }
+    if (x.conv && (x.conv.empty.length || x.conv.fill.length)) {
+      const base = this._fluidEval(report, { ...x, conv: null });
+      const before = new Map(base.locations.map((l) => [l.key, l.closing_m3]));
+      const f = x.conv.fluid_id ? cat.get(x.conv.fluid_id) : null;
+      const { lines, errors } = CONV.convLines(x.conv, base.locations, before, { auto: !!base.totals.hole_auto, fillLoc: base.fill_loc, fluidLabel: f ? f.label : null });
+      const tx = lines.map((t) => cleanTx({ ...t, ui_ix: null }));
+      for (const t of tx) { const g = t.fluid_id ? cat.get(t.fluid_id) : null; if (g && t.tx_type === 'receipt') { t.fluid_label = g.label; t.unit_price = g.unit_price; t.price_unit_m3 = g.price_unit_m3; } }
+      x.tx.push(...tx);
+      x.conv_ctx = { locs: base.locations, before, lines: tx, errors, fluid_label: f ? f.label : null };
+    } else if (x.conv) x.conv_ctx = { locs: null, before: null, lines: [], errors: [], fluid_label: null };
     return x;
   },
 
@@ -742,6 +765,7 @@ const methods = {
         ON CONFLICT(report_id) DO UPDATE SET include_treatment = excluded.include_treatment, measured = excluded.measured, fill_loc = excluded.fill_loc, hole_m3 = excluded.hole_m3,
           hole_fill_m3 = excluded.hole_fill_m3, hole_json = excluded.hole_json, fill_json = excluded.fill_json, roles_json = excluded.roles_json, equal_json = excluded.equal_json, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
       [reportId, all.include_treatment ? 1 : 0, JSON.stringify(measured), fl, t.hole_auto ? t.hole_m3 : null, t.hole_auto ? t.hole_fill_m3 : null, holeJson, Object.keys(roles).length ? JSON.stringify(roles) : null, all.equal === undefined ? ((this._get('SELECT equal_json FROM report_fluid WHERE report_id = ?', [reportId]) || {}).equal_json || null) : !emptyEqual(all.equal) ? JSON.stringify(all.equal) : null, fillJ, this._user()]);
+      if (all.conv !== undefined) this._run('UPDATE report_fluid SET conv_json = ? WHERE report_id = ?', [all.conv && (all.conv.empty.length || all.conv.fill.length || all.conv.fluid_id || all.conv.mud_done) ? JSON.stringify(all.conv) : null, reportId]);
       // Day figures for the report list and dashboard, in the volume unit of the settings (bbl or m³).
       const unit = this.getSettings().volume_unit;
       const f = unit === 'bbl' ? 1 / BBL : 1;
@@ -763,7 +787,7 @@ function cleanTx(t) {
   const c = { tx_type: t.tx_type, sub_type: str(t.sub_type), from_loc: str(t.from_loc), to_loc: str(t.to_loc), volume_m3: num(t.volume_m3), reference: str(t.reference), remarks: str(t.remarks),
     fluid_id: num(t.fluid_id), fluid_label: str(t.fluid_label), unit_price: num(t.unit_price), price_unit_m3: num(t.price_unit_m3), section_id: num(t.section_id) || null,
     inv_cat: t.tx_type === 'receipt' && ['active', 'reserve'].includes(t.inv_cat) ? t.inv_cat : null,
-    grp: t.tx_type === 'receipt' || isEq(t) || isSysPart(t) ? str(t.grp) : null, grp_total_m3: (t.tx_type === 'receipt' || isSysPart(t)) && str(t.grp) ? num(t.grp_total_m3) : null, ui_ix: Number.isInteger(t.ui_ix) ? t.ui_ix : undefined, mix_id: str(t.mix_id), mix_name: str(t.mix_name),
+    grp: t.tx_type === 'receipt' || isEq(t) || isSysPart(t) || CONV.isConv(t) ? str(t.grp) : null, grp_total_m3: (t.tx_type === 'receipt' || isSysPart(t)) && str(t.grp) ? num(t.grp_total_m3) : null, ui_ix: Number.isInteger(t.ui_ix) ? t.ui_ix : undefined, mix_id: str(t.mix_id), mix_name: str(t.mix_name),
     id: num(t.id) || undefined, entered_at: str(t.entered_at), entered_by: str(t.entered_by) };
   // Product concentrations of whole mud received, as typed on the receipt (none typed: the fluid master formulation).
   const conc = c.tx_type === 'receipt' && isWholeMud(c.sub_type) ? cleanConc(t.conc !== undefined ? t.conc : t.conc_json) : null;
@@ -879,11 +903,12 @@ function cleanData(d) {
   const measured = {};
   for (const [k, v] of Object.entries(x.measured || {})) { if (!isBlank(v)) measured[k] = num(v); }
   // Lines of the mixes (13.0): worked out again from the mixes when they are given, else kept as saved.
-  const own = (x.tx || []).filter((t) => !isEq(t) && (x.mixes === undefined || !(t && t.mix_id)));
+  const own = (x.tx || []).filter((t) => !isEq(t) && !CONV.isConv(t) && (x.mixes === undefined || !(t && t.mix_id)));
   const mixTx = x.mixes === undefined ? [] : MIX.mixFluidLines(x.mixes).map((t) => cleanTx({ ...t, ui_ix: null }));
   return { tx: [...expandReceipts(own).map(cleanTx), ...mixTx], measured, include_treatment: x.include_treatment !== false && x.include_treatment !== 0, fill_loc: str(x.fill_loc),
     fill_dist: Array.isArray(x.fill_dist) ? x.fill_dist.filter((d) => d && !isBlank(d.loc) && !isBlank(d.volume_m3)).map((d) => ({ loc: String(d.loc), volume_m3: num(d.volume_m3) })).filter((d) => d.volume_m3 !== null) : null,
-    roles: cleanRoles(x.roles), equal: x.equal === undefined ? undefined : cleanEqual(x.equal), mixes: x.mixes === undefined ? undefined : x.mixes };
+    roles: cleanRoles(x.roles), equal: x.equal === undefined ? undefined : cleanEqual(x.equal), mixes: x.mixes === undefined ? undefined : x.mixes,
+    conv: x.conv === undefined ? undefined : CONV.cleanConv(x.conv), mud_fluid: str(x.mud_fluid) };
 }
 
 const perms = { fluidTankLedger: 'read', getReportFluids: 'read', validateReportFluids: 'read', saveReportFluids: 'edit', fluidConcProducts: 'read' };

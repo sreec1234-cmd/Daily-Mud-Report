@@ -424,7 +424,8 @@ async function mountReportSections(host, o) {
   let flCheck = fl0.check;
   fl.check = flCheck;
   // The mixes of 13.0 go with the fluid lines: their water, base fluid and transfers are 14.0 lines.
-  const flPayload = () => ({ tx: fl.tx, measured: fl.measured, include_treatment: fl.include_treatment, fill_loc: fl.fill_loc, fill_dist: fl.fill_dist || null, roles: fl.roles, equal: fl.equal, mixes: iv.mixes });
+  fl.conv = fl0.conv ? JSON.parse(JSON.stringify(fl0.conv)) : null;
+  const flPayload = () => ({ tx: fl.tx, measured: fl.measured, include_treatment: fl.include_treatment, fill_loc: fl.fill_loc, fill_dist: fl.fill_dist || null, roles: fl.roles, equal: fl.equal, mixes: iv.mixes, conv: fl.conv, mud_fluid: md.fluid_type || null });
   fl.mixView = () => ({ mixes: iv.mixes, check: invCheck });
   // Well geometry as typed in 1.0 to 5.0, for the hole volume.
   // 5.0: the BHA and string pulled out of the hole (bit depth 0, nothing in the hole).
@@ -927,6 +928,19 @@ async function mountReportSections(host, o) {
       changed: async (full) => { markDirty(); if (full) tabs['2.14'](); await revalFl(); fluidsRefresh(body, fl, flCheck); },
       mix: mountMix,
       history: histOpts(),
+      // Step 6 of a mud conversion: 10.0 switched to the new system, the old system's checks kept as the second fluid.
+      mud: { type: () => md.fluid_type, switchTo: (from, to) => {
+        if (md.fluid_type === to) return true;
+        if (md.fluid2 && md.fluid2.fluid_type !== md.fluid_type && !window.confirm(`10.0 already has a second fluid (${md.fluid2.fluid_type}). Replace it with the ${md.fluid_type} checks of the day?`)) return false;
+        const old = cpFluid(md); delete old.fluid2;
+        const keep = { rheo_model: md.rheo_model || 'bingham', weighting: md.weighting || 'weighted' };
+        for (const k of Object.keys(md)) if (k !== 'fluid2') delete md[k];
+        Object.assign(md, { fluid_type: to, salt_type: to === 'WBM' ? 'NaCl' : 'CaCl2', weighting: keep.weighting, base_sg: MudCalc.DEFAULTS.base_sg[to], lgs_sg: MudCalc.DEFAULTS.lgs_sg, hgs_sg: MudCalc.DEFAULTS.hgs_sg, rheo_model: keep.rheo_model, checks: [{}], extra: [] });
+        md.fluid2 = old;
+        mudCheck = MudCalc.evaluateAll(md, limits()); markDirty(); showCheck();
+        toast(`10.0 Mud properties: ${to} is now Fluid 1; the ${from} checks of the day are the second fluid.`);
+        return true;
+      } },
       conc: () => call('concentrationReport', o.id, { inventoryTx: iv.tx, fluidData: flPayload(), geometry: geoPayload() }),
     });
   };
@@ -2015,7 +2029,7 @@ function inventoryRefresh(body, iv, c) {
 // geometry (sections 1.0 to 5.0); its change and the hole losses are taken from the pit that fills the hole. Fluid
 // stock per fluid of the master: opening + received − used − backload − lost. The volumes, stock and cost are worked
 // out on the server (src/stage2/reportfluids.js, src/services/holevolume.js); every volume in the well's units.
-const FL_SUBS = [['receipt', 'Receipts', '+ Add receipt'], ['mix', 'Mixing', null], ['transfer', 'Tank transfers', '+ Add transfer line'], ['loss', 'Losses', '+ Add loss'], ['transfer_out', 'Transfers out', '+ Add transfer out'], ['adjustment', 'Adjustments', '+ Add adjustment'], ['history', 'Transaction history', null]];
+const FL_SUBS = [['receipt', 'Receipts', '+ Add receipt'], ['mix', 'Mixing', null], ['conv', 'Mud conversion', null], ['transfer', 'Tank transfers', '+ Add transfer line'], ['loss', 'Losses', '+ Add loss'], ['transfer_out', 'Transfers out', '+ Add transfer out'], ['adjustment', 'Adjustments', '+ Add adjustment'], ['history', 'Transaction history', null]];
 const flSwatch = (l) => `<span class="fl-sw" style="background:${esc(l.kind === 'hole' ? 'var(--ink)' : (l.color || 'var(--line)'))}"></span>`;
 // Transaction history of one tank: Active or Reserve inventory, then a tank of it (pits of the Well configuration).
 function fluidLedger(body, fl, locs) {
@@ -2065,6 +2079,131 @@ function mixNotice(fl, pits) {
     return `<li><b>${esc(m.name)}</b>${m.tank ? ` in ${esc(name(m.tank))}` : ''}: ${esc(parts.join(' + ') || 'nothing yet')}${r.mixed_m3 !== undefined ? ` = <b>${esc(v(r.mixed_m3))}</b> mixed` : ''}${tr.length ? `; ${m.tank ? 'transferred' : 'put into'} ${tr.join(', ')}` : ''}${r.balanced === false ? ' <b class="bad">(not balanced)</b>' : ''}</li>`;
   }).join('');
   return `<div class="notice"><b>Mixing</b>: booked here as water and base fluid received into each tank in proportion to the volume it gets, and the share of the hole moved from the pit it is filled from; the products are consumption of 13.0. Change them under Mixing below. <button class="btn sm" type="button" data-fsub="mix">Open Mixing</button><ul style="margin:4px 0 0 18px">${rows}</ul></div>`;
+}
+// 14.0 → Mud conversion: a change of mud system on the report (WBM → OBM / SBM, also on the same day), in 7 steps.
+// fl.conv: { from, to, fluid_id, time, remarks, empty: [{ loc, volume_m3, action }], fill: [{ loc, volume_m3 }], mud_done }
+// loc: 'hole', 'active' (all Active pits), 'reserve' (all Reserve pits) or a tank. The lines it makes are worked out by
+// the program (validateReportFluids → check.conv).
+function convPanel(el, fl, cb) {
+  const ro = !can('edit');
+  const O = fl.conv_options || { from: ['WBM', 'OBM', 'SBM'], to: ['OBM', 'SBM', 'WBM'], actions: { dump: 'Dump', storage: 'Return to storage' } };
+  const vol = (v) => (v === null || v === undefined ? '' : dv(v, 'volume', 2) || '0');
+  const opt = (v, l, cur) => `<option value="${esc(v)}" ${String(cur ?? '') === String(v) ? 'selected' : ''}>${esc(l)}</option>`;
+  const step = (n, title, sub, done) => `<div class="cv-step${done ? ' done' : ''}"><span class="cv-n">${done ? '✓' : n}</span><b>Step ${n} – ${esc(title)}</b>${sub ? ` <span class="muted small">${sub}</span>` : ''}</div>`;
+  const changed = async () => { await cb.changed(false); draw(); };
+  const draw = () => {
+    const c = cb.getCheck();
+    const v = fl.conv;
+    const locs = c.locations || [];
+    const pits = locs.filter((l) => l.kind === 'pit');
+    const fluids = fl.fluids || [];
+    if (!v) {
+      el.innerHTML = `${step(1, 'Select mud system conversion', 'change the mud system on this report, also part way through the day')}
+        <div class="toolbar cv-box" style="gap:10px;align-items:flex-end">
+          <div class="field"><label>From</label><select id="cvFrom" ${ro ? 'disabled' : ''}>${O.from.map((x) => opt(x, x, 'WBM')).join('')}</select></div>
+          <div class="field"><label>To</label><select id="cvTo" ${ro ? 'disabled' : ''}>${O.to.map((x) => opt(x, x === 'OBM' ? 'OBM' : x, 'OBM')).join('')}</select></div>
+          <div class="field"><label>New fluid (fluid master)</label><select id="cvFluid" ${ro ? 'disabled' : ''}><option value="">–</option>${fluids.filter((f) => !f.removed).map((f) => opt(f.id, f.label, null)).join('')}</select></div>
+          <div class="field"><label>Time</label><input id="cvTime" type="time" ${ro ? 'disabled' : ''}></div>
+          ${ro ? '' : '<button class="btn primary" id="cvStart" type="button">Start conversion</button>'}
+        </div>
+        <ul class="hint"><li>The program then shows the opening volumes (step 2), takes the old mud out of the hole and the pits, dumped or returned to storage (steps 3 and 4), brings the new fluid in (step 5), switches 10.0 Mud properties (step 6) and writes the whole conversion into the DMR of the day (step 7).</li></ul>`;
+      if ($('#cvStart', el)) $('#cvStart', el).onclick = () => {
+        const from = $('#cvFrom', el).value; const to = $('#cvTo', el).value;
+        if (from === to) { toast('Choose two different mud systems.', true); return; }
+        fl.conv = { from, to, fluid_id: $('#cvFluid', el).value ? Number($('#cvFluid', el).value) : null, time: $('#cvTime', el).value || null, remarks: null, empty: [], fill: [], mud_done: false };
+        changed();
+      };
+      return;
+    }
+    const S = c.conv || { rows: [], systems: {}, totals: {}, steps: {}, errors: [], warnings: [] };
+    const rowOf = (k) => (S.rows || []).find((r) => r.key === k) || {};
+    const sysRows = (s) => (S.rows || []).filter((r) => r.system === s);
+    const before = (k) => (k === 'active' || k === 'reserve' ? sysRows(k).reduce((a, r) => a + Math.max(0, r.before_m3 || 0), 0) : rowOf(k).before_m3 || 0);
+    const emptied = (k) => (k === 'active' || k === 'reserve' ? sysRows(k).reduce((a, r) => a + r.dumped_m3 + r.stored_m3, 0) : (rowOf(k).dumped_m3 || 0) + (rowOf(k).stored_m3 || 0));
+    const locOpts = (cur) => `<option value="">Choose…</option>${opt('hole', 'Hole', cur)}${opt('active', 'Active pits (all)', cur)}${opt('reserve', 'Reserve pits (all)', cur)}<optgroup label="One tank">${pits.map((l) => opt(l.key, `${l.name} (${l.system === 'reserve' ? 'Reserve' : 'Active'})`, cur)).join('')}</optgroup>`;
+    const sum = (g, k) => vol((S.systems[g] || {})[k] || 0);
+    // Step 2: opening and before the conversion, by system then by tank.
+    const grpRows = (s, label, cols) => {
+      const R = sysRows(s); const g = S.systems[s] || {};
+      return `<tr class="cv-sys"><td><b>${esc(label)}</b></td>${cols.map((k) => `<td class="num"><b>${esc(vol(g[k] || 0))}</b></td>`).join('')}</tr>`
+        + (s === 'hole' ? '' : R.map((r) => `<tr><td style="padding-left:18px">${esc(r.name)}</td>${cols.map((k) => `<td class="num ${k === 'residual_m3' && r[k] < -1e-3 && r.dumped_m3 + r.stored_m3 > 1e-6 ? 'bad' : ''}">${esc(vol(r[k]))}</td>`).join('')}</tr>`).join(''));
+    };
+    const table = (cols, heads) => `<div class="checks"><table class="data compact cv-table"><thead><tr><th>Location</th>${heads.map((h) => `<th class="num">${h}</th>`).join('')}</tr></thead><tbody>
+      ${grpRows('hole', 'Hole', cols)}${grpRows('active', 'Active pits', cols)}${grpRows('reserve', 'Reserve pits', cols)}</tbody>
+      <tfoot><tr><td><b>Total</b></td>${cols.map((k) => `<td class="num"><b>${esc(vol((S.totals || {})[k] || 0))}</b></td>`).join('')}</tr></tfoot></table></div>`;
+    const u = esc(ul('volume'));
+    const lineRow = (kind, r, i) => `<tr data-cvk="${kind}" data-cvi="${i}">
+        <td><select data-cvf="loc" ${ro ? 'disabled' : ''}>${locOpts(r.loc)}</select></td>
+        <td><input data-cvf="volume_m3" type="number" step="any" min="0" value="${esc(dn(r.volume_m3, 'volume'))}" ${ro ? 'readonly' : ''} style="width:110px"></td>
+        <td>${ro ? '' : kind === 'empty' ? `<button class="btn sm" type="button" data-cvall="${i}" title="The whole volume before the conversion">All</button>` : `<button class="btn sm" type="button" data-cvsame="${i}" title="The volume of ${esc(v.from)} taken out of it">Same as taken out</button>`}
+          <span class="muted small">${r.loc ? `${kind === 'empty' ? 'in it' : 'out'}: ${esc(vol(kind === 'empty' ? before(r.loc) : emptied(r.loc)))} ${u}` : ''}</span></td>
+        ${kind === 'empty' ? `<td><select data-cvf="action" ${ro ? 'disabled' : ''}>${opt('dump', 'Dump', r.action)}${opt('storage', 'Return to storage', r.action || 'storage')}</select></td>` : ''}
+        <td>${ro ? '' : `<button class="btn sm danger" type="button" data-cvrm="${kind}:${i}" title="Remove the line">×</button>`}</td></tr>`;
+    const st = S.steps || {};
+    const resid = (S.totals || {}).residual_m3 || 0;
+    const fluid = fluids.find((f) => f.id === v.fluid_id);
+    el.innerHTML = `
+      ${step(1, 'Select mud system conversion', '', true)}
+      <div class="toolbar cv-box" style="gap:10px;align-items:flex-end">
+        <div class="field"><label>From</label><select data-cvh="from" ${ro ? 'disabled' : ''}>${O.from.map((x) => opt(x, x, v.from)).join('')}</select></div>
+        <div class="field"><label>To</label><select data-cvh="to" ${ro ? 'disabled' : ''}>${O.to.filter((x) => x !== v.from).map((x) => opt(x, x, v.to)).join('')}</select></div>
+        <div class="field"><label>New fluid (fluid master)</label><select data-cvh="fluid_id" ${ro ? 'disabled' : ''}><option value="">–</option>${fluids.filter((f) => !f.removed || f.id === v.fluid_id).map((f) => opt(f.id, f.label, v.fluid_id)).join('')}</select></div>
+        <div class="field"><label>Time</label><input data-cvh="time" type="time" value="${esc(v.time || '')}" ${ro ? 'disabled' : ''}></div>
+        <span class="spacer"></span>${ro ? '' : '<button class="btn sm danger" id="cvRemove" type="button">Remove the conversion</button>'}
+      </div>
+      ${step(2, 'Capture opening volume', `${esc(v.from)} in the hole, the Active pits and the Reserve pits: at the start of the day and just before the conversion (after the other lines of the day)`, true)}
+      ${table(['opening_m3', 'before_m3'], [uh('Opening', 'volume'), uh('Before conversion', 'volume')])}
+      ${step(3, 'Empty existing mud system', `choose the hole, the Active pits, the Reserve pits or one tank, enter the volume, then Dump or Return to storage. The Active or Reserve pits are emptied in proportion to the volume of each tank.`, st[3])}
+      <div class="checks"><table class="edit cv-lines"><thead><tr><th>Hole / pits</th><th>${uh('Volume', 'volume')}</th><th></th><th>Dump or return to storage</th><th></th></tr></thead>
+        <tbody>${v.empty.map((r, i) => lineRow('empty', r, i)).join('') || `<tr><td colspan="5" class="empty">Nothing taken out yet.</td></tr>`}</tbody></table></div>
+      ${ro ? '' : `<div class="toolbar" style="margin-top:6px"><button class="btn sm primary" type="button" id="cvAddE">+ Add hole / pits</button><button class="btn sm" type="button" id="cvAllE" title="One line each for the hole, the Active pits and the Reserve pits, with the whole volume">Empty everything</button></div>`}
+      ${step(4, `Verify remaining ${v.from} inventory`, 'residual = before conversion − dumped − returned to storage', st[4] && Math.abs(resid) < 1e-3)}
+      ${table(['before_m3', 'dumped_m3', 'stored_m3', 'residual_m3'], [uh('Before', 'volume'), uh('Dumped', 'volume'), uh('Returned to storage', 'volume'), uh(`${esc(v.from)} remaining`, 'volume')])}
+      <div class="cv-recon ${S.errors.length ? 'bad' : Math.abs(resid) > 1e-3 ? 'warn' : 'ok'}">${S.errors.length ? `✖ ${S.errors.map(esc).join(' ')}`
+        : `${Math.abs(resid) > 1e-3 ? '⚠' : '✓'} ${esc(vol((S.totals || {}).before_m3))} ${u} before = ${esc(vol((S.totals || {}).dumped_m3))} dumped + ${esc(vol((S.totals || {}).stored_m3))} returned to storage + ${esc(vol(resid))} ${esc(v.from)} remaining`}</div>
+      ${step(5, `Introduce new ${v.to}`, `allocate the new fluid to the hole, the Active pits and the Reserve pits (received from the mud plant${fluid ? `: ${esc(fluid.label)}, priced from the fluid master` : ''})${c.totals && c.totals.hole_auto ? '. The hole volume is calculated: the fluid for the hole goes through the tank(s) that fill the hole' : ''}.`, st[5])}
+      <div class="checks"><table class="edit cv-lines"><thead><tr><th>Hole / pits</th><th>${uh('Volume', 'volume')}</th><th></th><th></th></tr></thead>
+        <tbody>${v.fill.map((r, i) => lineRow('fill', r, i)).join('') || `<tr><td colspan="4" class="empty">No ${esc(v.to)} put in yet.</td></tr>`}</tbody></table></div>
+      ${ro ? '' : `<div class="toolbar" style="margin-top:6px"><button class="btn sm primary" type="button" id="cvAddF">+ Add hole / pits</button><button class="btn sm" type="button" id="cvSameF" title="One line each for the hole, the Active pits and the Reserve pits, with the volume taken out of them">Replace what was taken out</button></div>`}
+      ${table(['residual_m3', 'new_m3', 'after_m3'], [uh(`${esc(v.from)} remaining`, 'volume'), uh(`New ${esc(v.to)}`, 'volume'), uh('Closing', 'volume')])}
+      ${step(6, 'Update mud properties', `10.0 Mud properties of this report: <b>${esc(cb.mud ? cb.mud.type() || '–' : '–')}</b>`, st[6])}
+      <div class="toolbar cv-box">${st[6] ? `<span>✓ The ${esc(v.to)} property records are active in 10.0 (the ${esc(v.from)} checks of the day are kept as the second fluid).</span>`
+        : ro ? '' : `<button class="btn sm primary" type="button" id="cvMud">Activate ${esc(v.to)} mud properties in 10.0</button><span class="muted small">The ${esc(v.from)} checks of the day move to the second fluid of 10.0; enter the ${esc(v.to)} checks as Fluid 1.</span>`}</div>
+      ${step(7, 'Generate consolidated DMR', 'the conversion as it will be written at the top of the comments of the DMR (GENERATE DMR), with the pits and the volumes on the inventory page', st[7])}
+      <div class="field"><label>Remarks for the DMR</label><input data-cvh="remarks" value="${esc(v.remarks || '')}" ${ro ? 'readonly' : ''} placeholder="for example displaced the hole with OBM at 1,200 m, returns clean"></div>
+      <pre class="cv-dmr">${esc(S.dmr_text || 'Nothing taken out or put in yet.')}</pre>`;
+    // Events.
+    $$('[data-cvh]', el).forEach((x) => { x.onchange = () => {
+      const k = x.dataset.cvh; let val = x.value || null;
+      if (k === 'fluid_id') val = val ? Number(val) : null;
+      v[k] = val;
+      if (k === 'from' && v.to === v.from) v.to = O.to.find((t) => t !== v.from);
+      changed();
+    }; });
+    $$('tr[data-cvk]', el).forEach((tr) => {
+      const r = v[tr.dataset.cvk][Number(tr.dataset.cvi)];
+      $$('[data-cvf]', tr).forEach((x) => { x.onchange = () => { const k = x.dataset.cvf; r[k] = k === 'volume_m3' ? cv(x.value, 'volume') : x.value || null; changed(); }; });
+    });
+    $$('[data-cvall]', el).forEach((b) => { b.onclick = () => { const r = v.empty[Number(b.dataset.cvall)]; if (!r.loc) { toast('Choose the hole or the pits first.', true); return; } r.volume_m3 = before(r.loc); changed(); }; });
+    $$('[data-cvsame]', el).forEach((b) => { b.onclick = () => { const r = v.fill[Number(b.dataset.cvsame)]; if (!r.loc) { toast('Choose the hole or the pits first.', true); return; } r.volume_m3 = emptied(r.loc); changed(); }; });
+    $$('[data-cvrm]', el).forEach((b) => { b.onclick = () => { const [k, i] = b.dataset.cvrm.split(':'); v[k].splice(Number(i), 1); changed(); }; });
+    const on = (id, fn) => { const b = $(id, el); if (b) b.onclick = fn; };
+    on('#cvAddE', () => { v.empty.push({ loc: null, volume_m3: null, action: 'storage' }); draw(); });
+    on('#cvAddF', () => { v.fill.push({ loc: null, volume_m3: null }); draw(); });
+    on('#cvAllE', () => {
+      if (v.empty.length && !window.confirm('Replace the lines of step 3 with the whole hole, Active pits and Reserve pits?')) return;
+      v.empty = ['hole', 'active', 'reserve'].map((k) => ({ loc: k, volume_m3: before(k), action: 'storage' })).filter((r) => r.volume_m3 > 1e-6);
+      changed();
+    });
+    on('#cvSameF', () => {
+      if (v.fill.length && !window.confirm(`Replace the lines of step 5 with the volumes taken out?`)) return;
+      v.fill = ['hole', 'active', 'reserve'].map((k) => ({ loc: k, volume_m3: emptied(k) })).filter((r) => r.volume_m3 > 1e-6);
+      changed();
+    });
+    on('#cvRemove', () => { if (!askDelete(`the mud conversion ${v.from} → ${v.to} and its lines from this report`)) return; fl.conv = null; changed(); });
+    on('#cvMud', () => { if (cb.mud && cb.mud.switchTo(v.from, v.to)) { v.mud_done = true; changed(); } });
+  };
+  draw();
 }
 function fluidsTab(body, fl, cb) {
   const c = cb.getCheck();
@@ -2244,9 +2383,9 @@ function fluidsTab(body, fl, cb) {
     <div id="flHole"></div>
     <h3>Fluids in the well other than mud</h3>
     <div id="flOther"></div>
-    <div class="seg" id="flSub">${FL_SUBS.map(([k, l]) => `<button data-fsub="${k}" class="${k === sub ? 'on' : ''}">${esc(l)} <span class="cnt" ${k === 'history' ? 'id="flHistCnt" title="Saved fluid lines of the well"' : ''}>${k === 'history' ? esc(fl.histCount ?? '…') : k === 'mix' ? ((fl.mixView ? fl.mixView().mixes : []) || []).length : lines(k).length}</span></button>`).join('')}</div>
+    <div class="seg" id="flSub">${FL_SUBS.map(([k, l]) => `<button data-fsub="${k}" class="${k === sub ? 'on' : ''}">${esc(l)} <span class="cnt" ${k === 'history' ? 'id="flHistCnt" title="Saved fluid lines of the well"' : ''}>${k === 'history' ? esc(fl.histCount ?? '…') : k === 'conv' ? (fl.conv && (fl.conv.empty.length || fl.conv.fill.length) ? `${esc(fl.conv.from)}→${esc(fl.conv.to)}` : 0) : k === 'mix' ? ((fl.mixView ? fl.mixView().mixes : []) || []).length : lines(k).length}</span></button>`).join('')}</div>
     ${sub === 'transfer' && !ro ? xferBox(fl, pits) : ''}${sub === 'loss' && !ro ? '<div id="lossBox"></div>' : ''}
-    ${sub === 'mix' ? '<div id="flMix"></div>' : sub === 'history' ? '<div id="flHist"></div>' : `<div class="checks"><table class="edit inv-table fl-table" id="flT"><thead><tr>${head[sub]}</tr></thead><tbody>
+    ${sub === 'mix' ? '<div id="flMix"></div>' : sub === 'conv' ? '<div id="flConv" class="cv-wrap"></div>' : sub === 'history' ? '<div id="flHist"></div>' : `<div class="checks"><table class="edit inv-table fl-table" id="flT"><thead><tr>${head[sub]}</tr></thead><tbody>
       ${L.map(([t, i]) => `<tr data-fx="${i}" ${sub === 'receipt' ? 'class="fl-rc"' : ''}>${row[sub](t, i)}</tr>${sub === 'receipt' ? distRow(t, i) + concRow(t, i) : sub === 'loss' ? lossDistRow(t, i) : ''}`).join('') || `<tr><td colspan="11" class="empty">No ${esc(FL_SUBS.find((x) => x[0] === sub)[1].toLowerCase())} on this report.</td></tr>`}</tbody></table></div>
     ${ro ? '' : `<div class="toolbar" style="margin-top:8px"><button class="btn sm primary" id="flAdd">${esc(FL_SUBS.find((x) => x[0] === sub)[2])}</button></div>`}`}
     <label class="check-line"><input type="checkbox" id="flTreat" ${fl.include_treatment ? 'checked' : ''} ${ro ? 'disabled' : ''}><span>Count the volume of the products added in 13.0 Product inventory, fresh mix and treatment (<span id="flTreatV"></span>)</span></label>
@@ -2289,6 +2428,7 @@ function fluidsTab(body, fl, cb) {
   if (sub === 'history' && cb.history) txHistoryPanel($('#flHist', body), { key: 'fluid', wellId: fl.well_id, ...cb.history });
   // Mixing (moved here from 13.0 in build 49): the mixes of the report, drawn by the report window.
   if (sub === 'mix' && cb.mix) cb.mix($('#flMix', body));
+  if (sub === 'conv') convPanel($('#flConv', body), fl, cb);
   const goInv = $('[data-goinv]', body); if (goInv) goInv.onclick = () => cb.openInv();
   if ($('#flBalChip', body)) $('#flBalChip', body).onclick = () => $('#flBalBtn', body).click();
   $('#flBalBtn', body).onclick = () => { fl.showBal = true; fluidsRefresh(body, fl, cb.getCheck()); const p = $('#flBal', body); if (p) p.scrollIntoView({ block: 'nearest' }); };

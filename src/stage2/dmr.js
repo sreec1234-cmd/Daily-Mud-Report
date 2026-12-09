@@ -14,6 +14,7 @@ const { placePictures } = require('../services/xlsxlogo');
 const { sheetHtml } = require('../services/xlsxhtml');
 const MudCalc = require('../services/mudcalc');
 const RichText = require('../services/richtext');
+const CONV = require('./conversion');
 
 const V19_SQL = `
 CREATE TABLE report_dmr (
@@ -399,7 +400,9 @@ const methods = {
     // Fluid name: the mud system of the mud programme interval (MUDPRO "Spud Mud"), else the mud type mixed in 13.0.
     const flu = this.getReportFluids(reportId);
     const mixType = ((flu.mixes || []).find((m) => m.mud_type) || {}).mud_type || null;
-    const fluidName = (mud.spec && mud.spec.interval && mud.spec.interval.mud_system) || mixType || hdr.fluid_system || mud.fluid_type || '';
+    // A mud system conversion on this report (14.0 → Mud conversion): the new system is the fluid of the day.
+    const conv = flu.check && flu.check.conv && (flu.check.conv.empty.length || flu.check.conv.fill.length) ? flu.check.conv : null;
+    const fluidName = (conv && (conv.fluid_label || conv.to)) || (mud.spec && mud.spec.interval && mud.spec.interval.mud_system) || mixType || hdr.fluid_system || mud.fluid_type || '';
     const checkName = mixType || fluidName;
     const head = {
       project: dmr.project_id, date: mdy(report.report_date), no: String(report.report_no ?? ''), well: hdr.well_name, rig: hdr.rig_name, field: hdr.field,
@@ -592,6 +595,15 @@ const methods = {
     const rich = { DMR: {} };
     if (dmr.treatment_html) rich.DMR.AJ53 = RichText.parse(dmr.treatment_html);
     if (dmr.comments_html) rich.DMR.AJ73 = RichText.parse(dmr.comments_html);
+    // The mud system conversion of the day, step by step, at the top of the comments.
+    if (conv) {
+      const text = CONV.convText(conv, (m3) => `${f(bbl(m3), 1)} bbl`);
+      const [first, ...rest] = text.split('\n');
+      const run = (t, b) => ({ ...RichText.fromText(t)[0], b });
+      const old = rich.DMR.AJ73 || RichText.fromText(dmr.comments || '');
+      rich.DMR.AJ73 = [run(`${first}\n`, true), run(`${rest.join('\n')}${old.length ? '\n\n' : ''}`, false), ...old];
+      D.AJ73 = `${text}${dmr.comments ? `\n\n${dmr.comments}` : ''}`;
+    }
 
     // Hydraulics.
     let hyd = null;
@@ -731,6 +743,8 @@ const methods = {
     // Mud type and weight of a tank: the 13.0 mix row into it, else the pit's fluid type and the mud check.
     const mixInto = new Map();
     for (const m of flu.mixes || []) for (const t of m.transfers || []) if (t.to !== null && t.to !== undefined) mixInto.set(String(t.to), { mud_type: t.mud_type || m.mud_type, mw: num(t.mw_kgm3) ?? num(m.mw_kgm3) });
+    // Tanks that took the new system of a mud conversion; tanks emptied of the old system and given nothing are blank.
+    if (conv) for (const r of conv.rows) if (r.kind === 'pit' && !mixInto.has(String(r.key)) && (r.new_m3 > 1e-6 || r.residual_m3 > 1e-6 || r.dumped_m3 + r.stored_m3 > 1e-6)) mixInto.set(String(r.key), { mud_type: r.new_m3 > 1e-6 ? (r.residual_m3 > 1e-3 ? `${conv.to} / ${conv.from}` : conv.to) : r.residual_m3 > 1e-3 ? conv.from : '', mw: null });
     const mwOf = (l) => {
       const mx = mixInto.get(String(l.key));
       if (mx && mx.mw !== null) return mx.mw;

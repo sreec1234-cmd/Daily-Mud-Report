@@ -606,3 +606,15 @@ tr.go-hl > td { background: #fff3c4 !important; }
 .eow-sign input { width: 100%; }
 .eow-lesson { display: grid; grid-template-columns: 160px 1fr; gap: 8px; align-items: start; margin-top: 4px; }
 .dmr-prev-view.eow-view { height: calc(100vh - 330px); min-height: 420px; }
+
+/* 14.0 Mud conversion (build 69) */
+.cv-wrap { margin: 8px 0 14px; }
+.cv-step { display: flex; align-items: center; gap: 8px; margin: 16px 0 6px; flex-wrap: wrap; }
+.cv-step .cv-n { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: var(--line); font-weight: 700; font-size: 12px; }
+.cv-step.done .cv-n { background: var(--ok, #2e7d32); color: #fff; }
+.cv-box { padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
+.cv-table tr.cv-sys td { background: rgba(0,0,0,.03); }
+.cv-table td.bad { color: var(--bad, #c62828); font-weight: 700; }
+.cv-recon { margin: 6px 0; padding: 6px 10px; border-radius: 6px; font-size: 13px; }
+.cv-recon.ok { background: rgba(46,125,50,.1); } .cv-recon.warn { background: rgba(237,108,2,.12); } .cv-recon.bad { background: rgba(198,40,40,.12); }
+.cv-dmr { white-space: pre-wrap; font-family: inherit; font-size: 12.5px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 6px; margin: 6px 0; }
