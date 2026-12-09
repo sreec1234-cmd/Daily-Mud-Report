@@ -338,6 +338,42 @@ const S2_TABS = [
 const S2_GROUPS = [['Well and hole', ['2.1', '2.2', '2.3', 'wp', '2.4']], ['Drill string and BHA', ['2.5', '2.7']], ['Operations', ['2.8', '2.9']], ['Fluids and circulation', ['2.10', '2.11']], ['Solids control', ['2.12']], ['Inventory', ['2.13', '2.14', '2.15', 'inv']], ['Hydraulics', ['2.16']], ['Remarks and charges', ['ur', 'sc']]];
 const secNo = (k) => (S2_TABS.find((t) => t[0] === k) || [k, k])[1];
 const secName = (k) => { const t = S2_TABS.find((x) => x[0] === k); return t ? `${t[1]} ${t[2]}` : k; };
+// Checks: a click on a check opens its section, scrolls to the line or field and highlights it, says what to do and,
+// where the answer is clear, offers a button that does it.
+const goNorm = (s) => String(s || '').toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/[:*]/g, ' ').replace(/\s+/g, ' ').trim();
+// No route for a check: the field, column or line of the section whose name is in the message.
+function goGuess(body, msg) {
+  const m = String(msg || '').toLowerCase();
+  const q = (String(msg || '').match(/"([^"]+)"/) || [])[1];
+  if (q) { const inp = $$('input', body).find((x) => x.value === q); if (inp) return inp.closest('tr') || inp.closest('.field') || inp; }
+  let best = null; let bl = 3;
+  for (const el of $$('.field > label, th, td:first-child, h3', body)) {
+    const t = goNorm(el.textContent);
+    if (t.length > bl && m.includes(t)) { best = el; bl = t.length; }
+  }
+  if (!best) return null;
+  if (best.tagName === 'LABEL') return best.closest('.field') || best;
+  if (best.tagName === 'TD') return best.closest('tr');
+  if (best.tagName === 'TH') return best.closest('table');
+  return best.nextElementSibling || best;
+}
+function goFlash(el) {
+  if (!el) return;
+  el.scrollIntoView({ block: 'center' });
+  el.classList.remove('go-hl'); void el.offsetWidth; el.classList.add('go-hl');
+  clearTimeout(el._goT); el._goT = setTimeout(() => el.classList.remove('go-hl'), 6000);
+}
+// The note at the foot of the window: the check, what to do, and the quick fix.
+function goNote(title, tip, fix) {
+  let n = $('#goNote');
+  if (!n) { n = document.createElement('div'); n.id = 'goNote'; document.body.appendChild(n); }
+  n.className = 'go-note';
+  n.innerHTML = `<div class="gn-t">${esc(msgUnits(title))}</div>${tip ? `<div class="gn-tip">${esc(tip)}</div>` : ''}<div class="gn-act">${fix ? `<button class="btn sm primary" type="button" data-gnfix="1">${esc(fix.label)}</button>` : ''}<button class="btn sm" type="button" data-gnx="1">Close</button></div>`;
+  $('[data-gnx]', n).onclick = () => n.classList.add('hidden');
+  if (fix) $('[data-gnfix]', n).onclick = async () => { n.classList.add('hidden'); await fix.run(); };
+  clearTimeout(n._t); n._t = setTimeout(() => n.classList.add('hidden'), 45000);
+}
+const goHide = () => { const n = $('#goNote'); if (n) n.classList.add('hidden'); };
 const secHead = (k, extra = '') => { const t = S2_TABS.find((x) => x[0] === k); return `<div class="sec-head"><span class="sec-no">${esc(t[1])}</span><h2>${esc(t[2])}</h2>${extra}</div>`; };
 
 // The sections used to have a screen of their own; they are now part of the Daily report window.
@@ -431,6 +467,8 @@ async function mountReportSections(host, o) {
     const a = allChecks();
     const items = [...a.errors.map((e) => ({ severity: 'error', message: `[${secName(e.section)}] ${e.message}` })), ...a.warnings.map((e) => ({ severity: 'warning', message: `[${secName(e.section)}] ${e.message}` }))];
     $('#s2check').innerHTML = issuesList(items, 'All sections check out.');
+    const src = [...a.errors, ...a.warnings];
+    $$('#s2check .issues-list li').forEach((li, n) => { const e = src[n]; if (!e || li.classList.contains('ok')) return; li.classList.add('go'); li.title = 'Click to go to the problem'; li.onclick = () => goCheck(e); });
     $$('#s2tabs [data-t]').forEach((b) => {
       const k = b.dataset.t;
       const n = a.errors.filter((e) => e.section === k).length;
@@ -939,7 +977,153 @@ async function mountReportSections(host, o) {
   // The Active inventory remembers the section it was opened from, for "Back to report".
   let backTab = '2.14';
   const openTab = async (t) => { if (t === 'inv' && tab !== 'inv') backTab = tab; tab = t; showCheck(); await tabs[t](); renderCalc(); };
-  $$('#s2tabs [data-t]').forEach((b) => { b.onclick = () => openTab(b.dataset.t); });
+  $$('#s2tabs [data-t]').forEach((b) => { b.onclick = () => { goHide(); openTab(b.dataset.t); }; });
+  // Checks → the problem: the section (and its sub-tab), the line or field, highlighted, with what to do.
+  const tankRoom = (x) => Math.max(0, (Number(x.capacity_m3) || 0) - Math.max(0, Number(x.closing_m3) || 0));
+  // Puts need m³ of a mix into tanks with room left (in proportion to the room; no row more than the tank holds): tanks of its own system first, then
+  // the other system. Returns the tanks used and what did not fit.
+  const mixShare = (m, need, skip) => {
+    let left = need; const put = [];
+    for (const sys of [m.system, m.system === 'reserve' ? 'active' : 'reserve']) {
+      if (left <= 1e-6) break;
+      const room = invTanks().filter((x) => x.id && x.system === sys && x.status !== 'Out of service' && x.capacity_m3 > 0 && x.id !== skip && x.id !== Number(m.tank))
+        .map((x) => { const row = (m.transfers || []).find((t) => Number(t.to) === x.id); return [x, Math.min(tankRoom(x), x.capacity_m3 - (row ? Number(row.volume_m3) || 0 : 0))]; }).filter(([, r]) => r > 1e-6);
+      const tot = room.reduce((a, [, r]) => a + r, 0);
+      if (tot <= 1e-6) continue;
+      const f = Math.min(1, left / tot);
+      for (const [x, r] of room) {
+        const v = r * f; left -= v; put.push(x.name);
+        const row = (m.transfers || []).find((t) => Number(t.to) === x.id);
+        if (row) row.volume_m3 = (Number(row.volume_m3) || 0) + v;
+        else (m.transfers || (m.transfers = [])).push({ to: x.id, volume_m3: v, mud_type: m.mud_type || x.fluid_type || null, mw_kgm3: m.mw_kgm3 ?? null });
+      }
+    }
+    return { left: Math.max(0, left), put };
+  };
+  const V2 = (m3) => `${dv(m3, 'volume', 2) || '0'} ${ul('volume')}`;
+  const mixRedo = async () => { if (tab === '2.14' && iv.cbRef) await iv.cbRef.changed(true); else { markDirty(); await revalInv(); await tabs[tab](); } };
+  const shareMsg = (done, r) => (r.put.length ? `${V2(done)} put into ${r.put.join(', ')}.${r.left > 1e-6 ? ` ${V2(r.left)} did not fit in any tank: put it into the hole or send it out.` : ''}` : 'No tank has room left: put it into the hole or send it out.');
+  // Quick fix: the volume mixed that is not in a tank yet goes into tanks with room.
+  const fixMixLeft = async (k) => {
+    const m = iv.mixes[k]; if (!m) return;
+    const x = ((invCheck && invCheck.mixes) || []).find((y) => y.id === m.id);
+    const need = x ? Number(x.left_m3) || 0 : 0;
+    if (need <= 1e-6) { toast('Nothing left to put into tanks.'); return; }
+    const r = mixShare(m, need);
+    await mixRedo();
+    toast(shareMsg(need - r.left, r), r.left > 1e-6 || !r.put.length);
+  };
+  // Quick fix: a mix row that puts more into a tank than it can hold; the extra goes into tanks with room.
+  const fixMixRow = async (k, j) => {
+    const m = iv.mixes[k]; const t = m && (m.transfers || [])[j]; if (!t) return;
+    const x = invTanks().find((y) => y.id === Number(t.to)); if (!x) return;
+    const v0 = Number(t.volume_m3) || 0;
+    const nv = Math.max(0, Math.min(v0 - Math.max(0, (Number(x.closing_m3) || 0) - x.capacity_m3), x.capacity_m3));
+    const move = v0 - nv;
+    if (move <= 1e-6) { toast(`${x.name} has room for this row now.`); return; }
+    t.volume_m3 = nv;
+    const r = mixShare(m, move, x.id);
+    await mixRedo();
+    toast(`${x.name} now takes ${V2(nv)}. ${shareMsg(move - r.left, r)}`, r.left > 1e-6 || !r.put.length);
+  };
+  // Quick fix: more put into the tanks and the hole than was mixed; the typed rows are scaled down to the volume mixed.
+  const fixMixOver = async (k) => {
+    const m = iv.mixes[k]; const x = ((invCheck && invCheck.mixes) || []).find((y) => y.id === m.id); if (!x) return;
+    const rows = (m.transfers || []).filter((t) => !(t.to === 'hole' && t.auto) && Number(t.volume_m3) > 0);
+    const fixed = (m.transfers || []).filter((t) => t.to === 'hole' && t.auto).reduce((a, t) => a + (Number(t.volume_m3) || 0), 0);
+    const typed = rows.reduce((a, t) => a + Number(t.volume_m3), 0); const want = Math.max(0, x.mixed_m3 - fixed);
+    if (typed <= 1e-9) return;
+    rows.forEach((t) => { t.volume_m3 = Number(t.volume_m3) * want / typed; });
+    await mixRedo();
+    toast(`Each row scaled down: ${V2(want)} put into the tanks.`);
+  };
+  const clickIn = (sel) => { const b = $(sel, body); if (b) b.click(); else toast('Open the section of this check first.', true); };
+  const route = (e) => {
+    const msg = String(e.message || ''); const sec = e.section; let mm;
+    // Mixes (13.0 and 14.0 checks): 14.0 → Mixing, the card of the mix.
+    if ((mm = msg.match(/^Mixing "(.+?)"/))) {
+      const k = iv.mixes.findIndex((m) => (m.name || 'mix') === mm[1]);
+      const card = (b) => $(`[data-mixcard="${k}"]`, b);
+      const rowOf = (b, j) => { const c = card(b); return c && j >= 0 ? $$('.fl-dist-t tbody tr', c)[j] : c; };
+      const r = { tab: '2.14', prep: () => { fl.sub = 'mix'; }, find: card };
+      if (k < 0) return r;
+      const m = iv.mixes[k];
+      if ((mm = msg.match(/into (.+?) is more than the total capacity/))) {
+        const x = invTanks().find((y) => y.name === mm[1]);
+        const j = x ? (m.transfers || []).findIndex((t) => Number(t.to) === x.id) : -1;
+        r.find = (b) => rowOf(b, j);
+        if (j >= 0) { r.focus = `[data-mxtv="${k}:${j}"]`; r.fix = { label: 'Move the extra to tanks with room', run: () => fixMixRow(k, j) }; }
+        r.tip = `${mm[1]} cannot take that much: lower the volume on this row and put the rest into other tanks (+ Tank), or let the program move the extra to tanks with room.`;
+      } else if ((mm = msg.match(/, transfer (\d+)/))) {
+        const j = Number(mm[1]) - 1; r.find = (b) => rowOf(b, j); r.focus = `[data-mxtv="${k}:${j}"]`;
+      } else if (/enter the volume to mix/.test(msg)) {
+        r.find = (b) => { const i = $(`[data-mxk="target_m3"][data-mx="${k}"]`, b); return i && (i.closest('.field') || i); };
+        r.focus = `[data-mxk="target_m3"][data-mx="${k}"]`; r.tip = 'Type the volume to mix of this mix.';
+      } else if (/than the volume to mix/.test(msg)) {
+        r.find = (b) => { const c = card(b); return c && $('.mix-calc', c); };
+        r.tip = 'Change the water or the base fluid, or let the program make the mix up to the volume to mix.';
+        r.fix = { label: 'Make up to volume to mix', run: () => clickIn(`[data-mxup="${k}"]`) };
+      } else if (/put the other .* into tanks/.test(msg)) {
+        r.find = (b) => { const c = card(b); return c && $('.fl-dist-t', c); };
+        r.tip = 'Raise the volumes below or add a tank (+ Tank), or let the program put the rest into tanks with room.';
+        r.fix = { label: 'Put the rest into tanks with room', run: () => fixMixLeft(k) };
+      } else if (/more than the .* mixed/.test(msg)) {
+        r.find = (b) => { const c = card(b); return c && $('.fl-dist-t', c); };
+        r.tip = 'Lower the volumes below so they add up to the volume mixed, or let the program scale each row down.';
+        r.fix = { label: 'Scale the rows down to the volume mixed', run: () => fixMixOver(k) };
+      }
+      return r;
+    }
+    if (sec === '2.14') {
+      if (/^Hole fill/.test(msg)) {
+        return { tab: '2.14', prep: () => { fl.fillHide = false; }, find: (b) => $('#flHole .fill-tanks', b) || $('#flHole', b),
+          tip: /too much/.test(msg) ? 'The volumes typed for the tanks add up to more than the hole takes today: lower them, or fill them in again by tank volume.' : 'Type how much is taken from each tank, or let the program share it over the tanks by their volume.',
+          fix: { label: 'Fill in by tank volume', run: () => clickIn('[data-fsplit="vol"]') } };
+      }
+      if (/fill the hole|hole is filled from/.test(msg)) return { tab: '2.14', find: (b) => $('#flHole .fill-src', b) || $('#flHole', b), tip: 'Choose where the mud for the hole is taken from.' };
+      const locs = (flCheck && (flCheck.tanks || flCheck.locations)) || [];
+      const l = locs.filter((x) => msg.startsWith(`${x.name}:`)).sort((a, b) => b.name.length - a.name.length)[0];
+      if (l) {
+        return { tab: '2.14', find: (b) => $(`#flLoc tr[data-lk="${CSS.escape(l.key)}"]`, b),
+          tip: /more fluid leaves/.test(msg) ? `More leaves ${l.name} today than it holds: lower a transfer, a loss or the hole fill taken from it (the columns of this row show each movement).`
+            : /capacity/.test(msg) ? `${l.name} would hold more than its capacity: move some into another tank (Tank transfers) or put less into it.` : '' };
+      }
+      if ((mm = msg.match(/^Line (\d+)/))) {
+        const i = Number(mm[1]) - 1; const t = fl.tx[i];
+        if (t) return { tab: '2.14', prep: () => { fl.sub = t.tx_type; }, find: (b) => $(`#flT tr[data-fx="${i}"]`, b) };
+      }
+      if (/fluid stock/.test(msg)) return { tab: '2.14', find: (b) => $('#flStock', b) };
+    }
+    if (sec === '2.13') {
+      let i = -1;
+      if ((mm = msg.match(/^Line (\d+)/))) i = Number(mm[1]) - 1;
+      else if ((mm = msg.match(/^(Receipt|Consumption|Transfer out|Adjustment) of (.+?):/))) {
+        const ty = { Receipt: 'receipt', Consumption: 'consumption', 'Transfer out': 'transfer_out', Adjustment: 'adjustment' }[mm[1]];
+        const p = (iv.catalog || []).find((x) => x.name === mm[2]);
+        i = p ? iv.tx.findIndex((t) => t.tx_type === ty && Number(t.product_id) === Number(p.product_id)) : -1;
+      }
+      if (i >= 0 && iv.tx[i]) { const t = iv.tx[i]; return { tab: '2.13', prep: () => { iv.sub = t.tx_type; }, find: (b) => $(`#ivT tr[data-ix="${i}"]`, b) }; }
+      const p = (iv.catalog || []).filter((x) => msg.startsWith(`${x.name}:`)).sort((a, b) => b.name.length - a.name.length)[0];
+      if (p) return { tab: '2.13', find: (b) => $$('#ivStock tr', b).find((tr) => (tr.textContent || '').includes(p.name)) };
+    }
+    if (sec === 'sc' && (mm = msg.match(/^(Daily mud engineer service|Daily services), line (\d+)/))) {
+      const k = mm[1] === 'Daily services' ? 'services' : 'engineering';
+      const i = dm[k].indexOf(dmLines(k)[Number(mm[2]) - 1]);
+      const sel = `#scT [data-i="${i}"][data-f="description"]`;
+      return { tab: 'sc', prep: () => { dm.sub = k; }, find: (b) => { const x = $(sel, b); return x && x.closest('tr'); }, focus: sel, tip: 'Type a description, or remove the line (✕).' };
+    }
+    return { tab: S2_TABS.some((t) => t[0] === sec) ? sec : tab };
+  };
+  const goCheck = async (e) => {
+    const r = route(e);
+    if (r.prep) r.prep();
+    await openTab(r.tab);
+    await new Promise((res) => setTimeout(res, 60));
+    const el = (r.find && r.find(body)) || goGuess(body, e.message) || $('.sec-head', body);
+    goFlash(el);
+    if (r.focus) { const f = $(r.focus, body); if (f && !f.readOnly) f.focus({ preventScroll: true }); }
+    goNote(`[${secName(e.section)}] ${e.message}`, r.tip, r.fix);
+  };
   const validate = async () => {
     [check, mudCheck, pumpCheck] = await Promise.all([call('validateReportS2', o.id, payload()), call('validateReportMud', o.id, mudPayload()), call('validateReportPumps', o.id, pumpPayload(), { fromConfig: pu.refresh })]);
     solidsCheck = await call('validateReportSolids', o.id, solidsPayload(), { flowM3min: flowNow() });
