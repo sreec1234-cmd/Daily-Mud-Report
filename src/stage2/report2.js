@@ -11,7 +11,7 @@ const ACTIVITIES = ['Drilling', 'Sliding', 'Reaming', 'Circulating', 'Tripping i
 // Time categories that count as drilling (on-bottom) time for the average ROP.
 const DRILLING_CATS = ['Drilling', 'Sliding'];
 const S2_COLS = ['dmr_no', 'report_time', 'engineer1_id', 'engineer2_id', 'operator_rep', 'contractor_rep', 'activity', 'md_m', 'tvd_m', 'inc_deg', 'azi_deg',
-  'interval_id', 'interval_label', 'formation', 'npt_hours', 'bha_id', 'bit_depth_m', 'wob_min_kn', 'wob_max_kn', 'rpm_min', 'rpm_max', 'rop_min_mh', 'rop_max_mh',
+  'interval_id', 'interval_label', 'formation', 'npt_hours', 'bha_id', 'bit_depth_m', 'string_out', 'wob_min_kn', 'wob_max_kn', 'rpm_min', 'rpm_max', 'rop_min_mh', 'rop_max_mh',
   'drilling_hours', 'rot_weight_kn', 'so_weight_kn', 'pu_weight_kn'];
 const TEXT = new Set(['dmr_no', 'report_time', 'operator_rep', 'contractor_rep', 'activity', 'interval_label', 'formation']);
 const FT = 0.3048;
@@ -26,7 +26,14 @@ function timeHours(r) {
 }
 
 // Calculated values and checks for the Stage 2 sections. p is the payload (canonical units); ctx has prevMd, bha, etc.
-function evaluate(p, ctx) {
+// 5.0 BHA pulled out of the hole: the string out flag, or a bit depth of 0. Out of the hole, the bit depth is 0 and
+// nothing is in the hole (no pipe capacity or displacement: the hole is full of mud).
+const isOut = (p) => !!(p && (Number(p.string_out) === 1 || p.string_out === true || num(p.bit_depth_m) === 0));
+function normOut(p) { return isOut(p) ? { ...p, string_out: 1, bit_depth_m: 0 } : { ...p, string_out: 0 }; }
+
+function evaluate(p0, ctx) {
+  const p = normOut(p0);
+  const out = isOut(p);
   const errors = []; const warnings = []; const calc = {};
   const md = num(p.md_m);
   // 2.1 drilled depth: today's MD minus the previous report's MD.
@@ -90,7 +97,9 @@ function evaluate(p, ctx) {
 
   // 2.5-2.7 drill string: depths from the bit depth.
   const bitDepth = num(p.bit_depth_m) ?? md;
-  if (ctx.bha) {
+  if (out) {
+    calc.string = { total_length_m: 0, bha_length_m: 0, air_weight_kg: 0, top_md_m: null, out: true };
+  } else if (ctx.bha) {
     const s = BHA.stringDepths(ctx.bha.components, bitDepth);
     calc.string = { total_length_m: s.total_length_m, bha_length_m: s.bha_length_m, air_weight_kg: s.air_weight_kg, top_md_m: s.top_md_m };
     if (bitDepth !== null && Math.abs(s.total_length_m - bitDepth) > 0.5) warnings.push({ section: '2.5', message: `String length ${s.total_length_m.toFixed(1)} m differs from the bit depth ${bitDepth.toFixed(1)} m by ${(bitDepth - s.total_length_m).toFixed(1)} m.` });
@@ -144,9 +153,12 @@ const methods = {
     const from = source || (prev && prevS2 ? prev.id : null);
     const carried = !saved && !!from;
     if (!s2) {
-      const keep = ['engineer1_id', 'engineer2_id', 'operator_rep', 'contractor_rep', 'interval_id', 'interval_label', 'formation', 'bha_id', 'wob_min_kn', 'wob_max_kn', 'rpm_min', 'rpm_max', 'rot_weight_kn', 'so_weight_kn', 'pu_weight_kn'];
+      // Out of the hole at the end of the previous report: this one starts out of the hole too.
+      const keep = ['engineer1_id', 'engineer2_id', 'operator_rep', 'contractor_rep', 'interval_id', 'interval_label', 'formation', 'bha_id', 'string_out', 'wob_min_kn', 'wob_max_kn', 'rpm_min', 'rpm_max', 'rot_weight_kn', 'so_weight_kn', 'pu_weight_kn'];
       s2 = { report_id: reportId, ...(prevS2 ? Object.fromEntries(keep.map((k) => [k, prevS2[k]])) : {}) };
     }
+    s2.string_out = isOut(s2);
+    if (s2.string_out) s2.bit_depth_m = 0;
     if (s2.md_m === null || s2.md_m === undefined) s2.md_m = legacyM(report.md);
     if (s2.tvd_m === null || s2.tvd_m === undefined) s2.tvd_m = legacyM(report.tvd);
     if (isBlank(s2.activity)) s2.activity = report.activity;
@@ -209,7 +221,8 @@ const methods = {
   },
 
   // Saves every Stage 2 section of the report. strict: refuse when the checks find errors (Validate & Save).
-  saveReportS2(reportId, p, { strict = false } = {}) {
+  saveReportS2(reportId, p0, { strict = false } = {}) {
+    const p = normOut(p0);
     const ctx = this._s2ctx(reportId, p);
     const res = evaluate(p, ctx);
     if (strict && res.errors.length) throw new Error(`Correct these before saving: ${res.errors.map((e) => `[${sectionName(e.section)}] ${e.message}`).join(' ')}`);
@@ -259,4 +272,5 @@ const methods = {
 };
 
 const perms = { getReportS2: 'read', validateReportS2: 'read', saveReportS2: 'edit' };
-module.exports = { methods, perms, evaluate, ACTIVITIES, timeHours };
+const V32_SQL = 'ALTER TABLE report_s2 ADD COLUMN string_out INTEGER;';
+module.exports = { V32_SQL, isOut,  methods, perms, evaluate, ACTIVITIES, timeHours };

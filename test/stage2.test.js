@@ -268,7 +268,7 @@ test('report Stage 2: casing, open hole, bit, time and parameters saved, calcula
 
 test('a version 4 database upgrades to version 5 with the SI profile given the new units', async () => {
   const db = await adminDb();
-  assert.equal(db._scalar('PRAGMA user_version'), 31);
+  assert.equal(db._scalar('PRAGMA user_version'), 32);
   const si = db._scalar("SELECT id FROM unit_profiles WHERE kind = 'si'");
   const items = db._profileItems(si);
   assert.deepEqual([items.force, items.linear_weight, items.area], ['kN', 'kg/m', 'mm2']);

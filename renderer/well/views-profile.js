@@ -156,7 +156,8 @@ function wellProfileTab(body, ctx) {
     const c = ctx.check(); const o = (c && c.other) || { fluids: [], cement: [] };
     const vols = new Map((o.fluids || []).map((f) => [f.ix, f]));
     const fluids = st.well_fluids.map((f, i) => ({ ...f, top_md_m: f.top_md_m, bottom_md_m: f.bottom_md_m, volume_m3: vols.has(i) ? vols.get(i).volume_m3 : null }));
-    const string = st.bha && st.bha.string ? st.bha.string.rows.map((r) => ({ od_mm: r.od_mm, top_md_m: r.top_md_m, bottom_md_m: r.bottom_md_m })) : [];
+    const out = !!st.s2.string_out || st.s2.bit_depth_m === 0;
+    const string = !out && st.bha && st.bha.string ? st.bha.string.rows.map((r) => ({ od_mm: r.od_mm, top_md_m: r.top_md_m, bottom_md_m: r.bottom_md_m })) : [];
     sch = wellProfileSvg({ md_m: st.s2.md_m, casing: st.casing, openhole: st.openhole, fluids, cement: o.cement, string, bit_depth_m: st.s2.bit_depth_m ?? st.s2.md_m, title: ctx.title });
     $('#wpSvg', body).innerHTML = sch.svg;
     st.well_fluids.forEach((f, i) => {

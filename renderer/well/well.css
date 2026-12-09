@@ -590,3 +590,8 @@ tr.go-hl > td { background: #fff3c4 !important; }
 .bal-sum th, .bal-sum td { white-space: nowrap; padding-left: 6px; padding-right: 6px; }
 
 .mix-tgt-note { color: var(--warn); margin-top: 2px; }
+
+/* 5.0 BHA: pulled out of the hole / run in hole. */
+.pooh { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin: 10px 0; padding: 10px 12px; border: 1px solid var(--line, #d9dee5); border-radius: 8px; }
+.pooh.out { border-color: var(--warn, #b7791f); background: rgba(183, 121, 31, 0.08); }
+.pooh .btn { white-space: nowrap; }

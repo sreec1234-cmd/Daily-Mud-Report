@@ -29,7 +29,7 @@ const methods = {
   // Everything the calculation needs. live (from the window, as typed): { geometry, mudChecks, pumps: { flow_m3min,
   // total_spm }, rop_mh, tfa_mm2, active_m3 }; without it, the saved report.
   _hydInputs(report, live = {}) {
-    const g = live.geometry || (() => { const d = this.getReportS2(report.id); return { md_m: d.s2.md_m, bit_depth_m: d.s2.bit_depth_m, bha_id: d.s2.bha_id, casing: d.casing, openhole: d.openhole, bit_size_mm: (d.bit || {}).size_mm, tfa_mm2: (d.bit || {}).tfa_mm2, rop_mh: d.check && d.check.calc ? d.check.calc.avg_rop_mh : null }; })();
+    const g = live.geometry || (() => { const d = this.getReportS2(report.id); return { md_m: d.s2.md_m, bit_depth_m: d.s2.bit_depth_m, string_out: d.s2.string_out, bha_id: d.s2.bha_id, casing: d.casing, openhole: d.openhole, bit_size_mm: (d.bit || {}).size_mm, tfa_mm2: (d.bit || {}).tfa_mm2, rop_mh: d.check && d.check.calc ? d.check.calc.avg_rop_mh : null }; })();
     const hole = this._fluidGeometry(report, g);
     const checks = Array.isArray(live.mudChecks) ? live.mudChecks : (this.getReportMud(report.id).checks || []);
     let pumps = live.pumps;

@@ -419,12 +419,13 @@ const methods = {
     });
 
     // Drill string, from surface down (the bit is under Bit Information).
-    const rows = ((s2r.bha && s2r.bha.string && s2r.bha.string.rows) || []).filter((r) => !/^bit$/i.test(String(r.component_type || ''))).slice().reverse();
+    const rows = s2.string_out ? [] : ((s2r.bha && s2r.bha.string && s2r.bha.string.rows) || []).filter((r) => !/^bit$/i.test(String(r.component_type || ''))).slice().reverse();
     if (rows.length > 8) warnings.push(`The drill string has ${rows.length} rows; the DMR shows the first 8 from surface.`);
     rows.slice(0, 8).forEach((r, i) => {
       const n = 14 + i;
       D[`A${n}`] = r.description || r.component_type; D[`Q${n}`] = f(inch(r.od_mm), 3); D[`W${n}`] = f(inch(r.id_mm), 3); D[`AC${n}`] = f(ft(r.total_length_m ?? r.length_m), 1);
     });
+    if (s2.string_out) D.A14 = 'Out of hole (BHA and string pulled out)';
     // Casing and open hole.
     const cas = (s2r.casing || []).slice().sort((a, b) => (num(a.shoe_md_m) || 0) - (num(b.shoe_md_m) || 0));
     const csRows = cas.map((c) => [`${c.description || f(inch(c.od_mm), 3)} ${c.liner ? 'LNR' : 'CSG'}`, f(inch(c.od_mm), 3), f(ft(c.shoe_md_m), 1)]);

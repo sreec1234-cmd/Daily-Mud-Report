@@ -427,7 +427,10 @@ async function mountReportSections(host, o) {
   const flPayload = () => ({ tx: fl.tx, measured: fl.measured, include_treatment: fl.include_treatment, fill_loc: fl.fill_loc, fill_dist: fl.fill_dist || null, roles: fl.roles, equal: fl.equal, mixes: iv.mixes });
   fl.mixView = () => ({ mixes: iv.mixes, check: invCheck });
   // Well geometry as typed in 1.0 to 5.0, for the hole volume.
-  const geoPayload = () => ({ md_m: st.s2.md_m, bit_depth_m: st.s2.bit_depth_m, bha_id: st.s2.bha_id, casing: st.casing, openhole: st.openhole, bit_size_mm: st.bit.size_mm, well_fluids: st.well_fluids });
+  // 5.0: the BHA and string pulled out of the hole (bit depth 0, nothing in the hole).
+  const isOut = () => !!st.s2.string_out || st.s2.bit_depth_m === 0;
+  const bitAt = () => (isOut() ? 0 : st.s2.bit_depth_m ?? st.s2.md_m);
+  const geoPayload = () => ({ md_m: st.s2.md_m, bit_depth_m: isOut() ? 0 : st.s2.bit_depth_m, string_out: isOut(), bha_id: st.s2.bha_id, casing: st.casing, openhole: st.openhole, bit_size_mm: st.bit.size_mm, well_fluids: st.well_fluids });
   const volOut = () => { if (o.onVolume) o.onVolume(`${dv(flCheck.totals.circulating_m3, 'volume', 1) || '0'} ${ul('volume')}`); };
   let dirty = false;
   let hydCheck = { errors: [], warnings: [] }; // 16.0 Hydraulics
@@ -613,7 +616,7 @@ async function mountReportSections(host, o) {
         { k: 'bit_no', label: 'Bit no.' }, { k: 'manufacturer', label: 'Manufacturer' }, { k: 'bit_type', label: 'Type', type: 'select', options: ['PDC', 'Tricone (milled tooth)', 'Tricone (insert)', 'Hybrid', 'Impregnated', 'Core head', 'Other'] },
         { k: 'iadc_code', label: 'IADC code' }, { k: 'serial_no', label: 'Serial no.' }, { k: 'size_mm', label: 'Size', type: 'number', q: 'hole_size' },
         { k: 'hours', label: 'Bit hours', type: 'number', q: 'time_hours' }, { k: 'dull_grade', label: 'Dull grade (IADC)' },
-      ], st.bit)}<div id="btd" style="display:contents">${fields([{ k: 'bit_depth_m', label: 'Bit depth', type: 'number', q: 'depth', help: 'Type the depth of the bit. Blank = the MD of 1.0 (bit on bottom). The same bit depth is in 5.0 BHA.' }], st.s2)}</div>
+      ], st.bit)}<div id="btd" style="display:contents">${fields([{ k: 'bit_depth_m', label: 'Bit depth', type: 'number', q: 'depth', ro: isOut(), help: isOut() ? 'Out of the hole (5.0 BHA): the bit is at surface.' : 'Type the depth of the bit. Blank = the MD of 1.0 (bit on bottom). The same bit depth is in 5.0 BHA.' }], st.s2)}</div>
       <div class="field"><label>Drilled depth <span class="u">(${esc(ul('depth'))})</span></label><div class="calc" id="btDrill">${esc(st.s2.md_m === null || st.s2.md_m === undefined ? '–' : dv(st.s2.md_m, 'depth', 1))}</div><div class="hint">Filled in: the MD of 1.0 Well information.</div></div><div id="c24" style="display:contents"></div></div><h3>Nozzles</h3><div id="noz">${drawNoz()}</div>
       <p class="hint">TFA = sum of π/4 × (n/32 in)² over every nozzle.</p>`;
       bind($('#bt'), st.bit);
@@ -629,7 +632,8 @@ async function mountReportSections(host, o) {
     },
     '2.5': async () => {
       const bhas = await call('listBhas', { wellId: data.report.well_id });
-      const bha = st.s2.bha_id ? await call('getBha', st.s2.bha_id, { bitDepthM: st.s2.bit_depth_m ?? st.s2.md_m }) : null;
+      const out = isOut();
+      const bha = st.s2.bha_id ? await call('getBha', st.s2.bha_id, { bitDepthM: out ? st.s2.md_m : st.s2.bit_depth_m ?? st.s2.md_m }) : null;
       st.bha = bha;
       // A draft BHA is edited right here; the changes are saved with the report (Save report).
       const editable = !!bha && can('edit');
@@ -638,8 +642,11 @@ async function mountReportSections(host, o) {
       const ed = editable ? st.bhaEdit : null;
       body.innerHTML = `${secHead('2.5', '<span class="muted sec-sub">the BHA and drill string of this report</span>')}<div class="formrow" id="ds">${fields([
         { k: 'bha_id', label: 'BHA on this report', type: 'select', options: bhas.map((b) => [b.id, `${b.bha_no ? `#${b.bha_no} ` : ''}${b.name} (${b.status})`]), cls: 'wide' },
-        { k: 'bit_depth_m', label: 'Bit depth (blank = MD)', type: 'number', q: 'depth' },
+        { k: 'bit_depth_m', label: out ? 'Bit depth (out of the hole)' : 'Bit depth (blank = MD)', type: 'number', q: 'depth', ro: out },
       ], st.s2)}</div>
+      <div class="pooh ${out ? 'out' : ''}" id="pooh">${out
+        ? `<div><b>Out of the hole.</b> The BHA and drill string are pulled out to surface: nothing is in the hole. The hole volume (14.0) is the hole capacity, all mud (no pipe displacement or string capacity); the tanks fill the hole by the steel pulled out. Hydraulics (16.0) and the bottoms up are not worked out.</div>${can('edit') ? '<button class="btn primary" id="rihBtn">Run in hole</button>' : ''}`
+        : `<div>${st.s2.bha_id ? 'The BHA and drill string are in the hole, the bit at the bit depth.' : 'No BHA on this report.'} When they are pulled out to surface, mark it here: the hole volume and the volumes in the tanks follow.</div>${can('edit') ? '<button class="btn" id="poohBtn">Pulled out of hole</button>' : ''}`}</div>
       <div class="toolbar">${can('edit') ? '<button class="btn" id="newBha">+ New BHA</button><button class="btn" id="cpBha">Copy a saved BHA</button><button class="btn" id="impT">Import BHA from Excel, PDF or picture</button>' : ''}<button class="btn" id="tplB">Download template</button>${bha ? '<button class="btn" id="edBha">Open BHA (schematic, approve)</button>' : ''}</div>
       ${bha ? `<div style="margin:8px 0">${pill(bha.status)} ${bha.source ? `<span class="tag">${esc(bha.source)}</span>` : ''} ${ed ? `<span class="muted">${bha.status === 'Approved' ? 'Approved, and can still be changed' : 'Draft'}: add components from the database below, or type them in; the changes are saved with the report.${ed.dirty ? ' <b>Not saved yet.</b>' : ''}</span>` : ''}</div><div id="dsGrid"></div><div id="dsKpi"></div>`
         : '<div class="empty">No BHA on this report. Pick one above, start a new one, copy a saved one, or import a BHA tally.</div>'}
@@ -655,12 +662,15 @@ async function mountReportSections(host, o) {
       const confirmLeave = () => !(st.bhaEdit && st.bhaEdit.dirty) || window.confirm('The changes to this BHA are not saved yet. Leave them?\n\nOK drops the changes. Cancel keeps them (then Save report).');
       const bsel = $('[data-k="bha_id"]', body);
       bsel.addEventListener('change', () => { if (!confirmLeave()) { bsel.value = st.bhaEdit.id; st.s2.bha_id = st.bhaEdit.id; return; } st.bhaEdit = null; setTimeout(() => tabs['2.5'](), 50); });
-      $('[data-k="bit_depth_m"]', body).addEventListener('change', () => setTimeout(() => tabs['2.5'](), 50));
+      $('[data-k="bit_depth_m"]', body).addEventListener('change', () => { if (st.s2.bit_depth_m === 0) st.s2.string_out = true; setTimeout(() => tabs['2.5'](), 50); });
+      const setOut = (v) => { st.s2.string_out = v; st.s2.bit_depth_m = v ? 0 : null; changed(); recheck(); tabs['2.5'](); toast(v ? 'Out of the hole: nothing in the hole. Save the report.' : 'Run in hole: the bit is at the MD (type the bit depth if it is not on bottom). Save the report.'); };
+      if ($('#poohBtn')) $('#poohBtn').onclick = () => setOut(true);
+      if ($('#rihBtn')) $('#rihBtn').onclick = () => setOut(false);
       if (bha) {
         const master = await call('listDrillStringMaster', {});
         const kpis = () => {
-          const sd = ed ? BHA.stringDepths(ed.comps.filter((c) => !blank(c.description)), st.s2.bit_depth_m ?? st.s2.md_m) : bha.string;
-          $('#dsKpi').innerHTML = `<div class="kpis" style="margin-top:8px">${kpi('Total string length', esc(fmtQ(sd.total_length_m, 'depth', 1)))}${kpi('BHA length', esc(fmtQ(sd.bha_length_m, 'depth', 1)))}${kpi('Top of string', esc(fmtQ(sd.top_md_m, 'depth', 1)), 'zero when the string reaches surface')}${kpi('Weight in air', esc(fmtQ(sd.air_weight_kg, 'mass', 0)))}</div>`;
+          const sd = ed ? BHA.stringDepths(ed.comps.filter((c) => !blank(c.description)), out ? st.s2.md_m : st.s2.bit_depth_m ?? st.s2.md_m) : bha.string;
+          $('#dsKpi').innerHTML = `<div class="kpis" style="margin-top:8px">${out ? kpi('In the hole', 'Nothing', 'out of the hole') : ''}${kpi('BHA length', esc(fmtQ(sd.bha_length_m, 'depth', 1)))}${out ? '' : `${kpi('Total string length', esc(fmtQ(sd.total_length_m, 'depth', 1)))}${kpi('Top of string', esc(fmtQ(sd.top_md_m, 'depth', 1)), 'zero when the string reaches surface')}`}${kpi('Weight in air', esc(fmtQ(sd.air_weight_kg, 'mass', 0)))}</div>`;
         };
         if (ed) {
           bhaComponentGrid($('#dsGrid'), ed.comps, { master, holeSizeMm: st.openhole.hole_size_mm, onChange: () => { ed.dirty = true; markDirty(); kpis(); } });
@@ -670,7 +680,7 @@ async function mountReportSections(host, o) {
         kpis();
       }
       const after = async (nid) => { st.bhaEdit = null; if (nid) { st.s2.bha_id = nid; changed(); } tabs['2.5'](); };
-      const dlg = (id) => bhaDialog(id, { wellId: data.report.well_id, bitDepthM: st.s2.bit_depth_m ?? st.s2.md_m, casing: st.casing, onDone: after });
+      const dlg = (id) => bhaDialog(id, { wellId: data.report.well_id, bitDepthM: out ? st.s2.md_m : st.s2.bit_depth_m ?? st.s2.md_m, casing: st.casing, onDone: after });
       if ($('#newBha')) $('#newBha').onclick = () => { if (confirmLeave()) dlg(null); };
       if ($('#edBha')) $('#edBha').onclick = () => { if (confirmLeave()) dlg(bha.id); };
       if ($('#cpBha')) $('#cpBha').onclick = async () => {
@@ -692,9 +702,9 @@ async function mountReportSections(host, o) {
     },
     '2.7': async () => {
       const bha = st.s2.bha_id ? await call('getBha', st.s2.bha_id, { bitDepthM: st.s2.bit_depth_m ?? st.s2.md_m }) : null;
-      body.innerHTML = `${secHead('2.7')}<div id="sch"></div>`;
+      body.innerHTML = `${secHead('2.7')}${isOut() ? '<div class="notice">The BHA is out of the hole (5.0 BHA). It is drawn as if run to the MD.</div>' : ''}<div id="sch"></div>`;
       if (!bha) { $('#sch').innerHTML = '<div class="empty">No BHA on this report yet (5.0 BHA).</div>'; return; }
-      schematicPanel($('#sch'), () => ({ components: bha.components, bitDepthM: st.s2.bit_depth_m ?? st.s2.md_m, title: `${data.well ? data.well.name : ''} · ${bha.name} · report #${data.report.report_no}`, holeSizeMm: st.openhole.hole_size_mm, casing: st.casing }));
+      schematicPanel($('#sch'), () => ({ components: bha.components, bitDepthM: isOut() ? st.s2.md_m : st.s2.bit_depth_m ?? st.s2.md_m, title: `${data.well ? data.well.name : ''} · ${bha.name} · report #${data.report.report_no}`, holeSizeMm: st.openhole.hole_size_mm, casing: st.casing }));
       renderCalc = () => {};
     },
     '2.8': () => {
@@ -2707,8 +2717,8 @@ function fluidsRefresh(body, fl, c) {
   const typing = holeEl && document.activeElement && holeEl.contains(document.activeElement) && document.activeElement.matches('[data-fdist]');
   const holeHtml = t.hole_auto
     ? `<div class="pump-kpis fl-hole">${hk('capacity', 'Hole capacity', h.capacity_m3, `cased ${esc(vol(h.cased_m3, 1))} · open ${esc(vol(h.open_m3, 1))}${h.washout_m3 > 1e-9 ? ` (washout ${esc(vol(h.washout_m3, 1))})` : ''}${h.open_from_bit ? ' · open hole at the bit size' : ''}`)}
-        ${hk('displacement', 'Pipe displacement', h.displacement_m3, h.string_name ? esc(h.string_name) : 'no drill string')}${hk('annular', 'Annular volume', h.annular_m3)}${hk('pipe', 'Drill string capacity', h.pipe_capacity_m3)}${hk('below', 'Below the bit', h.below_bit_m3)}
-        <div class="kpi hl"><div class="k">Hole volume</div><div class="v" id="flHoleV">${esc(vol(h.hole_m3, 1))} <small>${esc(ul('volume'))}</small></div><div class="s">MD ${esc(dv(h.md_m, 'depth', 0))} · bit ${esc(dv(h.bit_depth_m, 'depth', 0))} ${esc(ul('depth'))} · ${esc(sg(t.hole_fill_m3, 1) || '±0')} today</div></div></div>
+        ${hk('displacement', 'Pipe displacement', h.displacement_m3, h.string_out ? 'out of the hole (5.0)' : h.string_name ? esc(h.string_name) : 'no drill string')}${hk('annular', 'Annular volume', h.annular_m3)}${hk('pipe', 'Drill string capacity', h.pipe_capacity_m3)}${hk('below', h.string_out ? 'Mud in the hole (no string)' : 'Below the bit', h.below_bit_m3)}
+        <div class="kpi hl"><div class="k">Hole volume</div><div class="v" id="flHoleV">${esc(vol(h.hole_m3, 1))} <small>${esc(ul('volume'))}</small></div><div class="s">MD ${esc(dv(h.md_m, 'depth', 0))} · ${h.string_out ? 'string out of the hole' : `bit ${esc(dv(h.bit_depth_m, 'depth', 0))} ${esc(ul('depth'))}`} · ${esc(sg(t.hole_fill_m3, 1) || '±0')} today</div></div></div>
       ${fillPanel(fl, c, pits)}`
     : `<div class="notice">Hole volume not calculated: ${esc(h ? h.reason : 'no well geometry')}. Until then the hole is kept from its own movements (transfers to and from the hole, losses).</div>`;
   if (!typing) holeEl.innerHTML = holeHtml;

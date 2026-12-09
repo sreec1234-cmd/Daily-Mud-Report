@@ -443,10 +443,11 @@ const methods = {
   // Well geometry of the report for the hole volume: from the window (sections 1.0 to 5.0 as typed) or as saved.
   _fluidGeometry(report, geometry) {
     let g = geometry;
-    if (!g) { const d = this.getReportS2(report.id); g = { md_m: d.s2.md_m, bit_depth_m: d.s2.bit_depth_m, bha_id: d.s2.bha_id, casing: d.casing, openhole: d.openhole, bit_size_mm: (d.bit || {}).size_mm, well_fluids: d.well_fluids }; }
+    if (!g) { const d = this.getReportS2(report.id); g = { md_m: d.s2.md_m, bit_depth_m: d.s2.bit_depth_m, string_out: d.s2.string_out, bha_id: d.s2.bha_id, casing: d.casing, openhole: d.openhole, bit_size_mm: (d.bit || {}).size_mm, well_fluids: d.well_fluids }; }
     const md = num(g.md_m);
-    const bit = num(g.bit_depth_m) ?? md;
-    const bha = g.bha_id ? this.getBha(Number(g.bha_id), { bitDepthM: bit }) : null;
+    const out = !!(g.string_out === true || Number(g.string_out) === 1 || num(g.bit_depth_m) === 0);
+    const bit = out ? 0 : num(g.bit_depth_m) ?? md;
+    const bha = g.bha_id && !out ? this.getBha(Number(g.bha_id), { bitDepthM: bit }) : null;
     const string = bha ? bha.string.rows.map((r) => ({ description: r.description, od_mm: r.od_mm, id_mm: r.id_mm, top_md_m: r.top_md_m, bottom_md_m: r.bottom_md_m })) : [];
     // Without an open hole size (3.0), the bit size (4.0) is taken for the open hole.
     const oh = { ...(g.openhole || {}) };
@@ -455,7 +456,7 @@ const methods = {
     const fluids = (g.well_fluids || []).filter((f) => f && (f.fluid || f.top_md_m !== null)).map((f) => ({ fluid: str(f.fluid) || 'Other fluid', top_md_m: num(f.top_md_m), bottom_md_m: num(f.bottom_md_m) }));
     const calc = holeVolume({ md_m: md, bit_depth_m: bit, casing: g.casing || [], openhole: oh, string, fluids });
     if (calc.ok) calc.open_from_bit = ohFromBit;
-    if (calc.ok) calc.string_name = bha ? bha.name : null;
+    if (calc.ok) { calc.string_name = bha ? bha.name : null; calc.string_out = out; }
     calc.fluids_typed = fluids.length;
     // Cement behind the cemented strings; without a hole size typed, the hole size of the drilling programme for
     // that casing size (else, for the deepest string, the open hole size).

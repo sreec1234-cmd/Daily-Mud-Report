@@ -313,3 +313,43 @@ test('volume balance: the checks carry their items for the screen (tank out of r
   assert.equal(meas.items.length, 1);
   assert.equal(meas.items[0].key, String(active));
 });
+
+test('5.0 BHA pulled out of the hole: no pipe in the hole, the tanks fill the steel; run in again gives it back; carried to the next report', async () => {
+  const { db, wellId, active, r1 } = await setup();
+  const bhaId = db.saveBha({ well_id: wellId, name: 'BHA 1', hole_size_mm: 8.5 * IN, components: [
+    { description: '8 1/2" bit', component_type: 'Bit', od_mm: 8.5 * IN, length_m: 0.3 },
+    { description: '5" drill pipe', component_type: 'Drill pipe', od_mm: 5 * IN, id_mm: 4.276 * IN, length_m: 9.45, fill_to_surface: true },
+  ] });
+  const cas = [{ description: '9-5/8"', od_mm: 9.625 * IN, id_mm: 8.835 * IN, top_md_m: 0, shoe_md_m: 1000 }];
+  const oh = { hole_size_mm: 8.5 * IN, start_md_m: 1000, end_md_m: 1200 };
+  const H = A(8.835) * 1000 + A(8.5) * 200;
+  db.saveReportS2(r1, { md_m: 1200, bha_id: bhaId, casing: cas, openhole: oh });
+  const f1 = db.saveReportFluids(r1, { tx: [], fill_loc: String(active) });
+  const steel = (A(5) - A(4.276)) * (1200 - 0.3) + (A(8.5) - 0) * 0.3;
+  near(f1.totals.hole_m3, H - steel, 1e-6);
+  // Report 2: pulled out of the hole. Nothing in the hole: no displacement or pipe capacity; the active tank fills the steel.
+  const r2 = db.saveReport({ well_id: wellId, report_no: 2, report_date: '2027-01-06' });
+  db.saveReportS2(r2, { md_m: 1200, bha_id: bhaId, bit_depth_m: 1200, string_out: true, casing: cas, openhole: oh });
+  const s2 = db.getReportS2(r2);
+  assert.equal(s2.s2.string_out, true); assert.equal(s2.s2.bit_depth_m, 0); assert.equal(s2.s2.bha_id, bhaId, 'the BHA is kept for running in again');
+  assert.ok(!s2.check.warnings.some((w) => /String length/.test(w.message)), 'no string length warning out of the hole');
+  const f2 = db.saveReportFluids(r2, { tx: [], fill_loc: String(active) });
+  const h2 = f2.hole || db.getReportFluids(r2).check.hole;
+  near(h2.displacement_m3, 0, 1e-12); near(h2.pipe_capacity_m3, 0, 1e-12); near(h2.annular_m3, 0, 1e-12);
+  near(h2.hole_m3, H, 1e-9); near(h2.below_bit_m3, H, 1e-9); assert.equal(h2.string_out, true);
+  near(f2.totals.hole_fill_m3, steel, 1e-6);
+  near(f2.locations.find((l) => l.key === String(active)).closing_m3, f1.locations.find((l) => l.key === String(active)).closing_m3 - steel, 1e-6);
+  // Hydraulics: nothing to circulate through.
+  const hy = db.hydraulicsReport(r2).result;
+  assert.equal(hy.ok, false); assert.match(hy.reason, /no string in the hole/);
+  // DMR: no drill string rows.
+  // A bit depth of 0 typed means out of the hole too.
+  assert.equal(db.validateReportS2(r2, { md_m: 1200, bha_id: bhaId, bit_depth_m: 0, casing: cas, openhole: oh }).calc.string.out, true);
+  // Report 3 starts out of the hole (carried), then runs in again: the steel goes back to the tank.
+  const r3 = db.saveReport({ well_id: wellId, report_no: 3, report_date: '2027-01-07' });
+  assert.equal(db.getReportS2(r3).s2.string_out, true, 'carried from the previous report');
+  db.saveReportS2(r3, { md_m: 1200, bha_id: bhaId, string_out: false, bit_depth_m: null, casing: cas, openhole: oh });
+  const f3 = db.saveReportFluids(r3, { tx: [], fill_loc: String(active) });
+  near(f3.totals.hole_fill_m3, -steel, 1e-6);
+  near(f3.totals.hole_m3, H - steel, 1e-6);
+});

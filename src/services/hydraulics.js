@@ -93,6 +93,7 @@
     const errors = []; const warnings = [];
     const h = i.hole;
     if (!h || !h.ok) return { ok: false, reason: h ? h.reason : 'no well geometry (1.0 to 5.0)', errors, warnings };
+    if (h.string_out) return { ok: false, string_out: true, reason: 'no string in the hole (5.0 BHA: pulled out of the hole)', errors, warnings };
     const mw = num(i.mud && i.mud.mw_kgm3);
     const Q = num(i.flow_m3min);
     if (mw === null || mw <= 0) return { ok: false, reason: 'no mud weight (10.0 Mud properties)', errors, warnings };
