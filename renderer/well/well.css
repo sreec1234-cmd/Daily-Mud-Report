@@ -606,8 +606,3 @@ tr.go-hl > td { background: #fff3c4 !important; }
 .eow-sign input { width: 100%; }
 .eow-lesson { display: grid; grid-template-columns: 160px 1fr; gap: 8px; align-items: start; margin-top: 4px; }
 .dmr-prev-view.eow-view { height: calc(100vh - 330px); min-height: 420px; }
-
-/* 13.0 consumption: which tank of the Active / Reserve system */
-.iv-tank { display: inline-flex; gap: 6px; align-items: center; font-weight: 600; margin-right: 10px; white-space: nowrap; }
-.iv-tank select { min-width: 180px; }
-.iv-tank.ask select { border-color: var(--warn, #b7791f); box-shadow: 0 0 0 2px rgba(183,121,31,.18); }
