@@ -2,24 +2,74 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:" />
   <title>Daily Mud Report</title>
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="well/well.css" />
 </head>
 <body>
   <aside class="sidebar">
-    <div class="brand">Daily Mud Report</div>
+    <div class="brand">Daily Mud Report<small>Drilling fluids platform</small><button id="quitBtn" class="quit-btn" type="button" title="Close the program">✕ Close</button></div>
     <nav>
-      <button data-view="dashboard" class="nav active">Dashboard</button>
-      <button data-view="reports" class="nav">Daily reports</button>
-      <button data-view="wells" class="nav">Wells</button>
-      <button data-view="products" class="nav">Product list</button>
-      <button data-view="settings" class="nav">Settings</button>
+      <div class="group">Daily reporting</div>
+      <button data-view="dashboard" class="nav active"><span class="ico">◧</span>Dashboard</button>
+      <button data-view="reports" class="nav"><span class="ico">▤</span>Daily reports</button>
+      <button data-view="wells" class="nav"><span class="ico">◉</span>Wells (reporting)</button>
+      <button data-view="products" class="nav"><span class="ico">▦</span>Product list</button>
+
+      <div class="group">Well management</div>
+      <button data-view="s1-new" class="nav" data-perm="edit"><span class="ico">＋</span>New well</button>
+      <button data-view="s1-master" class="nav"><span class="ico">☰</span>Well Master</button>
+      <button data-view="s1-config" class="nav"><span class="ico">◎</span>Well configuration</button>
+      <button data-view="s1-inventory" class="nav"><span class="ico">▦</span>Master inventory</button>
+      <button data-view="s1-obm" class="nav"><span class="ico">⚗</span>OBM Master</button>
+      <button data-view="s1-engineers" class="nav"><span class="ico">☻</span>Engineers</button>
+      <button data-view="s1-pddp" class="nav"><span class="ico">⇣</span>Drilling programme</button>
+      <button data-view="s1-mudprog" class="nav"><span class="ico">✓</span>Approved mud programme</button>
+      <button data-view="s1-survey" class="nav"><span class="ico">↘</span>Directional survey</button>
+      <button data-view="s1-pits" class="nav"><span class="ico">▭</span>Mud pit configuration</button>
+      <button data-view="s1-pumps" class="nav"><span class="ico">⟳</span>Mud pump configuration</button>
+      <button data-view="s1-solids" class="nav"><span class="ico">≋</span>Solids control</button>
+      <button data-view="s1-formations" class="nav"><span class="ico">▥</span>Formation database</button>
+      <button data-view="s1-units" class="nav"><span class="ico">⚖</span>Unit settings</button>
+      <button data-view="s1-currency" class="nav"><span class="ico">¤</span>Currency settings</button>
+      <button data-view="s1-validate" class="nav"><span class="ico">✔</span>Validate and approve</button>
+
+
+      <div class="group">Admin</div>
+      <button data-view="s1-users" class="nav" data-perm="admin"><span class="ico">☺</span>Users and roles</button>
+      <button data-view="s1-audit" class="nav"><span class="ico">⌛</span>Audit log</button>
+      <button data-view="settings" class="nav"><span class="ico">⚙</span>Settings</button>
     </nav>
+    <div class="userbox" id="userbox"></div>
     <div class="sidebar-foot" id="dbInfo"></div>
   </aside>
   <main id="main"></main>
   <div id="toast" class="toast hidden"></div>
+  <script src="../src/services/units.js"></script>
+  <script src="../src/services/bha.js"></script>
+  <script src="../src/services/ooc.js"></script>
+  <script src="../src/services/mudcalc.js"></script>
+  <script src="../src/services/concentration.js"></script>
+  <script src="../src/services/richtext.js"></script>
+  <script src="well/core.js"></script>
+  <script src="well/viz.js"></script>
+  <script src="well/import.js"></script>
+  <script src="well/revision.js"></script>
+  <script src="well/views-well.js"></script>
+  <script src="well/views-data.js"></script>
+  <script src="well/views-equipment.js"></script>
+  <script src="well/views-settings.js"></script>
+  <script src="well/schematic.js"></script>
+  <script src="well/views-stage2.js"></script>
+  <script src="well/views-recap.js"></script>
+  <script src="well/views-remarks.js"></script>
+  <script src="well/views-dmr.js"></script>
+  <script src="well/views-txhist.js"></script>
+  <script src="well/views-conc.js"></script>
+  <script src="well/views-tanks.js"></script>
+  <script src="well/views-profile.js"></script>
+  <script src="well/views-hyd.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

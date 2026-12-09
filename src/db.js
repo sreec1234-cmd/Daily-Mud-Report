@@ -7,8 +7,11 @@
 const fs = require('fs');
 const path = require('path');
 const initSqlJs = require('sql.js');
+const { migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, migrateV7, migrateV8, migrateV9, migrateV10, migrateV11, migrateV12, migrateV13, migrateV14, migrateV15, migrateV16, migrateV17, migrateV18, migrateV19, migrateV20, migrateV21, migrateV22, migrateV23, migrateV24, migrateV25, migrateV26, migrateV27, migrateV28, migrateV29, migrateV30, migrateV31 } = require('./stage1/core');
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 32;
+// Whole mud received in 14.0 Fluid inventory is part of the daily cost.
+const { FLUID_COST_SQL } = require('./stage2/reportfluids');
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (
@@ -198,7 +201,18 @@ class MudDatabase {
   static async open(file) {
     const SQL = await initSqlJs();
     const data = file && fs.existsSync(file) ? fs.readFileSync(file) : null;
+    if (data) {
+      // Copy the file before any schema upgrade, so a failed upgrade never costs field data.
+      const probe = new SQL.Database(data);
+      const v = probe.exec('PRAGMA user_version')[0].values[0][0];
+      probe.close();
+      if (v < SCHEMA_VERSION) {
+        const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+        fs.copyFileSync(file, `${file}.v${v}-backup-${stamp}`);
+      }
+    }
     const mdb = new MudDatabase(SQL, file, data);
+    if (data && mdb._migrated) mdb.save();
     if (!data) mdb.save();
     return mdb;
   }
@@ -217,6 +231,378 @@ class MudDatabase {
           );
         }
       }
+    }
+    if (v < 2) {
+      // Stage 1 well setup tables, in one transaction: all or nothing.
+      this.db.run('BEGIN');
+      try {
+        migrateV2(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 2 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 3) {
+      // Pit fluid colours, engineers master, survey / mud programme / OBM price details. All or nothing.
+      this.db.run('BEGIN');
+      try {
+        migrateV3(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 3 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 4) {
+      // Engineers' monthly rota; import history lines that can be deleted. All or nothing.
+      this.db.run('BEGIN');
+      try {
+        migrateV4(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 4 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 5) {
+      // Stage 2: casing and drill string masters, BHA configurations, report geometry / bit / parameters / time.
+      this.db.run('BEGIN');
+      try {
+        migrateV5(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 5 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 6) {
+      // Daily report 2.10: mud properties by fluid type, salt of the water phase and rheological model.
+      this.db.run('BEGIN');
+      try {
+        migrateV6(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 6 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 7) {
+      // Actual directional survey (compared with the planned survey).
+      this.db.run('BEGIN');
+      try {
+        migrateV7(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 7 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 8) {
+      // Daily report mud pumps: the SPM of each configured pump and the flow rate worked out from it.
+      this.db.run('BEGIN');
+      try {
+        migrateV8(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 8 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 9) {
+      // Mud cleaner screens and daily report 12.0 solids control equipment.
+      this.db.run('BEGIN');
+      try {
+        migrateV9(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 9 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 10) {
+      // Daily report 13.0 product inventory transactions; pack size of products.
+      this.db.run('BEGIN');
+      try {
+        migrateV10(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 10 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 11) {
+      // Daily report 14.0 fluid inventory transactions and measured volumes.
+      this.db.run('BEGIN');
+      try {
+        migrateV11(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 11 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 12) {
+      // 14.0 fluid inventory: fluid master and price on the lines, calculated hole volume and the pit filling the hole.
+      this.db.run('BEGIN');
+      try {
+        migrateV12(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 12 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 13) {
+      // RECAP: product consumption and fluid lines linked to a hole section.
+      this.db.run('BEGIN');
+      try {
+        migrateV13(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 13 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 14) {
+      // 15.0 Product concentration: calculation method and unit of each product of a well.
+      this.db.run('BEGIN');
+      try {
+        migrateV14(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 14 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 15) {
+      // Transaction history: the undo log of the 13.0 and 14.0 lines.
+      this.db.run('BEGIN');
+      try {
+        migrateV15(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 15 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 16) {
+      // 16.0 Hydraulics: the inputs and results of each report.
+      this.db.run('BEGIN');
+      try {
+        migrateV16(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 16 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 17) {
+      // 14.0 tank roles and receipts split over tanks; 10.0 weighting and additional properties.
+      this.db.run('BEGIN');
+      try {
+        migrateV17(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 17 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 18) {
+      // 2.0 cemented casing, 3.1 fluids other than mud over depth intervals, 14.0 concentrations of whole mud received.
+      this.db.run('BEGIN');
+      try {
+        migrateV18(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 18 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 19) {
+      // GENERATE DMR: project ID, treatment, comments, pump pressure, BHCT, engineering and services per report.
+      this.db.run('BEGIN');
+      try {
+        migrateV19(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 19 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 20) {
+      // 13.0 consumption into the Active or Reserve system, split over its tanks; well logos for the DMR header.
+      this.db.run('BEGIN');
+      try {
+        migrateV20(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 20 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 21) {
+      // 14.0 equalized tanks.
+      this.db.run('BEGIN');
+      try {
+        migrateV21(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 21 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 22) {
+      // Tubular database (casing ratings, drill pipe, HWDP, drill collars) and the downhole tools library.
+      this.db.run('BEGIN');
+      try {
+        migrateV22(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 22 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 23) {
+      // Mud pit role: Active, Reserve or Storage, set on the Mud pit configuration (pit layouts imported from files).
+      this.db.run('BEGIN');
+      try {
+        migrateV23(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 23 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 24) {
+      // Mixing in 13.0 Product inventory and the stabilizer, crossover, jar and sub databases of the Drill String Master.
+      this.db.run('BEGIN');
+      try {
+        migrateV24(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 24 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 25) {
+      // More sizes in the stabilizer, crossover, jar and sub databases (crossovers and subs by drill collar OD, up to 12 in).
+      this.db.run('BEGIN');
+      try {
+        migrateV25(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 25 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 26) {
+      // Decimals of a well for costs and volumes (Well configuration → Decimal).
+      this.db.run('BEGIN');
+      try {
+        migrateV26(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 26 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 27) {
+      // The 17.0 remarks with their formatting (font, size, colour).
+      this.db.run('BEGIN');
+      try {
+        migrateV27(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 27 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 28) {
+      // A second fluid in 10.0 Mud properties.
+      this.db.run('BEGIN');
+      try {
+        migrateV28(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 28 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 29) {
+      // The hole filled from the Active or the Reserve system, with the tanks it is taken from.
+      this.db.run('BEGIN');
+      try {
+        migrateV29(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 29 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 30) {
+      // Date, time and user of each 14.0 line.
+      this.db.run('BEGIN');
+      try {
+        migrateV30(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 30 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 31) {
+      // 16.0 Hydraulics: surface equipment pressure loss.
+      this.db.run('BEGIN');
+      try {
+        migrateV31(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 31 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 32) {
+      // 5.0 BHA: the string pulled out of the hole.
+      this.db.run('BEGIN');
+      try {
+        this.db.exec(require('./stage2/report2').V32_SQL);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 32 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
     }
     this.db.run(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   }
@@ -326,11 +712,28 @@ class MudDatabase {
       const params = PRODUCT_FIELDS.map((f) => (isBlank(vals[f]) && f !== 'unit_price' ? null : vals[f]));
       if (p.id) {
         this._run(`UPDATE products SET ${PRODUCT_FIELDS.map((f) => `${f} = ?`).join(', ')} WHERE id = ?`, [...params, p.id]);
+        this._syncProduct(p.id);
         return p.id;
       }
-      return this._run(`INSERT INTO products(${PRODUCT_FIELDS.join(', ')}) VALUES (${PRODUCT_FIELDS.map(() => '?').join(', ')})`, params);
+      const id = this._run(`INSERT INTO products(${PRODUCT_FIELDS.join(', ')}) VALUES (${PRODUCT_FIELDS.map(() => '?').join(', ')})`, params);
+      this._syncProduct(id);
+      return id;
     });
   }
+  // Keeps the Stage 1 product columns in step when the original product screen saves.
+  _syncProduct(id) {
+    this._run(`UPDATE products SET status = CASE WHEN active = 1 THEN 'Active' ELSE 'Inactive' END,
+      category_id = (SELECT c.id FROM product_categories c WHERE c.name = products.category),
+      packaging = COALESCE(packaging, unit_size), density_kgm3 = CASE WHEN sg IS NOT NULL THEN sg * 1000 ELSE density_kgm3 END,
+      created_at = COALESCE(created_at, datetime('now','localtime')), updated_at = datetime('now','localtime'), updated_by = ?, row_version = row_version + 1 WHERE id = ?`, [this._user(), id]);
+    const cat = this._scalar('SELECT category FROM products WHERE id = ?', [id]);
+    if (cat && !this._scalar('SELECT category_id FROM products WHERE id = ?', [id])) {
+      this._run('INSERT OR IGNORE INTO product_categories(name) VALUES (?)', [cat]);
+      this._run('UPDATE products SET category_id = (SELECT id FROM product_categories WHERE name = ?) WHERE id = ?', [cat, id]);
+    }
+    this._audit({ module: 'inventory', action: 'save-product', entity: 'products', entity_id: id });
+  }
+
   deleteProduct(id) {
     return this._tx(() => {
       const used = this._scalar('SELECT COUNT(*) FROM product_usage WHERE product_id = ?', [id]);
@@ -374,7 +777,10 @@ class MudDatabase {
         this._run(`UPDATE wells SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, [...params, id]);
       } else {
         id = this._run(`INSERT INTO wells(${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, params);
+        this._assignWellCode(id);
+        this._initWellDefaults(id);
       }
+      this._audit({ well_id: id, module: 'well', action: w.id ? 'update' : 'create', entity: 'wells', entity_id: id, details: { via: 'daily report well screen' } });
       if (Array.isArray(w.sections)) this._saveSections(id, w.sections);
       return id;
     });
@@ -399,6 +805,8 @@ class MudDatabase {
   }
   deleteWell(id) {
     return this._tx(() => {
+      const w = this._get('SELECT name, well_code FROM wells WHERE id = ?', [id]);
+      this._audit({ well_id: null, module: 'well', action: 'delete', entity: 'wells', entity_id: id, details: w });
       this._run('DELETE FROM wells WHERE id = ?', [id]);
       return true;
     });
@@ -411,7 +819,7 @@ class MudDatabase {
              s.hole_size,
              (SELECT mw FROM mud_checks WHERE report_id = r.id ORDER BY seq LIMIT 1) AS mw,
              (SELECT COALESCE(SUM(u.used * COALESCE(u.unit_price, p.unit_price)), 0)
-                FROM product_usage u JOIN products p ON p.id = u.product_id WHERE u.report_id = r.id) AS daily_cost
+                FROM product_usage u JOIN products p ON p.id = u.product_id WHERE u.report_id = r.id) + ${FLUID_COST_SQL('r.id')} AS daily_cost
       FROM reports r LEFT JOIN sections s ON s.id = r.section_id
       WHERE r.well_id = ?
       ORDER BY r.report_date DESC, r.report_no DESC`, [wellId]);
@@ -489,24 +897,27 @@ class MudDatabase {
       }
 
       // Children are replaced wholesale: simple and always consistent.
-      this._run('DELETE FROM mud_checks WHERE report_id = ?', [id]);
-      (r.checks || []).forEach((raw, i) => {
+      // Mud checks are replaced only when sent (the daily report window keeps them in section 2.10).
+      if (Array.isArray(r.checks)) this._run('DELETE FROM mud_checks WHERE report_id = ?', [id]);
+      (Array.isArray(r.checks) ? r.checks : []).forEach((raw, i) => {
         const c = calcRheology(raw);
         if (CHECK_FIELDS.every((f) => isBlank(c[f]))) return;
         const p = CHECK_FIELDS.map((f) => (['time', 'source', 'owr'].includes(f) ? (isBlank(c[f]) ? null : String(c[f])) : num(c[f])));
         this._run(`INSERT INTO mud_checks(report_id, seq, ${CHECK_FIELDS.join(', ')}) VALUES (?, ?, ${CHECK_FIELDS.map(() => '?').join(', ')})`, [id, i + 1, ...p]);
       });
 
-      this._run('DELETE FROM volumes WHERE report_id = ?', [id]);
-      const v = r.volumes || {};
+      // Volumes are replaced only when sent (the daily report window keeps them in 14.0 Fluid inventory).
+      if (r.volumes && typeof r.volumes === 'object') this._run('DELETE FROM volumes WHERE report_id = ?', [id]);
+      const v = r.volumes && typeof r.volumes === 'object' ? r.volumes : {};
       if (!VOLUME_FIELDS.every((f) => isBlank(v[f]))) {
         const p = VOLUME_FIELDS.map((f) => (f === 'remarks' ? (isBlank(v[f]) ? null : v[f]) : num(v[f])));
         this._run(`INSERT INTO volumes(report_id, ${VOLUME_FIELDS.join(', ')}) VALUES (?, ${VOLUME_FIELDS.map(() => '?').join(', ')})`, [id, ...p]);
       }
 
-      this._run('DELETE FROM product_usage WHERE report_id = ?', [id]);
+      // Product lines are replaced only when sent (the daily report window keeps them in 13.0 Product inventory).
+      if (Array.isArray(r.usage)) this._run('DELETE FROM product_usage WHERE report_id = ?', [id]);
       const seen = new Set();
-      for (const u of r.usage || []) {
+      for (const u of Array.isArray(r.usage) ? r.usage : []) {
         const pid = Number(u.product_id);
         if (!pid || seen.has(pid)) continue;
         const rec = num(u.received) || 0;
@@ -560,7 +971,7 @@ class MudDatabase {
              v.active, v.reserve, v.hole,
              COALESCE(v.loss_downhole, 0) + COALESCE(v.loss_surface, 0) + COALESCE(v.loss_sce, 0) AS losses,
              (SELECT COALESCE(SUM(u.used * COALESCE(u.unit_price, p.unit_price)), 0)
-                FROM product_usage u JOIN products p ON p.id = u.product_id WHERE u.report_id = r.id) AS daily_cost
+                FROM product_usage u JOIN products p ON p.id = u.product_id WHERE u.report_id = r.id) + ${FLUID_COST_SQL('r.id')} AS daily_cost
       FROM reports r
       LEFT JOIN sections s ON s.id = r.section_id
       LEFT JOIN mud_checks c ON c.report_id = r.id
@@ -604,8 +1015,13 @@ class MudDatabase {
       SELECT COALESCE(SUM(u.used * COALESCE(u.unit_price, p.unit_price)), 0)
       FROM product_usage u JOIN products p ON p.id = u.product_id JOIN reports r ON r.id = u.report_id
       WHERE r.well_id = ? AND (r.report_date < ? OR (r.report_date = ? AND r.report_no <= ?))`,
+      [wellId, ref.report_date, ref.report_date, ref.report_no]) + this._scalar(`
+      SELECT COALESCE(SUM(${FLUID_COST_SQL('r.id')}), 0) FROM reports r
+      WHERE r.well_id = ? AND (r.report_date < ? OR (r.report_date = ? AND r.report_no <= ?))`,
       [wellId, ref.report_date, ref.report_date, ref.report_no]));
   }
 }
+
+require('./stage1').install(MudDatabase);
 
 module.exports = { MudDatabase, calcRheology, CHECK_FIELDS, VOLUME_FIELDS, STARTER_PRODUCTS };
