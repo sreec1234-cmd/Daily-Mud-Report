@@ -1472,6 +1472,13 @@ function inventoryTab(body, iv, cb) {
   };
   const ensureMix = (sys) => mixes.find((m) => m.system === sys) || addMix(sys);
   const putInMix = (t, m) => { t.mix_id = m.id; t.system = m.system; t.dist = []; };
+  // A mix made for the products alone (nothing typed in it) goes when its last product line leaves it.
+  const dropEmptyMix = (id) => {
+    const m = id ? mixOf(id) : null;
+    if (!m || iv.tx.some((x) => x.tx_type === 'consumption' && x.mix_id === id)) return;
+    if (m.target_m3 || m.water_m3 || m.base_m3 || (m.transfers || []).some((x) => Number(x.volume_m3) > 0)) return;
+    mixes.splice(mixes.indexOf(m), 1);
+  };
   const sysSel = (i, t) => {
     const m = t.mix_id ? mixOf(t.mix_id) : null;
     const cur = m ? m.system : t.mix_id ? null : t.system;
@@ -1479,16 +1486,24 @@ function inventoryTab(body, iv, cb) {
   };
   const vIn = (m3) => { const v = dn(m3, 'volume'); return v === '' || v === null || v === undefined ? '' : String(+Number(v).toFixed(4)); };
   const vol3 = (m3) => `${dv(m3, 'volume', 3) || '0'} ${ul('volume')}`;
+  // Which tank of the system the product went into (one tank takes the whole quantity), or shared under Mixing.
+  const tankAsk = (t, i) => {
+    const sys = (t.mix_id && mixOf(t.mix_id) ? mixOf(t.mix_id).system : t.system) || 'active';
+    const ds = (t.dist || []).filter((d) => d && d.pit_id);
+    const cur = t.mix_id ? 'mix' : ds.length === 1 ? String(ds[0].pit_id) : ds.length ? 'many' : '';
+    const list = tanksIn(sys);
+    return `<label class="iv-tank ${cur ? '' : 'ask'}">Into tank <select data-itank="${i}" ${ro ? 'disabled' : ''}>${cur ? '' : '<option value="" selected>Choose the tank…</option>'}${cur === 'many' ? '<option value="many" selected>Several tanks (as saved)</option>' : ''}${list.map((x) => `<option value="${x.id}" ${cur === String(x.id) ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}<option value="mix" ${cur === 'mix' ? 'selected' : ''}>Shared under Mixing (14.0)</option></select></label>`;
+  };
   const ivDistRow = (t, i) => {
     const p = prod(t.product_id); const uv = unitVol(p);
     const vol = uv && Number(t.qty) > 0 ? ` · ${esc(vol3(Number(t.qty) * uv))}` : '';
     if (t.mix_id) {
       const m = mixOf(t.mix_id);
       const into = m ? (m.transfers || []).filter((x) => x.to && Number(x.volume_m3) > 0).map((x) => (x.to === 'hole' ? 'the hole' : (tankOf(x.to) || {}).name)).filter(Boolean) : [];
-      return `<tr class="fl-dist" data-ix="${i}"><td></td><td colspan="7"><div class="fl-dist-box"><span class="fl-dist-h">${m ? `Product addition volume goes into <b>${esc(m.name)}</b>${vol}${into.length ? `, shared into ${into.map((n) => `<b>${esc(n)}</b>`).join(', ')}` : ' (put the volume mixed into tanks or the hole under 14.0 → Mixing)'}` : 'The mix of this line has been removed: choose Active or Reserve under Added to.'}</span> <button class="btn sm" type="button" data-gomix="1">Open Mixing (14.0)</button></div></td><td></td></tr>`;
+      return `<tr class="fl-dist" data-ix="${i}"><td></td><td colspan="7"><div class="fl-dist-box">${tankAsk(t, i)} <span class="fl-dist-h">${m ? `Product addition volume goes into <b>${esc(m.name)}</b>${vol}${into.length ? `, shared into ${into.map((n) => `<b>${esc(n)}</b>`).join(', ')}` : ' (put the volume mixed into tanks or the hole under 14.0 → Mixing)'}` : 'The mix of this line has been removed: choose Active or Reserve under Added to.'}</span> <button class="btn sm" type="button" data-gomix="1">Open Mixing (14.0)</button></div></td><td></td></tr>`;
     }
     const ds = (t.dist || []).filter((d) => d && d.pit_id);
-    return `<tr class="fl-dist" data-ix="${i}"><td></td><td colspan="7"><div class="fl-dist-box"><span class="fl-dist-h">${ds.length ? `Put into ${ds.map((d) => `<b>${esc((tankOf(d.pit_id) || {}).name || 'a removed tank')}</b>${uv && Number(d.qty) > 0 ? ` ${esc(vol3(Number(d.qty) * uv))}` : ''}`).join(', ')} (saved before Mixing).` : 'Not in a mixing tank yet.'} Choose Active or Reserve under Added to.</span></div></td><td></td></tr>`;
+    return `<tr class="fl-dist" data-ix="${i}"><td></td><td colspan="7"><div class="fl-dist-box">${tankAsk(t, i)} <span class="fl-dist-h">${ds.length ? `Put into ${ds.map((d) => `<b>${esc((tankOf(d.pit_id) || {}).name || 'a removed tank')}</b>${uv && Number(d.qty) > 0 ? ` ${esc(vol3(Number(d.qty) * uv))}` : ''}`).join(', ')}.` : `Which tank of the ${(t.system || 'active') === 'reserve' ? 'Reserve' : 'Active'} system did it go into? Choose it here, or share it under Mixing (14.0).`}</span></div></td><td></td></tr>`;
   };
   if (!INV_SUBS.some((x) => x[0] === iv.sub)) iv.sub = 'consumption';
   const sub = iv.sub;
@@ -1523,9 +1538,10 @@ function inventoryTab(body, iv, cb) {
     const last = [...iv.tx].reverse().find((t) => t.tx_type === sub);
     const nt = { tx_type: sub, sub_type: last ? last.sub_type : T[sub].subs[0], product_id: null, qty: null, section_id: sub === 'consumption' && last ? last.section_id || null : null, reference: null, remarks: null };
     if (sub === 'consumption') {
-      // Into the same mix as the last consumption, else the mixing tank of its system (made when there is none).
+      // Into the same mix as the last consumption when it was shared under Mixing; else the system of the last line,
+      // and the row asks which of its tanks.
       const lm = last && last.mix_id ? mixOf(last.mix_id) : null;
-      putInMix(nt, lm || ensureMix(last && last.system === 'reserve' ? 'reserve' : 'active'));
+      if (lm) putInMix(nt, lm); else { nt.system = last && last.system === 'reserve' ? 'reserve' : 'active'; nt.dist = []; nt.mix_id = null; }
     }
     iv.tx.push(nt);
     cb.changed(true).then(() => { const sels = $$('#ivT [data-ik="product_id"]', body); if (sels.length) sels[sels.length - 1].focus(); });
@@ -1550,8 +1566,18 @@ function inventoryTab(body, iv, cb) {
     const t = iv.tx[Number(el.dataset.isys)];
     if (!el.value) return;
     const cur = t.mix_id ? mixOf(t.mix_id) : null;
-    if (!cur || cur.system !== el.value) putInMix(t, ensureMix(el.value));
-    t.sub_type = t.sub_type || 'Fresh mix';
+    const was = t.mix_id || null;
+    if (cur ? cur.system !== el.value : (t.system !== el.value || !(t.dist || []).length)) { t.mix_id = null; t.system = el.value; t.dist = []; dropEmptyMix(was); }
+    t.sub_type = t.sub_type || 'Treatment';
+    cb.changed(true);
+  }); });
+  $$('[data-itank]', body).forEach((el) => { el.addEventListener('change', () => {
+    const t = iv.tx[Number(el.dataset.itank)];
+    const sys = (t.mix_id && mixOf(t.mix_id) ? mixOf(t.mix_id).system : t.system) || 'active';
+    const was = t.mix_id || null;
+    if (el.value === 'mix') putInMix(t, ensureMix(sys));
+    else if (el.value && el.value !== 'many') { t.mix_id = null; t.system = sys; t.dist = [{ pit_id: Number(el.value), qty: t.qty }]; }
+    if (was && t.mix_id !== was) dropEmptyMix(was);
     cb.changed(true);
   }); });
   void stockOf; void fq; void money; void pitSel; void vIn;
