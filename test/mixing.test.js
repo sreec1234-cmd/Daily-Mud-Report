@@ -214,3 +214,27 @@ test('each tank ends at exactly the volume typed, even before the mix balances; 
   near(q.reduce((a, x) => a + x.q, 0), 200, 1e-9);
   near(q.find((x) => x.pit_id === A2).q, 200 * toA2 / target, 1e-9);
 });
+
+test('Volume to mix left empty: no message about the volume to mix or the mix balance; the products are still consumed', async () => {
+  const { db, emu, gel, A2, r1 } = await setup();
+  const tx = [{ tx_type: 'receipt', sub_type: 'Purchase', product_id: emu, qty: 10 }, { tx_type: 'receipt', sub_type: 'Purchase', product_id: gel, qty: 50 },
+    { tx_type: 'consumption', sub_type: 'Fresh mix', product_id: emu, qty: 4, mix_id: 'tr' }, { tx_type: 'consumption', sub_type: 'Fresh mix', product_id: gel, qty: 5, mix_id: 'tr' }];
+  const mixMsgs = (c) => [...c.errors, ...c.warnings].map((e) => e.message).filter((x) => /^Mixing "Active mix"/.test(x));
+  for (const target of [null, 0]) {
+    // Products only, nothing put in a tank; or more put into the hole than mixed (the rest is mud already in the tanks).
+    for (const transfers of [[], [{ to: 'hole', via: A2, volume_m3: 61 * BBL }]]) {
+      const mixes = [{ id: 'tr', name: 'Active mix', system: 'active', target_m3: target, transfers }];
+      const c = db.validateReportInventory(r1, tx, { mixes });
+      assert.deepEqual(mixMsgs(c), [], `target ${target}, ${transfers.length} rows`);
+      assert.equal(c.mixes[0].treatment, true); assert.equal(c.mixes[0].balanced, true);
+    }
+  }
+  // Saved: the products are consumed in full (in the tank of the rows, the rest without a tank).
+  const mixes = [{ id: 'tr', name: 'Active mix', system: 'active', target_m3: null, transfers: [] }];
+  db.saveReportInventory(r1, tx, { strict: true, mixes });
+  near(db._scalar("SELECT SUM(qty) FROM report_inventory_tx WHERE report_id = ? AND tx_type = 'consumption' AND product_id = ?", [r1, emu]), 4, 1e-12);
+  near(db._scalar("SELECT SUM(qty) FROM report_inventory_tx WHERE report_id = ? AND tx_type = 'consumption' AND product_id = ?", [r1, gel]), 5, 1e-12);
+  // Water typed but not put in a tank is still flagged (it would not be booked anywhere).
+  const w = db.validateReportInventory(r1, tx, { mixes: [{ ...mixes[0], water_m3: 10 }] });
+  assert.match(mixMsgs(w).join(' | '), /water and base fluid typed but only 0 m³ put into the tanks/);
+});

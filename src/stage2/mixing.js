@@ -169,10 +169,12 @@ function evaluateMixes(mixesIn, tx, products, addedBy, pits = []) {
     }
     const water = m.water_m3 || 0; const base = m.base_m3 || 0;
     const mixed = weight + product + water + base;
+    // Volume to mix left empty (or 0): the user's choice not to keep a mix volume (products added as a treatment).
+    // Nothing about the volume to mix or the mix balance is flagged; the products are still booked as consumption.
+    const treat = !(m.target_m3 > 0);
     const diff = m.target_m3 === null ? null : mixed - m.target_m3;
-    if (m.target_m3 === null || m.target_m3 === 0) warnings.push({ section: SECTION, message: `${label}: enter the volume to mix.` });
-    else if (Math.abs(diff) > Math.max(TOL, 0.005 * Math.abs(m.target_m3))) warnings.push({ section: SECTION, message: `${label}: volume mixed ${+mixed.toFixed(3)} m³ is ${+Math.abs(diff).toFixed(3)} m³ ${diff < 0 ? 'less' : 'more'} than the volume to mix (${+m.target_m3.toFixed(3)} m³).` });
-    if (mixed <= 0) warnings.push({ section: SECTION, message: `${label}: nothing mixed yet (no products put into the mix, no water or base fluid).` });
+    if (!treat && Math.abs(diff) > Math.max(TOL, 0.005 * Math.abs(m.target_m3))) warnings.push({ section: SECTION, message: `${label}: volume mixed ${+mixed.toFixed(3)} m³ is ${+Math.abs(diff).toFixed(3)} m³ ${diff < 0 ? 'less' : 'more'} than the volume to mix (${+m.target_m3.toFixed(3)} m³).` });
+    if (mixed <= 0 && !treat) warnings.push({ section: SECTION, message: `${label}: nothing mixed yet (no products put into the mix, no water or base fluid).` });
     // Transfers of the mixed mud.
     let moved = 0; const seen = new Set();
     m.transfers.forEach((t, j) => {
@@ -195,10 +197,15 @@ function evaluateMixes(mixesIn, tx, products, addedBy, pits = []) {
     // Volume balance: the volume mixed is all shared into the tanks and the hole (a mix with a mix tank keeps the rest).
     const left = mixed - moved;
     const balanced = mixed > TOL && Math.abs(left) <= TOL;
-    if (m.tank) { if (moved > mixed + TOL) warnings.push({ section: SECTION, message: `${label}: ${+moved.toFixed(3)} m³ transferred is more than the ${+mixed.toFixed(3)} m³ mixed; the rest comes from the mud already in ${pitName(m.tank) || 'the mix tank'}.` }); }
+    // Without a volume to mix, only water or base fluid typed and not put into a tank is flagged (it would not be
+    // booked anywhere); products not put in a tank are still consumed, and more put in than mixed comes from the mud
+    // already in the tanks.
+    const liquid = water + base;
+    if (treat) { if (!m.tank && liquid > TOL && left > TOL) errors.push({ section: SECTION, message: `${label}: ${+liquid.toFixed(3)} m³ of water and base fluid typed but only ${+moved.toFixed(3)} m³ put into the tanks and the hole; put the other ${+Math.min(left, liquid).toFixed(3)} m³ into tanks.` }); }
+    else if (m.tank) { if (moved > mixed + TOL) warnings.push({ section: SECTION, message: `${label}: ${+moved.toFixed(3)} m³ transferred is more than the ${+mixed.toFixed(3)} m³ mixed; the rest comes from the mud already in ${pitName(m.tank) || 'the mix tank'}.` }); }
     else if (mixed > TOL && !balanced) errors.push({ section: SECTION, message: left > 0 ? `${label}: ${+mixed.toFixed(3)} m³ mixed but only ${+moved.toFixed(3)} m³ put into the tanks and the hole; put the other ${+left.toFixed(3)} m³ into tanks (its products go with it).` : `${label}: ${+moved.toFixed(3)} m³ put into the tanks and the hole is ${+(-left).toFixed(3)} m³ more than the ${+mixed.toFixed(3)} m³ mixed.` });
     return { id: m.id, name: m.name, system: m.system, tank: m.tank, tank_name: pitName(m.tank), target_m3: m.target_m3, water_m3: water, base_m3: base, product_m3: product, weight_m3: weight,
-      product_mass_kg: mass, unknown, mixed_m3: mixed, diff_m3: diff, transferred_m3: moved, left_m3: left, balanced: m.tank ? null : balanced, lines,
+      product_mass_kg: mass, unknown, mixed_m3: mixed, diff_m3: diff, transferred_m3: moved, left_m3: left, balanced: m.tank ? null : treat ? !(liquid > TOL && left > TOL) : balanced, treatment: treat, lines,
       to_hole_m3: m.transfers.filter((t) => t.to === HOLE && t.volume_m3 > 0 && (m.tank || !pits.length || pitName(t.via))).reduce((a, t) => a + t.volume_m3, 0),
       to_tanks_m3: m.transfers.filter((t) => t.to && t.to !== HOLE && t.to !== m.tank && t.volume_m3 > 0 && (!pits.length || pitName(t.to))).reduce((a, t) => a + t.volume_m3, 0),
       // Rows with a volume that is not booked anywhere: no tank (or a tank no longer on the well), or a hole without its pit.

@@ -595,3 +595,6 @@ tr.go-hl > td { background: #fff3c4 !important; }
 .pooh { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin: 10px 0; padding: 10px 12px; border: 1px solid var(--line, #d9dee5); border-radius: 8px; }
 .pooh.out { border-color: var(--warn, #b7791f); background: rgba(183, 121, 31, 0.08); }
 .pooh .btn { white-space: nowrap; }
+
+/* 13.0 mix without a volume to mix: a neutral note. */
+.bal-panel.note { border: 1px solid var(--line, #d9dee5); background: var(--surface-2, #f6f8fa); }

@@ -1835,17 +1835,18 @@ function mixChecks(m, r, fi, tanks) {
   const sum = r.weight_m3 + r.product_m3 + r.water_m3 + r.base_m3;
   add('Volume mixed = weighting material + products + water + base fluid', Math.abs(sum - r.mixed_m3) <= 1e-6 && !r.unknown && r.mixed_m3 > 0,
     `${V(r.weight_m3)} + ${V(r.product_m3)} + ${V(r.water_m3)} + ${V(r.base_m3)} = ${V(sum)}${r.unknown ? `; ${r.unknown} product${r.unknown > 1 ? 's' : ''} not counted (no pack size or density)` : ''}`);
-  add('Volume mixed = volume to mix (within 0.5 %)', mixTgtOk(r),
+  const treat = !(r.target_m3 > 0);
+  if (!treat) add('Volume mixed = volume to mix (within 0.5 %)', mixTgtOk(r),
     r.target_m3 === null || !(r.target_m3 > 0) ? 'enter the volume to mix' : `mixed ${V(r.mixed_m3)}, to mix ${V(r.target_m3)}, difference ${r.diff_m3 < 0 ? '−' : r.diff_m3 > 0 ? '+' : ''}${V(Math.abs(r.diff_m3))}`);
   if (m.tank) {
     add('Volume mixed = transferred + left in the mix tank (mix saved with a mix tank)', r.left_m3 >= -1e-3, `${V(r.transferred_m3)} + ${V(Math.max(0, r.left_m3))}`);
-  } else {
+  } else if (!treat) {
     add('Volume mixed = put into tanks + put into the hole', Math.abs(r.left_m3) <= 1e-3 && r.mixed_m3 > 0,
       `${V(r.to_tanks_m3 || 0)} + ${V(r.to_hole_m3 || 0)} = ${V((r.to_tanks_m3 || 0) + (r.to_hole_m3 || 0))} of ${V(r.mixed_m3)}${r.left_m3 > 1e-3 ? `; ${V(r.left_m3)} still to put into a tank or the hole` : r.left_m3 < -1e-3 ? `; ${V(-r.left_m3)} more than mixed` : ''}`);
   }
   const rows = m.transfers || [];
   const open = rows.map((t, j) => (!t.to ? `row ${j + 1}: no tank` : t.to === 'hole' && !t.via && !m.tank ? `row ${j + 1}: no pit for the hole` : !(Number(t.volume_m3) > 0) && !(t.to === 'hole' && t.auto) ? `row ${j + 1}: no volume` : null)).filter(Boolean);
-  add('Every row has its tank (or the pit of the hole) and its volume', !open.length && rows.length > 0, open.join(', ') || (rows.length ? `${rows.length} row${rows.length > 1 ? 's' : ''}` : 'no row yet'));
+  if (!treat || rows.length) add('Every row has its tank (or the pit of the hole) and its volume', !open.length && rows.length > 0, open.join(', ') || (rows.length ? `${rows.length} row${rows.length > 1 ? 's' : ''}` : 'no row yet'));
   const fp = mixFillPit(tanks, fi);
   const keys = [m.tank, ...rows.map((t) => (t.to === 'hole' ? (t.via === 'active' ? fp && fp.id : t.via) : t.to))].filter(Boolean).map(Number);
   const touched = tanks.filter((x) => keys.includes(x.id));
@@ -1877,6 +1878,14 @@ const mixTgtOk = (r) => r.target_m3 !== null && r.target_m3 !== undefined && r.t
 // mix (a note: the volume to mix is a target).
 function mixBar(m, r) {
   const V = (x) => `${dvx(x)} ${ul('volume')}`;
+  if (!(r.target_m3 > 0)) {
+    const liq = (r.water_m3 || 0) + (r.base_m3 || 0);
+    const short = !m.tank && liq > 1e-3 && r.left_m3 > 1e-3;
+    const parts = [`${V(r.mixed_m3 || 0)} of products${liq > 1e-3 ? ', water and base fluid' : ''}`];
+    if ((r.to_tanks_m3 || 0) > 1e-6) parts.push(`${V(r.to_tanks_m3)} into tanks`);
+    if ((r.to_hole_m3 || 0) > 1e-6) parts.push(`${V(r.to_hole_m3)} into the hole`);
+    return `<div class="bal-panel ${short ? 'bad' : 'note'}" style="margin:0 0 8px;padding:6px 10px"><b>${short ? '⚠ Water or base fluid not put in' : 'No volume to mix'}</b> <span class="small">${parts.join(' · ')} — ${short ? `put the other ${V(Math.min(r.left_m3, liq))} into a tank or the hole` : 'the products are booked as consumption; type a volume to mix to keep this mix and check its balance'}</span></div>`;
+  }
   if (!(r.mixed_m3 > 0)) return '<div class="bal-panel bad" style="margin:0 0 8px;padding:6px 10px"><b>⚠ Nothing mixed yet</b> <span class="small">add products to this mix, water or base fluid.</span></div>';
   const putOk = m.tank ? r.left_m3 >= -1e-3 : Math.abs(r.left_m3) <= 1e-3;
   const tgtOk = mixTgtOk(r);
@@ -1934,7 +1943,9 @@ function mixRefresh(body, iv, c) {
       const bxClose = $('[data-mxbalx]', bx); if (bxClose) bxClose.onclick = () => { iv.balOpen = null; bx.innerHTML = ''; };
     }
     const s = $(`[data-mxtsum="${k}"]`, body);
-    if (s) s.innerHTML = m.tank
+    if (s) s.innerHTML = r.treatment && !m.tank
+      ? `<span class="fl-dist-sum">Put in ${esc(v3(r.transferred_m3))} · no volume to mix</span>`
+      : m.tank
       ? `<span class="fl-dist-sum ${r.transferred_m3 > r.mixed_m3 + 1e-3 ? 'warn' : 'ok'}">Transferred ${esc(v3(r.transferred_m3))} of ${esc(v3(r.mixed_m3))} mixed · left in the mix tank ${esc(v3(Math.max(0, r.left_m3)))}</span>`
       : `<span class="fl-dist-sum ${Math.abs(r.left_m3) <= 1e-3 && !(r.unplaced_m3 > 1e-3) ? 'ok' : 'warn'}">Put in ${esc(v3(r.transferred_m3))} of ${esc(v3(r.mixed_m3))} mixed${r.left_m3 > 1e-3 ? ` · ${esc(v3(r.left_m3))} still to put in` : r.left_m3 < -1e-3 ? ` · ${esc(v3(-r.left_m3))} more than mixed` : ' · all put in'}${r.unplaced_m3 > 1e-3 ? ` · ${esc(v3(r.unplaced_m3))} in rows without a tank` : ''}</span>`;
     // The hole of this mix: the calculated hole volume and what is filled today, or why it is not calculated.
@@ -1960,7 +1971,9 @@ function mixKpis(iv, c) {
   const mixed = sum('mixed_m3'); const tanks = sum('to_tanks_m3'); const hole = sum('to_hole_m3');
   const legacy = (iv.mixes || []).some((m) => m.tank);
   const bad = mx.filter((r) => r.mixed_m3 > 1e-3 && !(r.balanced || (legacy && r.left_m3 >= -1e-3))).length;
-  const left = mixed - tanks - hole;
+  // Without a volume to mix, more or less put in than mixed is not flagged.
+  const kept = mx.filter((r) => !r.treatment);
+  const left = kept.reduce((a, r) => a + (Number(r.mixed_m3) || 0) - (Number(r.to_tanks_m3) || 0) - (Number(r.to_hole_m3) || 0), 0);
   const mixCard = mx.length ? `<div class="kpi ${bad ? 'kpi-bad' : 'kpi-ok'}"><div class="k">Volume mixed</div><div class="v ${bad ? 'bad' : ''}">${V(mixed)} ${u}</div><div class="s">into tanks ${V(tanks)} · into the hole ${V(hole)}${Math.abs(left) > 1e-3 ? ` · <b class="bad">${left > 0 ? `${V(left, 2)} not put in` : `${V(-left, 2)} over`}</b>` : ''}<br><b class="${bad ? 'bad' : 'ok'}">${bad ? `⚠ ${bad} mix${bad > 1 ? 'es' : ''} not balanced` : mixed > 1e-3 ? '✓ volume balanced' : 'nothing mixed yet'}</b></div></div>` : '';
   const hv = fi.hole_m3;
   const holeCard = `<div class="kpi"><div class="k">Hole volume</div><div class="v">${hv === null || hv === undefined ? '–' : `${V(hv)} ${u}`}</div><div class="s">${fi.hole_open_m3 !== null && fi.hole_open_m3 !== undefined ? `opening ${V(fi.hole_open_m3)} · ` : ''}${fi.auto ? `calculated (1.0 to 5.0) · filled today ${V(fi.hole_fill_m3)}${fi.hole_from_mix ? ' (filled from the mix)' : ''}` : `<b class="bad">not calculated: ${esc(fi.hole_reason || 'no well geometry')}</b>`}${hole > 1e-6 ? ` · from mixes ${V(hole)}` : ''}</div></div>`;
