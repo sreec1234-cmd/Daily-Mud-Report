@@ -86,7 +86,6 @@ function evaluate(p, ctx) {
   const bit = p.bit || {};
   calc.tfa_mm2 = BHA.tfaMm2(bit.nozzles);
   if (num(bit.size_mm) !== null && num(oh.hole_size_mm) !== null && Math.abs(bit.size_mm - oh.hole_size_mm) > 0.5) warnings.push({ section: '2.4', message: 'Bit size differs from the open hole size.' });
-  if (num(bit.depth_out_m) !== null && num(bit.depth_in_m) !== null && bit.depth_out_m < bit.depth_in_m) errors.push({ section: '2.4', message: 'Bit depth out is above depth in.' });
   (bit.nozzles || []).forEach((z) => { if (num(z.size_32nd) !== null && (z.size_32nd < 6 || z.size_32nd > 32)) warnings.push({ section: '2.4', message: `Nozzle size ${z.size_32nd}/32" looks wrong.` }); });
 
   // 2.5-2.7 drill string: depths from the bit depth.
@@ -102,7 +101,7 @@ function evaluate(p, ctx) {
     if (bitC && bitC.component_type === 'Bit' && num(bitC.od_mm) !== null && num(bit.size_mm) !== null && Math.abs(bitC.od_mm - bit.size_mm) > 0.5) warnings.push({ section: '2.5', message: 'The BHA bit size differs from the bit information.' });
     for (const x of ctx.bha.check.issues.filter((i) => i.severity === 'error')) errors.push({ section: '2.5', message: `BHA component ${x.index + 1}: ${x.message}` });
   } else warnings.push({ section: '2.5', message: 'No drill string / BHA on this report.' });
-  if (bitDepth !== null && md !== null && bitDepth > md + 0.01) errors.push({ section: '2.5', message: 'Bit depth is below the MD.' });
+  if (bitDepth !== null && md !== null && bitDepth > md + 0.01) errors.push({ section: '2.4', message: 'Bit depth is deeper than the drilled depth (MD of 1.0): correct the bit depth or the MD.' });
 
   // 2.9 time distribution: hours from the times; the day adds up to 24 hours.
   const times = (p.time || []).map((r) => ({ ...r, hours: timeHours(r) }));
@@ -151,7 +150,7 @@ const methods = {
     if (s2.md_m === null || s2.md_m === undefined) s2.md_m = legacyM(report.md);
     if (s2.tvd_m === null || s2.tvd_m === undefined) s2.tvd_m = legacyM(report.tvd);
     if (isBlank(s2.activity)) s2.activity = report.activity;
-    // 8.0 pump pressure: kept with the GENERATE DMR fields (one value for the report).
+    // 9.0 pump pressure: kept with the GENERATE DMR fields (one value for the report).
     const dmrRow = this._get('SELECT pump_pressure_kpa FROM report_dmr WHERE report_id = ?', [reportId]);
     s2.pump_pressure_kpa = dmrRow ? dmrRow.pump_pressure_kpa : null;
     const wellCode = this._scalar('SELECT well_code FROM wells WHERE id = ?', [report.well_id]);
@@ -240,7 +239,7 @@ const methods = {
       const b = p.bit || {};
       const nozzles = (b.nozzles || []).filter((z) => num(z.size_32nd) !== null).map((z) => ({ count: num(z.count) ?? 1, size_32nd: num(z.size_32nd) }));
       this._run(`INSERT INTO report_bit(report_id, bit_no, manufacturer, bit_type, iadc_code, serial_no, size_mm, nozzles_json, tfa_mm2, depth_in_m, depth_out_m, hours, dull_grade)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, [reportId, str(b.bit_no), str(b.manufacturer), str(b.bit_type), str(b.iadc_code), str(b.serial_no), num(b.size_mm), JSON.stringify(nozzles), nozzles.length ? BHA.tfaMm2(nozzles) : null, num(b.depth_in_m), num(b.depth_out_m), num(b.hours), str(b.dull_grade)]);
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, [reportId, str(b.bit_no), str(b.manufacturer), str(b.bit_type), str(b.iadc_code), str(b.serial_no), num(b.size_mm), JSON.stringify(nozzles), nozzles.length ? BHA.tfaMm2(nozzles) : null, num(p.bit_depth_m) ?? num(p.md_m), num(p.md_m), num(b.hours), str(b.dull_grade)]);
       if (Object.prototype.hasOwnProperty.call(p, 'pump_pressure_kpa')) {
         this._run(`INSERT INTO report_dmr(report_id, pump_pressure_kpa, updated_at, updated_by) VALUES (?, ?, datetime('now','localtime'), ?)
           ON CONFLICT(report_id) DO UPDATE SET pump_pressure_kpa = excluded.pump_pressure_kpa`, [reportId, num(p.pump_pressure_kpa), this._user()]);

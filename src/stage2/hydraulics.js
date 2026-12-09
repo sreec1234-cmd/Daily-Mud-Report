@@ -1,7 +1,7 @@
 'use strict';
 // Daily report 16.0 Hydraulics: pressure losses, velocities, ECD / ESD, bit hydraulics and circulation times of a
 // report (src/services/hydraulics.js), from what the other sections hold: the well geometry and drill string
-// (1.0 to 5.0), the bit nozzles (4.0), ROP (8.0), the mud check (10.0), the pumps (11.0), the active pit volume (14.0)
+// (1.0 to 5.0), the bit nozzles (4.0), ROP (9.0), the mud check (10.0), the pumps (11.0), the active pit volume (14.0)
 // and the survey of the well (actual survey, else the planned survey). Entered here: which mud check, the motor and
 // downhole tool pressure losses and the cuttings density. The results are kept with the report when it is saved.
 const { num } = require('../stage1/core');

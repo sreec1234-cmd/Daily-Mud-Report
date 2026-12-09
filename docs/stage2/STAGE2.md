@@ -109,8 +109,8 @@ group also holds Active inventory (∑), a view of 13.0 and 14.0 together.
 | 4.0 Bit | bit no., size, type, make, serial, IADC, nozzles | TFA = Σ n · π/4 · (size/32 in)² |
 | 5.0 BHA | BHA of the report (new, copy, open, import a tally from Excel, PDF or picture, with the import history), bit depth; a draft BHA is edited here: "Add from the database" (choose drill pipe, HWDP, drill collar or downhole tools, then only that group's Drill String Master entries are listed; tools can be narrowed to one type; joints / quantity; on top, under the drill pipe, or at the bottom) and typed lines; saved with the report | total string, BHA length, weight in air |
 | 6.0 BHA visualization | schematic (below) | |
-| 8.0 Drilling parameters | WOB, RPM, ROP min/max, drilling hours, rotating, slack-off and pick-up weights | average ROP = drilled / drilling hours |
-| 9.0 Time distribution | hours (typed directly, no start and end time), activity, NPT; + Add row offers the hours left of the 24 | total must be 24 h; NPT and drilling hours |
+| 9.0 Drilling parameters | WOB, RPM, ROP min/max, drilling hours, rotating, slack-off and pick-up weights | average ROP = drilled / drilling hours |
+| 8.0 Time distribution | hours (typed directly, no start and end time), activity, NPT; + Add row offers the hours left of the 24 | total must be 24 h; NPT and drilling hours |
 | 10.0 Mud properties | fluid type (OBM, SBM, WBM), salt of the brine (CaCl2, NaCl, sodium formate; not asked for WBM, which is NaCl), weighted or non-weighted mud, oil / synthetic SG, LGS and HGS SG (HGS only for weighted mud), rheological model; up to 6 checks; additional properties (name, unit, a value per check) | see below |
 | 11.0 Mud pumps | SPM of each pump only; everything else comes from the well configuration | displacement, flow rate per pump and in total |
 | 14.0 Fluid inventory | receipts, internal transfers, losses, transfers out, adjustments (per pit and the hole), measured volumes | closing volume per pit, circulating and reserve volume, by fluid type, treatment volume from 13.0 |
@@ -415,7 +415,7 @@ decimals of the format, in oilfield units (ft, in, bbl, ppg, psi, lb/100ft², °
   nozzles, mud checks 1 to 3 with the plan of the mud programme interval, solids analysis, product usage (13.0 used
   today and whole mud received at a price), hydraulics (16.0), drilling parameters, pumps (11.0), solids control
   (12.0), cuttings (depth drilled × bit size), engineers (personnel e-mail and phone), the inventory page (13.0 stock,
-  15.0 concentrations, 14.0 pits, 9.0 time breakdown). The inventory page lists only the products with stock at the end
+  15.0 concentrations, 14.0 pits, 8.0 time breakdown). The inventory page lists only the products with stock at the end
   of the day or received, used or returned today, and only the pits that hold fluid or had a movement today (the
   active pits of the DMR page too).
 - **Active volume balance:** the active pits and the hole (tank status at the start for the starting volume, at the end

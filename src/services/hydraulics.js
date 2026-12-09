@@ -18,7 +18,7 @@
 //   PV cP, Q gpm); Cse = 22, 8, 5, 4 for the surface equipment cases 1 to 4 (case 4: 45 ft × 4" standpipe, 55 ft × 3"
 //   hose, 6 ft × 3" swivel, 40 ft × 4" kelly).
 // Total pressure loss = surface equipment + drill string + bit + annulus + motor + downhole tools; it is what the
-//   pumps work against, so it is compared with the pump (standpipe) pressure of 8.0.
+//   pumps work against, so it is compared with the pump (standpipe) pressure of 9.0.
 // Bit: ΔP = ρ Q² / (12031 A²) psi (A = TFA, in²); jet velocity = 0.3208 Q / A ft/s; HHP = ΔP Q / 1714;
 //   HSI = HHP / (π/4 × bit size²).
 // ECD = MW + Σ annular ΔP above the depth / (0.052 × TVD). ESD = MW (no temperature or pressure correction).
@@ -145,7 +145,7 @@
     const total = surf + ds + ann + bitDp + motor + tools;
     const pp = num(i.pump_pressure_kpa);
     const pump = pp !== null && pp > 0 ? { measured_kpa: pp, calc_kpa: total * PSI, diff_kpa: pp - total * PSI, diff_pct: total > 0 ? (pp / PSI - total) / total * 100 : null } : null;
-    if (pump && pump.diff_pct !== null && Math.abs(pump.diff_pct) > 20) warnings.push(`Pump pressure (8.0) is ${Math.abs(pump.diff_pct).toFixed(0)} % ${pump.diff_pct > 0 ? 'more' : 'less'} than the total pressure loss worked out: check the flow rate (11.0), nozzles (4.0), drill string IDs (5.0), the mud check and the surface equipment case.`);
+    if (pump && pump.diff_pct !== null && Math.abs(pump.diff_pct) > 20) warnings.push(`Pump pressure (9.0) is ${Math.abs(pump.diff_pct).toFixed(0)} % ${pump.diff_pct > 0 ? 'more' : 'less'} than the total pressure loss worked out: check the flow rate (11.0), nozzles (4.0), drill string IDs (5.0), the mud check and the surface equipment case.`);
     // ECD and ESD at the shoe and at TD; annular loss down to a depth (no flow below the bit).
     const annTo = (depth) => sections.reduce((acc, s) => {
       if (!s.ann || depth <= s.from_m) return acc;
@@ -165,7 +165,7 @@
     };
     const shoe = num(i.shoe_md_m);
     if (shoe === null) warnings.push('No casing shoe (2.0 Cased hole): ECD at the shoe not worked out.');
-    if (!(rop > 0)) warnings.push('No ROP (8.0 Drilling parameters): + Cut equals the value without cuttings.');
+    if (!(rop > 0)) warnings.push('No ROP (9.0 Drilling parameters): + Cut equals the value without cuttings.');
     // Circulation.
     const spm = num(i.spm);
     const perStk = spm > 0 ? Q / spm : null;

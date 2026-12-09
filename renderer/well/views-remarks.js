@@ -49,7 +49,7 @@ function remarksTab(body, dm, cb) {
       ${rtEditor('comments', dm.comments_html, ro, 'Rig activities, operations for the next 24 hours…', 10)}</div>
     <ul class="hint"><li>Select text, then choose a font, a size, bold / italic / underline / strikethrough, superscript / subscript or a colour. "Clear formatting" makes the selection plain.</li>
       <li>Bullets, numbering, indent (Tab / Shift+Tab) and alignment work on the paragraph the cursor is in. In the Excel DMR a list keeps its "•" / "1." and indents, and the box takes one alignment: the one of its paragraphs when they all have the same.</li>
-      <li>"Fill from report" adds the products added and fluid moved (13.0, 14.0) or the time breakdown (9.0) of this report.</li></ul>`;
+      <li>"Fill from report" adds the products added and fluid moved (13.0, 14.0) or the time breakdown (8.0) of this report.</li></ul>`;
   if (ro) return;
   // The text in a box changed: keep its clean HTML and its plain text.
   const sync = (k) => {

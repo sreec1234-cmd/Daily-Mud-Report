@@ -330,12 +330,12 @@ s1view('s2-bha', async (o = {}) => {
 // 'inv' (Active inventory) is a view of 13.0 and 14.0 together, with nothing of its own to save.
 const S2_TABS = [
   ['2.1', '1.0', 'Well information'], ['2.2', '2.0', 'Cased hole'], ['2.3', '3.0', 'Open hole'], ['wp', '3.1', 'Well profile'], ['2.4', '4.0', 'Bit information'], ['2.5', '5.0', 'BHA'],
-  ['2.7', '6.0', 'BHA visualization'], ['2.8', '8.0', 'Drilling parameters'], ['2.9', '9.0', 'Time distribution'],
+  ['2.7', '6.0', 'BHA visualization'], ['2.9', '8.0', 'Time distribution'], ['2.8', '9.0', 'Drilling parameters'],
   ['2.10', '10.0', 'Mud properties'], ['2.11', '11.0', 'Mud pumps'], ['2.12', '12.0', 'Solids control equipment'],
   ['2.13', '13.0', 'Product inventory'], ['2.14', '14.0', 'Fluid inventory'], ['2.15', '15.0', 'Product concentration'], ['inv', '∑', 'Active inventory'],
   ['2.16', '16.0', 'Hydraulics'], ['ur', '17.0', 'User remarks'], ['sc', '18.0', 'Daily service charges'],
 ];
-const S2_GROUPS = [['Well and hole', ['2.1', '2.2', '2.3', 'wp', '2.4']], ['Drill string and BHA', ['2.5', '2.7']], ['Operations', ['2.8', '2.9']], ['Fluids and circulation', ['2.10', '2.11']], ['Solids control', ['2.12']], ['Inventory', ['2.13', '2.14', '2.15', 'inv']], ['Hydraulics', ['2.16']], ['Remarks and charges', ['ur', 'sc']]];
+const S2_GROUPS = [['Well and hole', ['2.1', '2.2', '2.3', 'wp', '2.4']], ['Drill string and BHA', ['2.5', '2.7']], ['Operations', ['2.9', '2.8']], ['Fluids and circulation', ['2.10', '2.11']], ['Solids control', ['2.12']], ['Inventory', ['2.13', '2.14', '2.15', 'inv']], ['Hydraulics', ['2.16']], ['Remarks and charges', ['ur', 'sc']]];
 const secNo = (k) => (S2_TABS.find((t) => t[0] === k) || [k, k])[1];
 const secName = (k) => { const t = S2_TABS.find((x) => x[0] === k); return t ? `${t[1]} ${t[2]}` : k; };
 // Checks: a click on a check opens its section, scrolls to the line or field and highlights it, says what to do and,
@@ -612,11 +612,13 @@ async function mountReportSections(host, o) {
       body.innerHTML = `${secHead('2.4')}<div class="formrow" id="bt">${fields([
         { k: 'bit_no', label: 'Bit no.' }, { k: 'manufacturer', label: 'Manufacturer' }, { k: 'bit_type', label: 'Type', type: 'select', options: ['PDC', 'Tricone (milled tooth)', 'Tricone (insert)', 'Hybrid', 'Impregnated', 'Core head', 'Other'] },
         { k: 'iadc_code', label: 'IADC code' }, { k: 'serial_no', label: 'Serial no.' }, { k: 'size_mm', label: 'Size', type: 'number', q: 'hole_size' },
-        { k: 'depth_in_m', label: 'Bit depth', type: 'number', q: 'depth' }, { k: 'depth_out_m', label: 'Drilled depth', type: 'number', q: 'depth' },
         { k: 'hours', label: 'Bit hours', type: 'number', q: 'time_hours' }, { k: 'dull_grade', label: 'Dull grade (IADC)' },
-      ], st.bit)}<div id="c24" style="display:contents"></div></div><h3>Nozzles</h3><div id="noz">${drawNoz()}</div>
+      ], st.bit)}<div id="btd" style="display:contents">${fields([{ k: 'bit_depth_m', label: 'Bit depth', type: 'number', q: 'depth', help: 'Type the depth of the bit. Blank = the MD of 1.0 (bit on bottom). The same bit depth is in 5.0 BHA.' }], st.s2)}</div>
+      <div class="field"><label>Drilled depth <span class="u">(${esc(ul('depth'))})</span></label><div class="calc" id="btDrill">${esc(st.s2.md_m === null || st.s2.md_m === undefined ? '–' : dv(st.s2.md_m, 'depth', 1))}</div><div class="hint">Filled in: the MD of 1.0 Well information.</div></div><div id="c24" style="display:contents"></div></div><h3>Nozzles</h3><div id="noz">${drawNoz()}</div>
       <p class="hint">TFA = sum of π/4 × (n/32 in)² over every nozzle.</p>`;
       bind($('#bt'), st.bit);
+      bind($('#btd'), st.s2);
+      { const bd = $('[data-k="bit_depth_m"]', body); if (bd) bd.placeholder = st.s2.md_m === null || st.s2.md_m === undefined ? '' : `MD ${dv(st.s2.md_m, 'depth', 1)}`; }
       const bindNoz = () => {
         $$('[data-zk]', body).forEach((el) => { el.onchange = () => { st.bit.nozzles[Number(el.closest('tr').dataset.z)][el.dataset.zk] = el.value === '' ? null : Number(el.value); changed(); }; });
         $$('[data-zrm]', body).forEach((b) => { b.onclick = () => { if (!askDelete('this nozzle line')) return; st.bit.nozzles.splice(Number(b.dataset.zrm), 1); $('#noz').innerHTML = drawNoz(); bindNoz(); changed(); }; });

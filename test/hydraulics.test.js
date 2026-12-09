@@ -37,7 +37,7 @@ test('power law, velocities, pressure losses and bit as worked by hand', () => {
   // Pump pressure against the total: within 20 % no warning, more is flagged.
   const tot = r.losses.total_kpa;
   const ok = H.calculate({ ...base, pump_pressure_kpa: tot * 1.1 }); near(ok.pump.diff_pct, 10, 1e-6); assert.ok(!ok.warnings.some((w) => /Pump pressure/.test(w)));
-  const lo = H.calculate({ ...base, pump_pressure_kpa: tot * 1.5 }); assert.ok(lo.warnings.some((w) => /Pump pressure \(8\.0\) is 50 % more/.test(w)));
+  const lo = H.calculate({ ...base, pump_pressure_kpa: tot * 1.5 }); assert.ok(lo.warnings.some((w) => /Pump pressure \(9\.0\) is 50 % more/.test(w)));
   assert.equal(r.pump, null);
   // ECD at TD (vertical: TVD = MD) = 10 + 145.247 / (0.052 × 10000); at the 5,000 ft shoe, half the annular loss.
   near(r.td.ecd_kgm3 / PPG, 10 + 145.2474 * 1.5 / (0.052 * 10000), 1e-5); near(r.shoe.ecd_kgm3 / PPG, 10 + 145.2474 * 1.5 / 2 / (0.052 * 5000), 1e-5);
@@ -111,7 +111,7 @@ test('16.0 of a daily report: geometry, BHA, bit, mud check, pumps; saved with t
   assert.equal(again.saved, true); assert.equal(again.settings.check_no, 1); assert.equal(again.settings.motor_kpa, 2000);
   assert.ok(JSON.parse(db._scalar('SELECT results_json FROM report_hydraulics WHERE report_id = ?', [r1])).losses.total_kpa > 2000);
   assert.throws(() => db.saveReportHydraulics(r1, { motor_kpa: -1 }), /cannot be negative/);
-  // Surface equipment case kept with the report; pump pressure typed in 8.0 is the DMR value and is compared in 16.0.
+  // Surface equipment case kept with the report; pump pressure typed in 9.0 is the DMR value and is compared in 16.0.
   const sc = db.saveReportHydraulics(r1, { check_no: 1, motor_kpa: 2000, surface_case: 2 });
   assert.equal(db.hydraulicsReport(r1).settings.surface_case, 2); assert.equal(sc.result.losses.surface_case, 2);
   near(sc.result.losses.surface_kpa / PSI, 0.00001 * 8 * (1200 / PPG) * (24 / (1200 / PPG)) ** 0.14 * (flow / GAL) ** 1.86, 1e-6);

@@ -246,8 +246,13 @@ test('report Stage 2: casing, open hole, bit, time and parameters saved, calcula
   assert.match(msgs, /does not fit inside/);
   assert.match(msgs, /WOB: minimum is more than maximum/);
   assert.throws(() => db.saveReportS2(r2, { ...payload, tvd_m: 1900 }, { strict: true }), /TVD is greater than MD/);
-  const saved = db.saveReportS2(r2, payload, { strict: true });
+  // 4.0: a bit deeper than the MD is an error; the bit record keeps the bit depth (in) and the drilled depth (MD).
+  assert.match(db.validateReportS2(r2, { ...payload, bit_depth_m: 1810 }).errors.map((e) => e.message).join(), /Bit depth is deeper than the drilled depth/);
+  const saved = db.saveReportS2(r2, { ...payload, bit_depth_m: 1790 }, { strict: true });
   assert.equal(saved.saved, true);
+  const bt = db._all('SELECT depth_in_m, depth_out_m FROM report_bit WHERE report_id = ?', [r2])[0];
+  near(bt.depth_in_m, 1790); near(bt.depth_out_m, 1800);
+  db.saveReportS2(r2, payload, { strict: true });
   const back = db.getReportS2(r2);
   assert.equal(back.casing.length, 2); assert.equal(back.time.length, 3); near(back.bit.tfa_mm2, v.calc.tfa_mm2, 1e-9);
   near(back.s2.drilling_hours, 22.5); assert.ok(back.s2.validated_at);
