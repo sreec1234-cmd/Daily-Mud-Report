@@ -118,10 +118,14 @@ function cleanLines(v) {
   let a = v;
   if (typeof a === 'string') { try { a = JSON.parse(a); } catch (e) { a = []; } }
   if (!Array.isArray(a)) return [];
-  return a.map((l) => ({ description: str(l && l.description), qty: num(l && l.qty), rate: num(l && l.rate) }))
+  return a.map((l) => { const sid = num(l && l.section_id); return { description: str(l && l.description), section_id: sid !== null && sid > 0 ? sid : null, qty: num(l && l.qty), rate: num(l && l.rate) }; })
     .filter((l) => l.description || l.qty !== null || l.rate !== null);
 }
 const lineCost = (l) => (l.qty !== null && l.rate !== null ? l.qty * l.rate : null);
+// The same service on every report: the description, ignoring case and spaces.
+const lineKey = (d) => String(d || '').trim().replace(/\s+/g, ' ').toLowerCase();
+// The hole section a line is charged to: the one picked, else the section of its report.
+const lineSection = (l, report) => l.section_id ?? (report && report.section_id ? Number(report.section_id) : null);
 
 const methods = {
   // Reports of the well up to and including this one, in order.
@@ -157,12 +161,38 @@ const methods = {
       treatment: saved ? saved.treatment : null, comments: saved ? saved.comments : null,
       treatment_html: saved ? saved.treatment_html || null : null, comments_html: saved ? saved.comments_html || null : null,
       pump_pressure_kpa: saved ? saved.pump_pressure_kpa : null, bhct_c: saved ? saved.bhct_c : null,
-      engineering: saved ? saved.engineering : prev ? prev.engineering.map((l) => ({ ...l })) : [],
-      services: saved ? saved.services : prev ? prev.services.map((l) => ({ ...l, qty: null })) : [],
+      // Lines carried from the previous report are charged to the section of this report.
+      engineering: saved ? saved.engineering : prev ? prev.engineering.map((l) => ({ ...l, section_id: report.section_id || l.section_id })) : [],
+      services: saved ? saved.services : prev ? prev.services.map((l) => ({ ...l, qty: null, section_id: report.section_id || l.section_id })) : [],
+      // 18.0: the hole sections of the well to charge a line to, and the days / quantity of each service on the
+      // earlier reports (cumulative = these + this report).
+      sections: this._all('SELECT id, hole_size, casing_size FROM sections WHERE well_id = ? ORDER BY sort, id', [report.well_id]).map((s) => ({ id: s.id, label: s.hole_size })),
+      section_id: report.section_id || null,
+      prior: this._dmrPrior(report),
       suggest: this._dmrSuggest(report),
       currency: this._recapCurrency(report.well_id),
       updated_at: saved ? saved.updated_at : null, updated_by: saved ? saved.updated_by : null,
     };
+  },
+
+  // Days (engineering) and quantities (services) of each service on the reports of the well before this one, in
+  // total and by the hole section charged: { engineering: { key: { qty, by: { sectionId: qty } } }, services: ... }.
+  _dmrPrior(report) {
+    const out = { engineering: {}, services: {} };
+    const rows = this._all(`SELECT d.engineering_json, d.services_json, r.section_id FROM report_dmr d JOIN reports r ON r.id = d.report_id
+      WHERE r.well_id = ? AND r.id <> ? AND (r.report_date < ? OR (r.report_date = ? AND r.report_no < ?))`, [report.well_id, report.id, report.report_date, report.report_date, report.report_no]);
+    for (const r of rows) {
+      for (const k of ['engineering', 'services']) {
+        for (const l of cleanLines(r[`${k}_json`])) {
+          const key = lineKey(l.description); if (!key || l.qty === null) continue;
+          const e = out[k][key] || (out[k][key] = { qty: 0, by: {} });
+          e.qty += l.qty;
+          const s = lineSection(l, r); const sk = s === null ? 'none' : String(s);
+          e.by[sk] = (e.by[sk] || 0) + l.qty;
+        }
+      }
+    }
+    return out;
   },
 
   // Starting text for the comments (the time breakdown) and the treatment (products added and fluid moved).
@@ -221,6 +251,8 @@ const methods = {
       if ((l.qty !== null && l.qty < 0) || (l.rate !== null && l.rate < 0)) throw new Error('Quantities and rates cannot be negative.');
       if (!l.description) throw new Error('Every engineering and services line needs a description.');
     }
+    const secIds = new Set(this._all('SELECT id FROM sections WHERE well_id = ?', [report.well_id]).map((s) => s.id));
+    for (const l of [...eng, ...svc]) if (l.section_id !== null && !secIds.has(l.section_id)) throw new Error(`"${l.description}": the section picked is not a section of this well.`);
     if (eng.length > 5) throw new Error('At most 5 engineering lines (the format has 5 rows).');
     if (svc.length > 9) throw new Error('At most 9 services lines (the format has 9 rows).');
     return this._tx(() => {
@@ -641,9 +673,11 @@ const methods = {
     const lines = (rid, k) => { const r = rid === reportId ? null : dmrRows.get(rid); return rid === reportId ? dmr[k] : r ? cleanLines(r[`${k}_json`]) : []; };
     const costOf = (ls) => sum(ls.map(lineCost));
     const dayEng = costOf(dmr.engineering); const daySvc = costOf(dmr.services);
-    const secEng = sum(secReports.map((r) => costOf(lines(r.id, 'engineering'))));
+    const mySec = report.section_id ? Number(report.section_id) : null;
+    const secCost = (k) => sum(wellReports.map((r) => costOf(lines(r.id, k).filter((l) => lineSection(l, r) === mySec))));
+    const secEng = secCost('engineering');
     const cumEng = sum(wellReports.map((r) => costOf(lines(r.id, 'engineering'))));
-    const secSvc = sum(secReports.map((r) => costOf(lines(r.id, 'services'))));
+    const secSvc = secCost('services');
     const cumSvc = sum(wellReports.map((r) => costOf(lines(r.id, 'services'))));
     void secSvc;
     const costs = [cur, fc(dayProd), fc(secProd), fc(dayEng), fc(secEng), fc(cumProd), fc(cumEng), fc(dayProd + dayEng + daySvc), fc(cumProd + cumEng + cumSvc)];
@@ -689,7 +723,7 @@ const methods = {
     for (const [n, k] of VA) { I[`G${n}`] = b(vol[k]); I[`J${n}`] = b(ci[k]); I[`M${n}`] = b(cw[k]); }
     for (const [n, k] of [[67, 'to_reserve'], [68, 'returned'], [71, 'surface'], [72, 'subsurface'], [73, 'losses']]) { I[`X${n}`] = b(vol[k]); I[`AA${n}`] = b(ci[k]); I[`AD${n}`] = b(cw[k]); }
     // Services and engineering lines with the quantity to date.
-    const cumQty = (k, desc) => sum(wellReports.flatMap((r) => lines(r.id, k).filter((l) => l.description === desc).map((l) => l.qty)));
+    const cumQty = (k, desc) => sum(wellReports.flatMap((r) => lines(r.id, k).filter((l) => lineKey(l.description) === lineKey(desc)).map((l) => l.qty)));
     dmr.services.slice(0, 9).forEach((l, i) => { const n = 76 + i; Object.assign(I, { [`A${n}`]: l.description, [`G${n}`]: f(l.qty, 2), [`I${n}`]: f(cumQty('services', l.description), 2), [`K${n}`]: fc(lineCost(l)) }); });
     dmr.engineering.slice(0, 5).forEach((l, i) => { const n = 87 + i; Object.assign(I, { [`A${n}`]: l.description, [`G${n}`]: f(l.qty, 2), [`I${n}`]: f(cumQty('engineering', l.description), 2), [`K${n}`]: fc(lineCost(l)) }); });
     // Pits.

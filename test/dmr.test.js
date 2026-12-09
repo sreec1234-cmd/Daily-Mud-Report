@@ -19,7 +19,10 @@ test('OBM report: header, volume balance, mud checks, products and costs', async
   // Carried to the next report: project ID and the engineering line.
   const g = db.getDmr(r2);
   assert.equal(g.format, 'OBM'); assert.equal(g.carried, true); assert.equal(g.project_id, 'PRJ-9');
-  assert.deepEqual(g.engineering, [{ description: 'Mud Supervisor-1', qty: 1, rate: 300 }]);
+  assert.deepEqual(g.engineering, [{ description: 'Mud Supervisor-1', section_id: g.section_id, qty: 1, rate: 300 }]);
+  // 18.0: earlier days of the service (cumulative = these + today) and the sections of the well to charge.
+  assert.equal(g.prior.engineering['mud supervisor-1'].qty, 1);
+  assert.ok(g.sections.some((x) => x.id === g.section_id));
   db.saveDmr(r2, { ...g, pump_pressure_kpa: 3200 * PSI, bhct_c: 80, treatment: 'Added barite.', comments: 'Drilled ahead.',
     engineering: [{ description: 'Mud Supervisor-1', qty: 1, rate: 300 }, { description: 'Mud Engineer-2', qty: 1, rate: 200 }],
     services: [{ description: 'SCE package', qty: 1, rate: 150 }] });
@@ -222,4 +225,22 @@ test('the inventory page lists the products used first, then the rest of the wel
   assert.equal(g.project_id, 'P-7'); assert.equal(g.pump_pressure_kpa, 1000);
   assert.equal(g.treatment, 'Treated with barite.'); assert.equal(g.comments, 'Drilled to 1800 m.');
   assert.equal(g.engineering.length, 1); assert.equal(g.services.length, 1);
+});
+
+test('18.0: cumulative days by service, the section each line is charged to, and the interval cost of the DMR', async () => {
+  const { db, wellId, r1, r2, sec } = await buildDmrWell({ fluid: 'OBM' });
+  const sec2 = db._run('INSERT INTO sections(well_id, hole_size, sort) VALUES (?,?,?)', [wellId, '6" hole', 9]);
+  db.saveDmr(r1, { engineering: [{ description: 'Mud Supervisor-1', qty: 1, rate: 300 }, { description: 'Mud Engineer-2', qty: 0.5, rate: 200, section_id: sec2 }] });
+  const g = db.getDmr(r2);
+  assert.deepEqual(g.prior.engineering['mud supervisor-1'], { qty: 1, by: { [sec]: 1 } }, 'blank section = section of the report');
+  assert.deepEqual(g.prior.engineering['mud engineer-2'], { qty: 0.5, by: { [sec2]: 0.5 } });
+  assert.equal(g.engineering[1].section_id, sec, 'carried lines are charged to the section of this report');
+  // Same description with other spacing and case is the same service.
+  db.saveDmr(r2, { engineering: [{ description: ' mud  supervisor-1 ', qty: 1, rate: 300, section_id: sec }, { description: 'Mud Engineer-2', qty: 1, rate: 200, section_id: sec2 }] });
+  const { D, I } = open(db.generateDmr(r2).bytes);
+  assert.equal(D('P110'), '500.00', 'today');
+  assert.equal(D('P111'), '600.00', 'interval: only the lines charged to the section of the report');
+  assert.equal(D('P113'), '900.00', 'well to date');
+  assert.equal(I('I87'), '2.00'); assert.equal(I('I88'), '1.50');
+  assert.throws(() => db.saveDmr(r2, { engineering: [{ description: 'X', qty: 1, rate: 1, section_id: 99999 }] }), /not a section of this well/);
 });

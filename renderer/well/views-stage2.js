@@ -434,7 +434,7 @@ async function mountReportSections(host, o) {
   // 17.0 User remarks and 18.0 Daily service charges (saved with saveDmr, used by GENERATE DMR).
   const rtHtml = (h, t) => h || RichText.toHtml(RichText.fromText(t || ''));
   const dm = { treatment: dm0.treatment || '', comments: dm0.comments || '', treatment_html: rtHtml(dm0.treatment_html, dm0.treatment), comments_html: rtHtml(dm0.comments_html, dm0.comments), engineering: dm0.engineering.map((l) => ({ ...l })), services: dm0.services.map((l) => ({ ...l })),
-    suggest: dm0.suggest, currency: dm0.currency, carried: dm0.carried, sub: 'engineering', dirty: false };
+    suggest: dm0.suggest, currency: dm0.currency, carried: dm0.carried, sections: dm0.sections || [], section_id: dm0.section_id || null, prior: dm0.prior || { engineering: {}, services: {} }, sub: 'engineering', dirty: false };
   const dmLines = (k) => dm[k].filter((l) => String(l.description || '').trim() || (l.qty !== null && l.qty !== undefined) || (l.rate !== null && l.rate !== undefined));
   const dmCheck = () => {
     const errors = [];

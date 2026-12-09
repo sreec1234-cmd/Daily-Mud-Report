@@ -123,33 +123,54 @@ function chargesTab(body, dm, cb) {
   const cost = (l) => (l.qty !== null && l.qty !== undefined && l.qty !== '' && l.rate !== null && l.rate !== undefined && l.rate !== '' ? Number(l.qty) * Number(l.rate) : null);
   const total = (k) => dm[k].reduce((s, l) => s + (cost(l) || 0), 0);
   const label = { engineering: 'Daily mud engineer service', services: 'Daily services' };
+  const qn = kind === 'engineering' ? 'Days' : 'Qty';
+  const secs = dm.sections || [];
+  const secName = (id) => { const s = secs.find((x) => Number(x.id) === Number(id)); return s ? s.label : 'no section'; };
+  // Cumulative: this report and the earlier reports of the well, for the same description; and in the section picked.
+  const key = (d) => String(d || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const prior = (l) => ((dm.prior || {})[kind] || {})[key(l.description)] || { qty: 0, by: {} };
+  const fq = (v) => (Math.abs(v % 1) > 1e-9 ? v.toFixed(2) : String(v));
+  const cumHtml = (l) => {
+    if (!key(l.description)) return '';
+    const p = prior(l); const q = Number(l.qty) || 0;
+    const sid = l.section_id ?? dm.section_id; const sk = sid === null || sid === undefined ? 'none' : String(sid);
+    const inSec = (p.by[sk] || 0) + q; const all = p.qty + q;
+    return `<b>${esc(fq(all))}</b>${secs.length > 1 && Math.abs(inSec - all) > 1e-9 ? `<div class="small muted">${esc(fq(inSec))} in ${esc(secName(sid))}</div>` : ''}`;
+  };
+  const secSel = (l, i) => `<select data-i="${i}" data-f="section_id" ${ro ? 'disabled' : ''}>${secs.length ? '' : '<option value="">No sections in Well Master</option>'}${(l.section_id === null || l.section_id === undefined) && !dm.section_id && secs.length ? '<option value="">Pick the section</option>' : ''}${secs.map((s) => `<option value="${esc(s.id)}" ${Number(l.section_id ?? dm.section_id) === Number(s.id) ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}</select>`;
   body.innerHTML = `${secHead('sc', `<span class="muted sec-sub">Today: ${esc(money(total('engineering') + total('services')))} ${esc(cur)}</span>`)}
     ${dm.carried ? '<div class="notice">The lines are carried from the previous report (services without the quantity): check them and save.</div>' : ''}
     <div class="seg" id="scSub">${['engineering', 'services'].map((k) => `<button data-ssub="${k}" class="${k === kind ? 'on' : ''}">${esc(label[k])} <span class="cnt">${dm[k].length}</span></button>`).join('')}</div>
-    <div class="checks"><table class="edit compact" id="scT"><thead><tr><th>Description</th><th class="num">${kind === 'engineering' ? 'Days' : 'Qty'}</th><th class="num">Rate${cur ? ` (${esc(cur)})` : ''}</th><th class="num">Cost${cur ? ` (${esc(cur)})` : ''}</th>${ro ? '' : '<th></th>'}</tr></thead><tbody>
+    <div class="checks"><table class="edit compact" id="scT"><thead><tr><th>Description</th><th>Section charged</th><th class="num">${qn}</th><th class="num" title="This report and the earlier reports of the well (same description)">Cumulative ${qn.toLowerCase()}</th><th class="num">Rate${cur ? ` (${esc(cur)})` : ''}</th><th class="num">Cost${cur ? ` (${esc(cur)})` : ''}</th>${ro ? '' : '<th></th>'}</tr></thead><tbody>
       ${ls.map((l, i) => `<tr>
-        <td><input data-i="${i}" data-f="description" value="${esc(l.description || '')}" placeholder="${kind === 'engineering' ? 'e.g. Mud Supervisor-1' : 'e.g. Solids control package'}" ${ro ? 'readonly' : ''}></td>
+        <td><input data-i="${i}" data-f="description" style="min-width:200px;text-align:left" value="${esc(l.description || '')}" placeholder="${kind === 'engineering' ? 'e.g. Mud Supervisor-1' : 'e.g. Solids control package'}" ${ro ? 'readonly' : ''}></td>
+        <td>${secSel(l, i)}</td>
         <td><input data-i="${i}" data-f="qty" type="number" step="any" min="0" value="${esc(l.qty ?? '')}" ${ro ? 'readonly' : ''}></td>
+        <td class="num calc" data-cum="${i}">${cumHtml(l)}</td>
         <td><input data-i="${i}" data-f="rate" type="number" step="any" min="0" value="${esc(l.rate ?? '')}" ${ro ? 'readonly' : ''}></td>
         <td class="num calc" data-cost="${i}">${money(cost(l))}</td>
         ${ro ? '' : `<td><button class="btn sm danger" data-del="${i}" title="Remove">✕</button></td>`}</tr>`).join('')}
-      ${ls.length ? '' : `<tr><td colspan="5" class="empty">No ${esc(label[kind].toLowerCase())} lines on this report.</td></tr>`}</tbody>
-      <tfoot><tr><td colspan="3"><b>Total</b></td><td class="num" id="scTot">${money(total(kind))}</td>${ro ? '' : '<td></td>'}</tr></tfoot></table></div>
+      ${ls.length ? '' : `<tr><td colspan="7" class="empty">No ${esc(label[kind].toLowerCase())} lines on this report.</td></tr>`}</tbody>
+      <tfoot><tr><td colspan="5"><b>Total</b></td><td class="num" id="scTot">${money(total(kind))}</td>${ro ? '' : '<td></td>'}</tr></tfoot></table></div>
     ${ro ? '' : `<div class="toolbar" style="margin-top:8px"><button class="btn sm primary" id="scAdd" ${ls.length >= DMR_MAX[kind] ? 'disabled' : ''}>+ Add line</button><span class="muted">The DMR has ${DMR_MAX[kind]} rows.</span></div>`}
-    <ul class="hint"><li>Cost = ${kind === 'engineering' ? 'days' : 'quantity'} × rate. The lines go into the charges of GENERATE DMR, with the quantity to date on its inventory page.</li></ul>`;
-  $$('#scT input[data-i]', body).forEach((inp) => {
-    inp.oninput = () => {
+    <ul class="hint"><li>Cost = ${kind === 'engineering' ? 'days' : 'quantity'} × rate. The lines go into the charges of GENERATE DMR, with the quantity to date on its inventory page.</li>
+      <li>Section charged: the hole section the ${kind === 'engineering' ? 'days are' : 'service is'} charged to (sections of Well Master); it starts as the section of this report. The interval cost of the DMR adds the lines charged to the section of the report.</li>
+      <li>Cumulative ${qn.toLowerCase()}: this report and the earlier reports of the well with the same description; under it, the ${qn.toLowerCase()} in the section charged when that is less.</li></ul>`;
+  $$('#scT [data-i]', body).forEach((inp) => {
+    inp[inp.tagName === 'SELECT' ? 'onchange' : 'oninput'] = () => {
       const l = ls[Number(inp.dataset.i)];
       const f = inp.dataset.f;
       l[f] = f === 'description' ? inp.value : inp.value === '' ? null : Number(inp.value);
       const c = $(`[data-cost="${inp.dataset.i}"]`, body);
       if (c) c.textContent = money(cost(l));
+      const cu = $(`[data-cum="${inp.dataset.i}"]`, body);
+      if (cu) cu.innerHTML = cumHtml(l);
       $('#scTot', body).textContent = money(total(kind));
       $('.sec-sub', body).textContent = `Today: ${money(total('engineering') + total('services'))} ${cur}`;
       cb.changed();
     };
   });
   $$('[data-del]', body).forEach((b) => { b.onclick = () => { ls.splice(Number(b.dataset.del), 1); cb.changed(); chargesTab(body, dm, cb); }; });
-  if ($('#scAdd', body)) $('#scAdd', body).onclick = () => { ls.push({ description: '', qty: null, rate: null }); cb.changed(); chargesTab(body, dm, cb); };
+  if ($('#scAdd', body)) $('#scAdd', body).onclick = () => { ls.push({ description: '', section_id: dm.section_id || null, qty: null, rate: null }); cb.changed(); chargesTab(body, dm, cb); };
   $$('[data-ssub]', body).forEach((b) => { b.onclick = () => { dm.sub = b.dataset.ssub; chargesTab(body, dm, cb); }; });
 }
