@@ -554,3 +554,4 @@ select.cem-sel.yes { border-color: var(--ok); color: var(--ok); font-weight: 600
 .fl-dist-sum .ok { color: var(--ok); }
 .xfer-box .fill-tanks .qty { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .xfer-box .fill-tanks input[data-lqv] { width: 90px; }
+.xfer-prev .warn { color: var(--warn); font-weight: 600; }

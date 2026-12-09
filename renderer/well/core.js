@@ -24,7 +24,10 @@ const fixedNum = (x, d) => { const s = Number(x).toLocaleString('en-US', { minim
 const fmtCost = (v, def = 2) => (blank(v) || Number.isNaN(Number(v)) ? '' : fixedNum(v, decOf('cost') ?? def));
 // A volume with the well's volume decimals (always that many); other quantities as their unit.
 const dv = (v, q, d) => (blank(v) ? '' : q === 'volume' && decOf('volume') !== null ? fixedNum(Units.fromCanonical(v, q, uu(q)), decOf('volume')) : q ? Units.format(v, q, uu(q), d) : Number(v).toLocaleString('en-US', { maximumFractionDigits: d ?? 2 }));
-const dn = (v, q) => (blank(v) ? '' : q ? r6(Units.fromCanonical(v, q, uu(q))) : v);
+// Values in input boxes: 8 significant digits (no long tails from unit conversion), at most 6 decimals.
+const sig8 = (x) => (Number.isFinite(Number(x)) ? Number(Number(x).toPrecision(8)) : x);
+// Volumes: 3 decimals at most (the value kept is exact until the box is changed).
+const dn = (v, q) => (blank(v) ? '' : q === 'volume' ? Math.round(Units.fromCanonical(v, q, uu(q)) * 1000) / 1000 : q ? r6(sig8(Units.fromCanonical(v, q, uu(q)))) : v);
 const cv = (v, q) => (blank(v) ? null : q ? Units.toCanonical(Number(v), q, uu(q)) : Number(v));
 const uh = (label, q) => (q ? `${esc(label)} <span class="u">(${esc(ul(q))})</span>` : esc(label));
 const pct = (v, d = 0) => (blank(v) ? '' : `${(Number(v) * 100).toFixed(d)} %`);

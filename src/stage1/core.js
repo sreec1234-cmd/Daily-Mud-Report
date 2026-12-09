@@ -97,6 +97,10 @@ function migrateV26(mdb) {
 function migrateV27(mdb) {
   mdb.db.exec(require('../stage2/dmr').V27_SQL);
 }
+// 16.0 Hydraulics: the surface equipment case (pressure loss of standpipe, hose, swivel and kelly / top drive).
+function migrateV31(mdb) {
+  mdb.db.exec(require('../stage2/hydraulics').V31_SQL);
+}
 // The second fluid of 10.0 Mud properties.
 function migrateV30(mdb) {
   mdb.db.exec(require('../stage2/reportfluids').V30_SQL);
@@ -479,4 +483,4 @@ const CORE_PERMS = {
   listUsers: 'admin', listRoles: 'read', saveUser: 'admin', changeOwnPassword: 'read', auditLog: 'read',
 };
 
-module.exports = { revisioned, migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, migrateV7, migrateV8, migrateV9, migrateV10, migrateV11, migrateV12, migrateV13, migrateV14, migrateV15, migrateV16, migrateV17, migrateV18, migrateV19, migrateV20, migrateV21, migrateV22, migrateV23, migrateV24, migrateV25, migrateV26, migrateV27, migrateV28, migrateV29, migrateV30, coreMethods, CORE_PERMS, hashPassword, isBlank, num, str, nowIso, MODULES, ROLE_RANK, PERM_RANK };
+module.exports = { revisioned, migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, migrateV7, migrateV8, migrateV9, migrateV10, migrateV11, migrateV12, migrateV13, migrateV14, migrateV15, migrateV16, migrateV17, migrateV18, migrateV19, migrateV20, migrateV21, migrateV22, migrateV23, migrateV24, migrateV25, migrateV26, migrateV27, migrateV28, migrateV29, migrateV30, migrateV31, coreMethods, CORE_PERMS, hashPassword, isBlank, num, str, nowIso, MODULES, ROLE_RANK, PERM_RANK };

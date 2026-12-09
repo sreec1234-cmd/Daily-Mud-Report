@@ -19,6 +19,7 @@ CREATE TABLE report_hydraulics (
   updated_by    TEXT
 );
 `;
+const V31_SQL = 'ALTER TABLE report_hydraulics ADD COLUMN surface_case INTEGER;';
 // Units of the new quantities in the built-in SI profile (the oilfield profile is the default of every quantity).
 const SI_UNITS_V16 = [['velocity', 'm/min'], ['jet_velocity', 'm/s'], ['power', 'kW'], ['power_density', 'kW/cm2']];
 const SECTION = '2.16';
@@ -47,7 +48,9 @@ const methods = {
       survey = plan ? plan.rows.filter((r) => num(r.tvd_calc_m) !== null).map((r) => ({ md_m: r.md_m, tvd_m: r.tvd_calc_m })) : [];
       if (survey.length) surveySource = 'planned survey';
     }
-    return { hole, checks, pumps, tfa, rop, bit_size_mm: num(g.bit_size_mm), shoe_md_m: shoes.length ? Math.max(...shoes) : null, active, survey, surveySource };
+    let pumpP = live.pump_pressure_kpa !== undefined ? num(live.pump_pressure_kpa) : null;
+    if (live.pump_pressure_kpa === undefined) { const r = this._get('SELECT pump_pressure_kpa FROM report_dmr WHERE report_id = ?', [report.id]); pumpP = r ? num(r.pump_pressure_kpa) : null; }
+    return { pump_pressure_kpa: pumpP, hole, checks, pumps, tfa, rop, bit_size_mm: num(g.bit_size_mm), shoe_md_m: shoes.length ? Math.max(...shoes) : null, active, survey, surveySource };
   },
 
   // A mud check with a mud weight and the 600 / 300 rpm readings: the one chosen, else the last one of the report.
@@ -60,7 +63,7 @@ const methods = {
 
   _hydSaved(reportId) {
     const r = this._get('SELECT * FROM report_hydraulics WHERE report_id = ?', [reportId]);
-    return { check_no: r ? r.check_no : null, motor_kpa: r ? r.motor_kpa : null, tools_kpa: r ? r.tools_kpa : null, cuttings_kgm3: r ? r.cuttings_kgm3 : null, saved: !!r, updated_at: r ? r.updated_at : null, updated_by: r ? r.updated_by : null };
+    return { check_no: r ? r.check_no : null, surface_case: r ? r.surface_case : null, motor_kpa: r ? r.motor_kpa : null, tools_kpa: r ? r.tools_kpa : null, cuttings_kgm3: r ? r.cuttings_kgm3 : null, saved: !!r, updated_at: r ? r.updated_at : null, updated_by: r ? r.updated_by : null };
   },
 
   _hydCalc(report, data, live) {
@@ -69,7 +72,7 @@ const methods = {
     const res = H.calculate({
       hole: inp.hole, mud: pick.check ? { mw_kgm3: pick.check.mw, r600: pick.check.r600, r300: pick.check.r300, r100: pick.check.r100, r3: pick.check.r3 } : {},
       flow_m3min: inp.pumps.flow_m3min, spm: inp.pumps.total_spm, tfa_mm2: inp.tfa, bit_size_mm: inp.bit_size_mm, rop_mh: inp.rop,
-      cuttings_kgm3: num(data.cuttings_kgm3) || DEFAULT_CUTTINGS, motor_kpa: data.motor_kpa, tools_kpa: data.tools_kpa, shoe_md_m: inp.shoe_md_m,
+      cuttings_kgm3: num(data.cuttings_kgm3) || DEFAULT_CUTTINGS, motor_kpa: data.motor_kpa, tools_kpa: data.tools_kpa, surface_case: data.surface_case, pump_pressure_kpa: inp.pump_pressure_kpa, shoe_md_m: inp.shoe_md_m,
       survey: inp.survey, pits_m3: inp.active,
     });
     if (res.ok && inp.surveySource) res.warnings = res.warnings.filter((w) => !/^No survey/.test(w));
@@ -104,10 +107,10 @@ const methods = {
     if (d.cuttings_kgm3 !== null && (d.cuttings_kgm3 < 1000 || d.cuttings_kgm3 > 6000)) throw new Error('16.0 Hydraulics: the cuttings density should be between SG 1.0 and 6.0.');
     const res = this._hydCalc(report, d, live);
     return this._tx(() => {
-      this._run(`INSERT INTO report_hydraulics(report_id, check_no, motor_kpa, tools_kpa, cuttings_kgm3, results_json, updated_at, updated_by) VALUES (?,?,?,?,?,?, datetime('now','localtime'), ?)
-        ON CONFLICT(report_id) DO UPDATE SET check_no = excluded.check_no, motor_kpa = excluded.motor_kpa, tools_kpa = excluded.tools_kpa, cuttings_kgm3 = excluded.cuttings_kgm3,
+      this._run(`INSERT INTO report_hydraulics(report_id, check_no, motor_kpa, tools_kpa, cuttings_kgm3, surface_case, results_json, updated_at, updated_by) VALUES (?,?,?,?,?,?,?, datetime('now','localtime'), ?)
+        ON CONFLICT(report_id) DO UPDATE SET check_no = excluded.check_no, motor_kpa = excluded.motor_kpa, tools_kpa = excluded.tools_kpa, cuttings_kgm3 = excluded.cuttings_kgm3, surface_case = excluded.surface_case,
           results_json = excluded.results_json, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-      [reportId, d.check_no, d.motor_kpa, d.tools_kpa, d.cuttings_kgm3, res.ok ? JSON.stringify({ losses: res.losses, bit: res.bit, shoe: res.shoe, td: res.td, circulation: res.circulation, sections: res.sections, check_no: res.check_no }) : null, this._user()]);
+      [reportId, d.check_no, d.motor_kpa, d.tools_kpa, d.cuttings_kgm3, d.surface_case, res.ok ? JSON.stringify({ pump: res.pump, losses: res.losses, bit: res.bit, shoe: res.shoe, td: res.td, circulation: res.circulation, sections: res.sections, check_no: res.check_no }) : null, this._user()]);
       this._audit({ well_id: report.well_id, module: 'dmr', action: 'save-hydraulics', entity: 'reports', entity_id: reportId,
         details: { ok: res.ok, total_kpa: res.ok ? +res.losses.total_kpa.toFixed(1) : null, ecd_td_kgm3: res.ok && res.td ? +res.td.ecd_kgm3.toFixed(2) : null } });
       return { saved: true, result: res, errors: (res.errors || []).map((m) => ({ section: SECTION, message: m })), warnings: [] };
@@ -117,8 +120,9 @@ const methods = {
 
 function clean(d) {
   const x = d || {};
-  return { check_no: num(x.check_no) || null, motor_kpa: num(x.motor_kpa), tools_kpa: num(x.tools_kpa), cuttings_kgm3: num(x.cuttings_kgm3) };
+  const sc = num(x.surface_case);
+  return { check_no: num(x.check_no) || null, surface_case: sc !== null && sc >= 0 && sc <= 4 ? Math.round(sc) : null, motor_kpa: num(x.motor_kpa), tools_kpa: num(x.tools_kpa), cuttings_kgm3: num(x.cuttings_kgm3) };
 }
 
 const perms = { hydraulicsReport: 'read', validateReportHydraulics: 'read', saveReportHydraulics: 'edit' };
-module.exports = { methods, perms, V16_SQL, SI_UNITS_V16, SECTION };
+module.exports = { methods, perms, V31_SQL, V16_SQL, SI_UNITS_V16, SECTION };

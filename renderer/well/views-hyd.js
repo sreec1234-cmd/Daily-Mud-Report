@@ -16,6 +16,7 @@ function hydTab(body, d, hy, ctx) {
   const head = `${secHead('2.16', `<span class="muted sec-sub">report #${esc(d.report_no)}${r.ok ? ` · ${esc(r.string_name || '')}` : ''}</span>`)}
     <div class="toolbar hyd-inputs" style="gap:12px;align-items:flex-end;flex-wrap:wrap">
       <div class="field"><label>Mud check (10.0)</label><select data-hy="check_no" ${ro ? 'disabled' : ''}>${checkOpts || '<option value="">No mud check</option>'}</select></div>
+      <div class="field"><label title="Standpipe, rotary hose, swivel and kelly / top drive">Surface equipment</label><select data-hy="surface_case" ${ro ? 'disabled' : ''}>${[[4, 'Case 4: 4" standpipe, 3" hose, top drive / 4" kelly'], [3, 'Case 3: 4" standpipe, 3" hose, 3¼" kelly'], [2, 'Case 2: 3½" standpipe, 2½" hose, 3½" kelly'], [1, 'Case 1: 3" standpipe, 2" hose, 2¼" kelly'], [0, 'Not counted']].map(([v, l]) => `<option value="${v}" ${(hy.surface_case ?? 4) === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
       <div class="field"><label>Motor pressure loss</label>${inp('motor_kpa', 'pressure', '0')}</div>
       <div class="field"><label>Downhole tools pressure loss</label>${inp('tools_kpa', 'pressure', '0')}</div>
       <div class="field"><label>Cuttings density</label>${inp('cuttings_kgm3', 'density', dv(d.cuttings_default_kgm3, 'density', 2))}</div>
@@ -49,11 +50,13 @@ function hydTab(body, d, hy, ctx) {
       <div><h3>Pressure losses</h3>
         <table class="data compact hyd-sheet" id="hyLoss"><tbody>
           <tr class="hl"><th>${uh('Total P. Loss', 'pressure')}</th><td class="num"><b>${esc(q(L.total_kpa, 'pressure', 0))}</b></td><td class="num"></td></tr>
+          <tr><th>${uh('Surface equip. loss', 'pressure')} / %</th><td class="num">${esc(q(L.surface_kpa, 'pressure', 0))}</td><td class="num">${esc(pct(P.surface))}</td></tr>
           <tr><th>${uh('Bit Loss', 'pressure')} / %</th><td class="num">${esc(q(L.bit_kpa, 'pressure', 0))}</td><td class="num">${esc(pct(P.bit))}</td></tr>
           <tr><th>${uh('DS Loss', 'pressure')} / %</th><td class="num">${esc(q(L.ds_kpa, 'pressure', 0))}</td><td class="num">${esc(pct(P.ds))}</td></tr>
           <tr><th>${uh('Ann. Loss', 'pressure')} / %</th><td class="num">${esc(q(L.ann_kpa, 'pressure', 0))}</td><td class="num">${esc(pct(P.ann))}</td></tr>
           <tr><th>${uh('DH Tools P. Loss', 'pressure')} / %</th><td class="num">${esc(q(L.tools_kpa, 'pressure', 0))}</td><td class="num">${esc(pct(P.tools))}</td></tr>
           <tr><th>${uh('Motor P. Loss', 'pressure')} / %</th><td class="num">${esc(q(L.motor_kpa, 'pressure', 0))}</td><td class="num">${esc(pct(P.motor))}</td></tr>
+          <tr class="hl"><th>${uh('Pump pressure (8.0)', 'pressure')}</th><td class="num"><b>${r.pump ? esc(q(r.pump.measured_kpa, 'pressure', 0)) : '–'}</b></td><td class="num ${r.pump && r.pump.diff_pct !== null && Math.abs(r.pump.diff_pct) > 20 ? 'out' : ''}">${r.pump && r.pump.diff_pct !== null ? `${r.pump.diff_pct > 0 ? '+' : ''}${r.pump.diff_pct.toFixed(1)} % vs total` : '<span class="muted small">enter it in 8.0</span>'}</td></tr>
         </tbody></table>
         <h3>Circulation</h3>
         <table class="data compact hyd-sheet" id="hyCirc"><thead><tr><th></th><th class="num">Strokes</th><th class="num">Minutes</th><th class="num">${uh('Volume', 'volume')}</th></tr></thead><tbody>
@@ -84,9 +87,9 @@ function hydTab(body, d, hy, ctx) {
 
 function hydHints() {
   return `<ul class="hint" style="line-height:1.6">
-    <li>From the report: hole and drill string (1.0 to 5.0, BHA of the report), nozzles and bit size (4.0), ROP (8.0), mud weight and Fann readings of the chosen check (10.0), flow rate and SPM of the running pumps (11.0), active pit volume (14.0), TVD from the actual survey (else the planned survey). Entered here: the motor and downhole tool pressure losses and the cuttings density (default SG 2.6).</li>
-    <li>API RP 13D power law: pipe n = 3.32 log(θ600/θ300), K = 5.11 θ600/1022ⁿ; annulus n = 0.657 log(θ100/θ3), K = 5.11 θ100/170.2ⁿ. Velocity = 24.51 Q / D² ft/min; Reynolds number = 928 D V ρ / μ; friction factor 16/Re (laminar), a/Re^b (turbulent) or between; ΔP = f V² ρ L / (25.81 D). Critical velocity: where the Reynolds number reaches 3470 − 1370 n. Full-gauge parts (bit, stabilisers) are left out; washout (3.0) widens the open hole.</li>
-    <li>Bit: ΔP = ρ Q² / (12031 TFA²) psi, jet velocity = 0.3208 Q / TFA ft/s, HHP = ΔP Q / 1714, HSI = HHP / bit area. Total = bit + drill string + annulus + downhole tools + motor (surface equipment not included).</li>
+    <li>From the report: hole and drill string (1.0 to 5.0, BHA of the report), nozzles and bit size (4.0), ROP (8.0), mud weight and Fann readings of the chosen check (10.0), flow rate and SPM of the running pumps (11.0), active pit volume (14.0), TVD from the actual survey (else the planned survey). Pump pressure from 8.0. Entered here: the surface equipment case (default case 4), the motor and downhole tool pressure losses and the cuttings density (default SG 2.6).</li>
+    <li>API RP 13D power law: pipe n = 3.32 log(θ600/θ300), K = 5.11 θ600/1022ⁿ; annulus n = 0.657 log(θ100/θ3), K = 5.11 θ100/170.2ⁿ. Velocity = 24.51 Q / D² ft/min; Reynolds number = 928 D V ρ / μ; friction factor 16/Re in the pipe and 24/Re in the annulus (laminar), a/Re^b (turbulent) or between; ΔP = f V² ρ L / (25.81 D). Critical velocity: where the Reynolds number reaches 3470 − 1370 n. Full-gauge parts (bit, stabilisers) are left out; washout (3.0) widens the open hole.</li>
+    <li>Bit: ΔP = ρ Q² / (12031 TFA²) psi, jet velocity = 0.3208 Q / TFA ft/s, HHP = ΔP Q / 1714, HSI = HHP / bit area. Surface equipment: ΔP = 0.00001 Cse ρ (PV/ρ)^0.14 Q^1.86 psi, Cse = 22, 8, 5, 4 for cases 1 to 4. Total = surface equipment + drill string + bit + annulus + downhole tools + motor: what the pumps work against, compared with the pump pressure of 8.0 (a difference over 20 % is flagged).</li>
     <li>ECD = MW + annular pressure loss above the depth / (0.052 × TVD), at the deepest casing shoe and at TD. ESD = MW (no downhole temperature or pressure correction). + Cut: cuttings in the annulus at ROP × bit area ÷ (that + flow rate), at the cuttings density.</li>
     <li>Strokes = volume ÷ (flow rate ÷ SPM), minutes = volume ÷ flow rate: surface to bit = drill string capacity, bottoms up = annular volume, pits = active pit volume. The results are kept with the report when it is saved.</li>
   </ul>`;
@@ -97,14 +100,14 @@ function hydBind(body, hy, ctx) {
   $$('[data-hy]', body).forEach((el) => {
     el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => {
       const k = el.dataset.hy;
-      hy[k] = k === 'check_no' ? (el.value ? Number(el.value) : null) : cv(el.value, k === 'cuttings_kgm3' ? 'density' : 'pressure');
+      hy[k] = k === 'check_no' || k === 'surface_case' ? (el.value !== '' ? Number(el.value) : null) : cv(el.value, k === 'cuttings_kgm3' ? 'density' : 'pressure');
       clearTimeout(t);
       // Worked out again after a pause in typing; the cursor stays in the field.
       t = setTimeout(async () => {
         await ctx.changed();
         const again = $(`[data-hy="${k}"]`, body);
         if (again && el.tagName !== 'SELECT') { again.focus(); const n = again.value.length; try { again.setSelectionRange(n, n); } catch (e) { /* number inputs */ } }
-      }, k === 'check_no' ? 0 : 500);
+      }, el.tagName === 'SELECT' ? 0 : 500);
     });
   });
 }

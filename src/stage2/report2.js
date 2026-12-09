@@ -123,6 +123,7 @@ function evaluate(p, ctx) {
     if (num(p[a]) !== null && num(p[b]) !== null && p[a] > p[b]) errors.push({ section: '2.8', message: `${label}: minimum is more than maximum.` });
     if ((num(p[a]) !== null && p[a] < 0) || (num(p[b]) !== null && p[b] < 0)) errors.push({ section: '2.8', message: `${label} cannot be negative.` });
   }
+  if (num(p.pump_pressure_kpa) !== null && p.pump_pressure_kpa < 0) errors.push({ section: '2.8', message: 'Pump pressure cannot be negative.' });
   if (num(p.pu_weight_kn) !== null && num(p.rot_weight_kn) !== null && p.pu_weight_kn < p.rot_weight_kn) warnings.push({ section: '2.8', message: 'Pick-up weight is less than the rotating weight.' });
   if (num(p.so_weight_kn) !== null && num(p.rot_weight_kn) !== null && p.so_weight_kn > p.rot_weight_kn) warnings.push({ section: '2.8', message: 'Slack-off weight is more than the rotating weight.' });
   return { errors, warnings, calc };
@@ -150,6 +151,9 @@ const methods = {
     if (s2.md_m === null || s2.md_m === undefined) s2.md_m = legacyM(report.md);
     if (s2.tvd_m === null || s2.tvd_m === undefined) s2.tvd_m = legacyM(report.tvd);
     if (isBlank(s2.activity)) s2.activity = report.activity;
+    // 8.0 pump pressure: kept with the GENERATE DMR fields (one value for the report).
+    const dmrRow = this._get('SELECT pump_pressure_kpa FROM report_dmr WHERE report_id = ?', [reportId]);
+    s2.pump_pressure_kpa = dmrRow ? dmrRow.pump_pressure_kpa : null;
     const wellCode = this._scalar('SELECT well_code FROM wells WHERE id = ?', [report.well_id]);
     if (isBlank(s2.dmr_no)) s2.dmr_no = `DMR-${wellCode || report.well_id}-${String(report.report_no).padStart(3, '0')}`;
     const casing = from ? this._all('SELECT * FROM report_casing WHERE report_id = ? ORDER BY seq', [from]).map(({ id, report_id, ...c }) => ({ ...c, cemented: !!c.cemented })) : [];
@@ -237,6 +241,10 @@ const methods = {
       const nozzles = (b.nozzles || []).filter((z) => num(z.size_32nd) !== null).map((z) => ({ count: num(z.count) ?? 1, size_32nd: num(z.size_32nd) }));
       this._run(`INSERT INTO report_bit(report_id, bit_no, manufacturer, bit_type, iadc_code, serial_no, size_mm, nozzles_json, tfa_mm2, depth_in_m, depth_out_m, hours, dull_grade)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, [reportId, str(b.bit_no), str(b.manufacturer), str(b.bit_type), str(b.iadc_code), str(b.serial_no), num(b.size_mm), JSON.stringify(nozzles), nozzles.length ? BHA.tfaMm2(nozzles) : null, num(b.depth_in_m), num(b.depth_out_m), num(b.hours), str(b.dull_grade)]);
+      if (Object.prototype.hasOwnProperty.call(p, 'pump_pressure_kpa')) {
+        this._run(`INSERT INTO report_dmr(report_id, pump_pressure_kpa, updated_at, updated_by) VALUES (?, ?, datetime('now','localtime'), ?)
+          ON CONFLICT(report_id) DO UPDATE SET pump_pressure_kpa = excluded.pump_pressure_kpa`, [reportId, num(p.pump_pressure_kpa), this._user()]);
+      }
       this._run('DELETE FROM report_time WHERE report_id = ?', [reportId]);
       (p.time || []).forEach((r, i) => this._run('INSERT INTO report_time(report_id, seq, from_time, to_time, hours, category, description, npt) VALUES (?,?,?,?,?,?,?,?)',
         [reportId, i + 1, str(r.from_time), str(r.to_time), timeHours(r), str(r.category), str(r.description), r.npt ? 1 : 0]));

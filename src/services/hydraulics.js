@@ -10,10 +10,15 @@
 //   effective viscosity  μ = 100 K (96 V/D)^(n−1) ((3n+1)/4n)ⁿ (pipe),  100 K (144 V/(D2−D1))^(n−1) ((2n+1)/3n)ⁿ (annulus),
 //     V in ft/s
 //   Reynolds number  Re = 928 D V ρ / μ (D = pipe ID or D2 − D1; V ft/s; ρ ppg)
-//   friction factor  laminar Re < 3470 − 1370n: f = 16/Re; turbulent Re > 4270 − 1370n: f = a/Re^b,
-//     a = (log n + 3.93)/50, b = (1.75 − log n)/7; transitional: f = 16/Rel + (Re − Rel)/800 × (a/Ret^b − 16/Rel)
+//   friction factor  laminar Re < 3470 − 1370n: f = 16/Re (pipe), 24/Re (annulus); turbulent Re > 4270 − 1370n:
+//     f = a/Re^b, a = (log n + 3.93)/50, b = (1.75 − log n)/7; transitional: f = fl(Rel) + (Re − Rel)/800 × (a/Ret^b − fl(Rel))
 //   pressure loss  ΔP = f V² ρ / (25.81 D) × L  psi (V ft/s, L ft)
 //   critical velocity: the velocity at Re = 3470 − 1370n (end of laminar flow)
+// Surface equipment (standpipe, hose, swivel, kelly / top drive): ΔP = 0.00001 Cse ρ (PV/ρ)^0.14 Q^1.86 psi (ρ ppg,
+//   PV cP, Q gpm); Cse = 22, 8, 5, 4 for the surface equipment cases 1 to 4 (case 4: 45 ft × 4" standpipe, 55 ft × 3"
+//   hose, 6 ft × 3" swivel, 40 ft × 4" kelly).
+// Total pressure loss = surface equipment + drill string + bit + annulus + motor + downhole tools; it is what the
+//   pumps work against, so it is compared with the pump (standpipe) pressure of 8.0.
 // Bit: ΔP = ρ Q² / (12031 A²) psi (A = TFA, in²); jet velocity = 0.3208 Q / A ft/s; HHP = ΔP Q / 1714;
 //   HSI = HHP / (π/4 × bit size²).
 // ECD = MW + Σ annular ΔP above the depth / (0.052 × TVD). ESD = MW (no temperature or pressure correction).
@@ -42,13 +47,17 @@
   }
 
   const fTurb = (n, re) => ((log10(n) + 3.93) / 50) / re ** ((1.75 - log10(n)) / 7);
-  function friction(n, re) {
+  // lam: 16 in a pipe, 24 in an annulus (API RP 13D).
+  function friction(n, re, lam = 16) {
     const rl = 3470 - 1370 * n; const rt = 4270 - 1370 * n;
     if (re <= 0) return { f: 0, regime: 'none' };
-    if (re < rl) return { f: 16 / re, regime: 'laminar' };
+    if (re < rl) return { f: lam / re, regime: 'laminar' };
     if (re > rt) return { f: fTurb(n, re), regime: 'turbulent' };
-    return { f: 16 / rl + (re - rl) / 800 * (fTurb(n, rt) - 16 / rl), regime: 'transitional' };
+    return { f: lam / rl + (re - rl) / 800 * (fTurb(n, rt) - lam / rl), regime: 'transitional' };
   }
+  // Surface equipment cases (Cse).
+  const SURFACE_CASES = { 1: 22, 2: 8, 3: 5, 4: 4 };
+  const surfaceLoss = (kase, rho, pv, qGpm) => { const c = SURFACE_CASES[kase]; if (!c || !(qGpm > 0) || !(rho > 0)) return 0; return 0.00001 * c * rho * (Math.max(pv, 0.1) / rho) ** 0.14 * qGpm ** 1.86; };
 
   // One flow path. d: hydraulic diameter (in); geo: 'pipe' | 'ann'; v: ft/min; rho: ppg; L: ft.
   function flow(n, K, d, geo, vMin, rho, L) {
@@ -57,7 +66,7 @@
     const shear = geo === 'pipe' ? 96 : 144;
     const mu = (vv) => 100 * K * (shear * vv / d) ** (n - 1) * G;
     const re = v > 0 ? 928 * d * v * rho / mu(v) : 0;
-    const fr = friction(n, re);
+    const fr = friction(n, re, geo === 'pipe' ? 16 : 24);
     const dp = fr.f * v * v * rho / (25.81 * d) * L;
     // Re ∝ V^(2−n): the velocity where Re reaches the end of laminar flow.
     const rc = 3470 - 1370 * n;
@@ -131,7 +140,12 @@
     } else warnings.push('No nozzles (4.0 Bit information): bit pressure loss, jet velocity and HHP not worked out.');
     const motor = (num(i.motor_kpa) || 0) / PSI; const tools = (num(i.tools_kpa) || 0) / PSI;
     const bitDp = bitRes ? bitRes.dp_psi : 0;
-    const total = ds + ann + bitDp + motor + tools;
+    const kase = i.surface_case === undefined || i.surface_case === null ? 4 : Number(i.surface_case);
+    const surf = surfaceLoss(kase, rho, pl.pv, qGpm);
+    const total = surf + ds + ann + bitDp + motor + tools;
+    const pp = num(i.pump_pressure_kpa);
+    const pump = pp !== null && pp > 0 ? { measured_kpa: pp, calc_kpa: total * PSI, diff_kpa: pp - total * PSI, diff_pct: total > 0 ? (pp / PSI - total) / total * 100 : null } : null;
+    if (pump && pump.diff_pct !== null && Math.abs(pump.diff_pct) > 20) warnings.push(`Pump pressure (8.0) is ${Math.abs(pump.diff_pct).toFixed(0)} % ${pump.diff_pct > 0 ? 'more' : 'less'} than the total pressure loss worked out: check the flow rate (11.0), nozzles (4.0), drill string IDs (5.0), the mud check and the surface equipment case.`);
     // ECD and ESD at the shoe and at TD; annular loss down to a depth (no flow below the bit).
     const annTo = (depth) => sections.reduce((acc, s) => {
       if (!s.ann || depth <= s.from_m) return acc;
@@ -161,7 +175,7 @@
     return {
       ok: true, errors, warnings,
       rheology: { ...pl, pv_cp: pl.pv, yp_pa: pl.yp * 0.4788026 },
-      flow_m3min: Q, spm, mw_kgm3: mw, cuttings_fraction: ca, mw_cut_kgm3: mwCut,
+      pump, flow_m3min: Q, spm, mw_kgm3: mw, cuttings_fraction: ca, mw_cut_kgm3: mwCut,
       sections: sections.map((s) => ({
         from_m: s.from_m, to_m: s.to_m, length_m: s.length_m, kind: s.kind, hole_mm: s.hole_mm, washout: s.washout, od_mm: s.od_mm, id_mm: s.id_mm, pipe: s.pipe,
         ann_vel_mmin: s.ann ? s.ann.v_ftmin * FT : null, crit_vel_mmin: s.ann ? s.ann.vc_ftmin * FT : null, ann_regime: s.ann ? s.ann.regime : null, ann_re: s.ann ? s.ann.re : null,
@@ -169,8 +183,8 @@
         ds_loss_kpa: s.pipe_flow ? s.pipe_flow.dp_psi * PSI : null, ann_loss_kpa: s.ann ? s.ann.dp_psi * PSI : null,
       })),
       losses: {
-        total_kpa: total * PSI, ds_kpa: ds * PSI, ann_kpa: ann * PSI, bit_kpa: bitRes ? bitDp * PSI : null, motor_kpa: motor * PSI, tools_kpa: tools * PSI,
-        pct: total > 0 ? { ds: ds / total * 100, ann: ann / total * 100, bit: bitDp / total * 100, motor: motor / total * 100, tools: tools / total * 100 } : null,
+        total_kpa: total * PSI, surface_kpa: surf * PSI, surface_case: kase, ds_kpa: ds * PSI, ann_kpa: ann * PSI, bit_kpa: bitRes ? bitDp * PSI : null, motor_kpa: motor * PSI, tools_kpa: tools * PSI,
+        pct: total > 0 ? { surface: surf / total * 100, ds: ds / total * 100, ann: ann / total * 100, bit: bitDp / total * 100, motor: motor / total * 100, tools: tools / total * 100 } : null,
       },
       bit: bitRes ? { dp_kpa: bitRes.dp_psi * PSI, jet_ms: bitRes.jet_fts * FT, hhp_kw: bitRes.hhp * HP, hsi: bitRes.hsi, hsi_kwcm2: bitRes.hsi === null ? null : bitRes.hsi * HP / 6.4516 } : null,
       shoe: shoe !== null && shoe > 0 ? at(Math.min(shoe, md)) : null, td: at(md),
@@ -178,5 +192,5 @@
     };
   }
 
-  return { calculate, powerLaw, friction, flow, tvdAt };
+  return { calculate, powerLaw, friction, flow, tvdAt, surfaceLoss, SURFACE_CASES };
 }));

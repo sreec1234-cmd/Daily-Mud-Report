@@ -662,10 +662,11 @@ async function mountReportSections(host, o) {
         { k: 'wob_min_kn', label: 'WOB min', type: 'number', q: 'force' }, { k: 'wob_max_kn', label: 'WOB max', type: 'number', q: 'force' },
         { k: 'rpm_min', label: 'RPM min', type: 'number', q: 'rotary_speed' }, { k: 'rpm_max', label: 'RPM max', type: 'number', q: 'rotary_speed' },
         { k: 'rop_min_mh', label: 'ROP min', type: 'number', q: 'rop' }, { k: 'rop_max_mh', label: 'ROP max', type: 'number', q: 'rop' },
+        { k: 'pump_pressure_kpa', label: 'Pump pressure (standpipe)', type: 'number', q: 'pressure' },
         { k: 'rot_weight_kn', label: 'Rotating weight', type: 'number', q: 'force' }, { k: 'so_weight_kn', label: 'Slack-off weight', type: 'number', q: 'force' },
         { k: 'pu_weight_kn', label: 'Pick-up weight', type: 'number', q: 'force' }, { k: 'drilling_hours', label: 'Drilling hours (if no time distribution)', type: 'number', q: 'time_hours' },
       ], st.s2)}<div id="c28" style="display:contents"></div></div>
-      <p class="hint">Average ROP = depth drilled since the previous report ÷ drilling hours (Drilling and Sliding rows of the time distribution).</p>`;
+      <p class="hint">Average ROP = depth drilled since the previous report ÷ drilling hours (Drilling and Sliding rows of the time distribution). Pump pressure: the standpipe pressure while drilling; 16.0 Hydraulics compares it with the total pressure loss worked out, and the DMR shows it.</p>`;
       bind($('#dp'), st.s2);
       renderCalc = () => { $('#c28').innerHTML = `${calcBox('Depth drilled', esc(fmtQ(check.calc.drilled_m, 'depth', 1)))}${calcBox('Drilling hours', esc(fmtQ(check.calc.drilling_hours || st.s2.drilling_hours, 'time_hours', 2)))}${calcBox('Average ROP', esc(fmtQ(check.calc.avg_rop_mh, 'rop', 1)))}`; };
     },
@@ -914,8 +915,9 @@ async function mountReportSections(host, o) {
     geometry: { ...geoPayload(), tfa_mm2: check.calc ? check.calc.tfa_mm2 : null, rop_mh: check.calc ? check.calc.avg_rop_mh : null },
     mudChecks: md.checks, pumps: pumpCheck && pumpCheck.totals ? { flow_m3min: pumpCheck.totals.flow_m3min, total_spm: pumpCheck.totals.total_spm } : {},
     active_m3: flCheck && flCheck.totals ? flCheck.totals.active_m3 : null,
+    pump_pressure_kpa: st.s2.pump_pressure_kpa ?? null,
   });
-  const hydData = async () => { if (!hy) hy = { ...(await call('hydraulicsReport', o.id)).settings }; return { check_no: hy.check_no, motor_kpa: hy.motor_kpa, tools_kpa: hy.tools_kpa, cuttings_kgm3: hy.cuttings_kgm3 }; };
+  const hydData = async () => { if (!hy) hy = { ...(await call('hydraulicsReport', o.id)).settings }; return { check_no: hy.check_no, surface_case: hy.surface_case, motor_kpa: hy.motor_kpa, tools_kpa: hy.tools_kpa, cuttings_kgm3: hy.cuttings_kgm3 }; };
   tabs['2.16'] = async () => {
     renderCalc = () => {};
     if (!$('#hyT', body) && !$('#hyReason', body)) body.innerHTML = '<div class="empty">Working out the hydraulics…</div>';
@@ -2109,7 +2111,8 @@ function fluidsTab(body, fl, cb) {
       if (bad.length) { toast(bad.join(' '), true); return; }
       const a = L.find((l) => l.key === q.from);
       fl.tx.push({ tx_type: 'transfer', sub_type: null, from_loc: q.from, to_loc: q.to, volume_m3: q.vol, fluid_id: null, fluid_label: a.fluid_type || null, unit_price: null, section_id: null, reference: null, remarks: null, entered_at: nowStamp() });
-      toast(`Transfer added: ${dv(q.vol, 'volume', 2)} ${ul('volume')} from ${a.name} to ${(L.find((l) => l.key === q.to) || {}).name}. Save the report to keep it.`);
+      const w = xferWarn(L, q);
+      toast(`Transfer added: ${dv(q.vol, 'volume', 2)} ${ul('volume')} from ${a.name} to ${(L.find((l) => l.key === q.to) || {}).name}.${w ? ` ${w}` : ''} Save the report to keep it.`, !!w);
       fl.xfer = { from: q.from, to: q.to, vol: null };
       cb.changed(true);
     };
@@ -2409,8 +2412,14 @@ const xferProblems = (locs, q) => {
   if (a && b && a.key === b.key) out.push('From and to are the same tank.');
   if (!(v > 0)) out.push('Enter the volume to transfer.');
   if (a && v > 0 && v > (Number(a.closing_m3) || 0) + 1e-6) out.push(`${a.name} holds only ${dv(Math.max(0, a.closing_m3), 'volume', 2)} ${ul('volume')}.`);
-  if (b && v > 0 && b.capacity_m3 > 0 && (Number(b.closing_m3) || 0) + v > b.capacity_m3 + 1e-6) out.push(`${b.name} would hold ${dv(b.closing_m3 + v, 'volume', 2)} of its ${dv(b.capacity_m3, 'volume', 2)} ${ul('volume')} capacity.`);
   return out;
+};
+// The receiving tank short of room: allowed (the mud taken from it for the hole, or moved on, may make room before the
+// end of the day), but the closing must be within its capacity when the report is validated.
+const xferWarn = (locs, q) => {
+  const b = locs.find((l) => l.key === q.to); const v = Number(q.vol);
+  if (b && v > 0 && b.capacity_m3 > 0 && (Number(b.closing_m3) || 0) + v > b.capacity_m3 + 1e-6) return `${b.name} would hold ${dv(b.closing_m3 + v, 'volume', 1)} of its ${dv(b.capacity_m3, 'volume', 1)} ${ul('volume')}: take mud out of it (hole fill or another transfer) so it closes within its capacity.`;
+  return null;
 };
 const xferPreview = (locs, q) => {
   const a = locs.find((l) => l.key === q.from); const b = locs.find((l) => l.key === q.to); const v = Number(q.vol) || 0;
@@ -2420,7 +2429,7 @@ const xferPreview = (locs, q) => {
   return `${a && b && a.key !== b.key ? `<span class="xdir-big">${xferDir(locs, a.key, b.key)}</span>` : ''}
     ${a ? `<span>${esc(a.name)}: <b>${f(a.closing_m3)}</b> → <b>${f(a.closing_m3 - v)}</b> ${esc(u)}</span>` : ''}
     ${b ? `<span>${esc(b.name)}: <b>${f(b.closing_m3)}</b> → <b>${f(b.closing_m3 + v)}</b>${b.capacity_m3 > 0 ? ` of ${f(b.capacity_m3)}` : ''} ${esc(u)}</span>` : ''}
-    ${bad.length ? `<span class="bad">⚠ ${esc(bad.join(' '))}</span>` : v > 0 && a && b && a.key !== b.key ? '<span class="ok">✓ ready to add</span>' : ''}`;
+    ${bad.length ? `<span class="bad">⚠ ${esc(bad.join(' '))}</span>` : v > 0 && a && b && a.key !== b.key ? `${xferWarn(locs, q) ? `<span class="warn">⚠ ${esc(xferWarn(locs, q))}</span>` : ''}<span class="ok">✓ ready to add${a && Math.abs((Number(a.closing_m3) || 0) - v) < 1e-6 ? ` · ${esc(a.name)} will be empty` : ''}</span>` : ''}`;
 };
 function xferBox(fl, pits) {
   const q = fl.xfer || (fl.xfer = { from: null, to: null, vol: null });
@@ -2431,7 +2440,7 @@ function xferBox(fl, pits) {
     <div class="xfer-row"><label>From<select id="xfFrom"><option value="">Tank…</option>${grp(q.from)}</select></label><span class="xfer-arrow">→</span>
       <label>To<select id="xfTo"><option value="">Tank…</option>${grp(q.to)}</select></label>
       <label>Volume<span class="qty"><input id="xfVol" type="number" step="any" min="0" value="${q.vol === null || q.vol === undefined ? '' : esc(dn(q.vol, 'volume'))}" placeholder="0"><span class="u">${esc(u)}</span></span></label>
-      <button class="btn sm" type="button" id="xfAll" title="The whole closing volume of the tank it comes from">All of it</button><button class="btn primary" type="button" id="xfAdd">⇄ Add transfer</button></div>
+      <button class="btn sm" type="button" id="xfAll" title="Empty the tank: its whole volume (closing of today)">All of it (empty the tank)</button><button class="btn primary" type="button" id="xfAdd">⇄ Add transfer</button></div>
     <div class="xfer-prev" id="xfPrev"></div><div class="xfer-sum small" id="xfSum"></div></div>`;
 }
 

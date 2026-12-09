@@ -7,6 +7,8 @@ const H = require('../src/services/hydraulics');
 const { MudDatabase } = require('../src/db');
 
 const IN = 25.4; const FT = 0.3048; const GAL = 0.003785411784; const PPG = 119.826427; const PSI = 6.894757293; const BBL = 0.158987294928;
+// Surface equipment, case 4 (the default): 0.00001 × 4 × 10 ppg × (PV 20 / 10)^0.14 × 400^1.86 psi.
+const SURF4 = 0.00001 * 4 * 10 * (20 / 10) ** 0.14 * 400 ** 1.86;
 const near = (a, b, tol) => assert.ok(a !== null && Math.abs(a - b) <= tol, `${a} is not within ${tol} of ${b}`);
 
 // 10,000 ft of 5" drill pipe (ID 4.276") in 8.5" hole; 10 ppg, 600/300/100/3 = 50/30/20/4; 400 gpm; 3 × 12/32".
@@ -24,13 +26,21 @@ test('power law, velocities, pressure losses and bit as worked by hand', () => {
   const s = r.sections[0];
   near(s.ds_vel_mmin / FT, 536.201, 1e-3); assert.equal(s.ds_regime, 'turbulent');
   near(s.ann_vel_mmin / FT, 207.492, 1e-3); assert.equal(s.ann_regime, 'laminar');
-  near(s.ds_loss_kpa / PSI, 479.478, 1e-2); near(s.ann_loss_kpa / PSI, 145.247, 1e-2);
+  near(s.ds_loss_kpa / PSI, 479.478, 1e-2); near(s.ann_loss_kpa / PSI, 145.247 * 1.5, 1e-2);
   near(r.bit.dp_kpa / PSI, 1211.354, 1e-2); near(r.bit.jet_ms / FT, 387.276, 1e-2);
   near(r.bit.hhp_kw / 0.745699872, 282.696, 1e-2); near(r.bit.hsi, 4.9819, 1e-3);
-  near(r.losses.total_kpa / PSI, 479.478 + 145.247 + 1211.354, 3e-2);
-  near(r.losses.pct.bit + r.losses.pct.ds + r.losses.pct.ann, 100, 1e-9);
+  near(SURF4, 30.48, 1e-2); near(r.losses.surface_kpa / PSI, SURF4, 1e-9); assert.equal(r.losses.surface_case, 4);
+  near(r.losses.total_kpa / PSI, SURF4 + 479.478 + 145.247 * 1.5 + 1211.354, 3e-2);
+  near(H.calculate({ ...base, surface_case: 0 }).losses.total_kpa / PSI, 479.478 + 145.247 * 1.5 + 1211.354, 3e-2);
+  near(H.calculate({ ...base, surface_case: 1 }).losses.surface_kpa / PSI, SURF4 * 22 / 4, 1e-6);
+  near(r.losses.pct.surface + r.losses.pct.bit + r.losses.pct.ds + r.losses.pct.ann, 100, 1e-9);
+  // Pump pressure against the total: within 20 % no warning, more is flagged.
+  const tot = r.losses.total_kpa;
+  const ok = H.calculate({ ...base, pump_pressure_kpa: tot * 1.1 }); near(ok.pump.diff_pct, 10, 1e-6); assert.ok(!ok.warnings.some((w) => /Pump pressure/.test(w)));
+  const lo = H.calculate({ ...base, pump_pressure_kpa: tot * 1.5 }); assert.ok(lo.warnings.some((w) => /Pump pressure \(8\.0\) is 50 % more/.test(w)));
+  assert.equal(r.pump, null);
   // ECD at TD (vertical: TVD = MD) = 10 + 145.247 / (0.052 × 10000); at the 5,000 ft shoe, half the annular loss.
-  near(r.td.ecd_kgm3 / PPG, 10.279322, 1e-5); near(r.shoe.ecd_kgm3 / PPG, 10 + 145.2474 / 2 / (0.052 * 5000), 1e-5);
+  near(r.td.ecd_kgm3 / PPG, 10 + 145.2474 * 1.5 / (0.052 * 10000), 1e-5); near(r.shoe.ecd_kgm3 / PPG, 10 + 145.2474 * 1.5 / 2 / (0.052 * 5000), 1e-5);
   near(r.td.esd_kgm3 / PPG, 10, 1e-12);
   // The critical velocity is where the Reynolds number reaches 3470 − 1370 n.
   const n = r.rheology.n_ann; const K = r.rheology.k_ann;
@@ -44,13 +54,13 @@ test('power law, velocities, pressure losses and bit as worked by hand', () => {
 test('motor and tools, cuttings, survey TVD, and what is missing', () => {
   const r = H.calculate({ ...base, motor_kpa: 300 * PSI, tools_kpa: 100 * PSI, rop_mh: 60 * FT, survey: [{ md_m: 0, tvd_m: 0 }, { md_m: L, tvd_m: 8000 * FT }] });
   near(r.losses.motor_kpa / PSI, 300, 1e-9); near(r.losses.tools_kpa / PSI, 100, 1e-9);
-  near(r.losses.total_kpa / PSI, 479.478 + 145.247 + 1211.354 + 400, 3e-2);
+  near(r.losses.total_kpa / PSI, SURF4 + 479.478 + 145.247 * 1.5 + 1211.354 + 400, 3e-2);
   // Cuttings: 60 ft/hr in 8.5" = 0.3940 ft³/min against 53.47 ft³/min of mud → Ca = 0.7316 %.
   const qc = 1 * Math.PI / 4 * (8.5 / 12) ** 2; const qm = 400 / 7.48051948;
   const ca = qc / (qc + qm);
   near(r.cuttings_fraction, ca, 1e-9);
   near(r.td.esd_cut_kgm3 / PPG, 10 * (1 - ca) + 2.6 * 8.345404 * ca, 1e-3);
-  near(r.td.ecd_kgm3 / PPG, 10 + 145.2474 / (0.052 * 8000), 1e-4, 'TVD from the survey');
+  near(r.td.ecd_kgm3 / PPG, 10 + 145.2474 * 1.5 / (0.052 * 8000), 1e-4, 'TVD from the survey');
   near(r.td.ecd_cut_kgm3 - r.td.ecd_kgm3, r.td.esd_cut_kgm3 - r.td.esd_kgm3, 1e-9);
   assert.equal(H.calculate({ ...base, flow_m3min: null }).ok, false);
   assert.match(H.calculate({ ...base, mud: { mw_kgm3: 1200 } }).reason, /600 and 300/);
@@ -101,6 +111,18 @@ test('16.0 of a daily report: geometry, BHA, bit, mud check, pumps; saved with t
   assert.equal(again.saved, true); assert.equal(again.settings.check_no, 1); assert.equal(again.settings.motor_kpa, 2000);
   assert.ok(JSON.parse(db._scalar('SELECT results_json FROM report_hydraulics WHERE report_id = ?', [r1])).losses.total_kpa > 2000);
   assert.throws(() => db.saveReportHydraulics(r1, { motor_kpa: -1 }), /cannot be negative/);
+  // Surface equipment case kept with the report; pump pressure typed in 8.0 is the DMR value and is compared in 16.0.
+  const sc = db.saveReportHydraulics(r1, { check_no: 1, motor_kpa: 2000, surface_case: 2 });
+  assert.equal(db.hydraulicsReport(r1).settings.surface_case, 2); assert.equal(sc.result.losses.surface_case, 2);
+  near(sc.result.losses.surface_kpa / PSI, 0.00001 * 8 * (1200 / PPG) * (24 / (1200 / PPG)) ** 0.14 * (flow / GAL) ** 1.86, 1e-6);
+  assert.equal(db.getReportS2(r1).s2.pump_pressure_kpa, null);
+  const s2 = db.getReportS2(r1);
+  db.saveReportS2(r1, { ...s2.s2, casing: s2.casing, openhole: s2.openhole, bit: s2.bit, pump_pressure_kpa: 2500 * PSI });
+  near(db.getReportS2(r1).s2.pump_pressure_kpa, 2500 * PSI, 1e-9); near(db.getDmr(r1).pump_pressure_kpa, 2500 * PSI, 1e-9);
+  const withPump = db.hydraulicsReport(r1).result;
+  near(withPump.pump.measured_kpa, 2500 * PSI, 1e-9); near(withPump.pump.calc_kpa, withPump.losses.total_kpa, 1e-9);
+  near(db.hydraulicsReport(r1, { live: { pump_pressure_kpa: 1000 * PSI } }).result.pump.measured_kpa, 1000 * PSI, 1e-9);
+  assert.match(db.validateReportS2(r1, { ...s2.s2, pump_pressure_kpa: -5 }).errors.map((e) => e.message).join(), /Pump pressure cannot be negative/);
   // The lines on screen: another flow rate gives other losses, nothing saved.
   const live = db.hydraulicsReport(r1, { data: { check_no: 1, motor_kpa: 2000 }, live: { pumps: { flow_m3min: flow / 2, total_spm: 50 } } });
   assert.ok(live.result.losses.ds_kpa < s.result.losses.ds_kpa);
