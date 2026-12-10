@@ -174,17 +174,20 @@ function bindAddFromDb(root, master, p, add, rerender) {
 }
 
 // Editable component grid with live checks (same rules as the import), bit first (row 1 = bottom of the string).
-function bhaComponentGrid(root, comps, { readOnly = false, master = [], holeSizeMm = null, onChange = () => {} } = {}) {
+function bhaComponentGrid(root, comps, { readOnly = false, master = [], holeSizeMm = null, bitInfo = null, onChange = () => {} } = {}) {
   const pick = { group: '', tool: '', id: '', qty: 1, where: 'top' };
+  let bitBox = null; // the "Add bit at the bottom" panel when open
   const render = () => {
     const chk = BHA.validate(comps, { master, holeSizeMm });
+    // The string as it hangs from the bit depth: rows above the one marked To surface are not in the hole.
+    const fillAt = comps.findIndex((c) => c.fill_to_surface);
     const byRow = (i) => chk.issues.filter((x) => x.index === i);
     root.innerHTML = `<datalist id="dlMaster">${master.map((m) => `<option value="${esc(m.description)}">`).join('')}</datalist>
       <div class="scroll" style="max-height:520px"><table class="edit compact" id="bhaGrid"><thead><tr><th>#</th>${COMP_COLS.map(([, l, q]) => `<th class="${['length', 'linear_weight', 'depth', 'int'].includes(q) ? 'num' : ''}">${['length', 'linear_weight', 'depth'].includes(q) ? uh(l, q) : esc(l)}</th>`).join('')}<th>Checks</th>${readOnly ? '' : '<th></th>'}</tr></thead>
       <tbody>${comps.map((c, i) => {
         const iss = byRow(i);
         const cls = iss.some((x) => x.severity === 'error') ? 'row-error' : iss.some((x) => x.severity === 'warning') ? 'row-warn' : '';
-        return `<tr data-i="${i}" class="${cls}"><td class="muted">${i + 1}${i === 0 ? ' <span class="tag">bottom</span>' : ''}</td>${COMP_COLS.map(([k, , q]) => {
+        return `<tr data-i="${i}" class="${cls}${fillAt >= 0 && i > fillAt ? ' row-above' : ''}" ${fillAt >= 0 && i > fillAt ? 'title="Listed above the component marked To surface: not in the hole, not counted in the string length"' : ''}><td class="muted">${i + 1}${i === 0 ? ' <span class="tag">bottom</span>' : ''}${i === fillAt ? ' <span class="tag">to surface</span>' : fillAt >= 0 && i > fillAt ? ' <span class="tag">not counted</span>' : ''}</td>${COMP_COLS.map(([k, , q]) => {
           if (readOnly) return `<td class="${q === 'text' || q === 'type' ? '' : 'num'}">${q === 'check' ? (c[k] ? '✓' : '') : ['length', 'linear_weight', 'depth'].includes(q) ? esc(dv(c[k], q, 3)) : esc(c[k] ?? '')}</td>`;
           if (q === 'type') return `<td><select data-c="${k}" style="min-width:120px">${opt(BHA.TYPES, c[k] || BHA.classify(c.description))}</select></td>`;
           if (q === 'check') return `<td style="text-align:center"><input type="checkbox" data-c="${k}" style="width:auto" ${c[k] ? 'checked' : ''}></td>`;
@@ -194,7 +197,7 @@ function bhaComponentGrid(root, comps, { readOnly = false, master = [], holeSize
         ${readOnly ? '' : `<td style="white-space:nowrap"><button class="x" data-up="${i}" title="Move up the string">↑</button><button class="x" data-down="${i}" title="Move toward the bit">↓</button><button class="x" data-rm="${i}" title="Remove">×</button></td>`}</tr>`;
       }).join('')}</tbody></table></div>
       ${chk.general.length ? issuesList(chk.general) : ''}
-      ${readOnly ? '' : `${addFromDbHtml(master, pick)}<div class="toolbar" style="margin-top:8px"><button class="btn sm" id="addComp">+ Add a blank line on top</button><button class="btn sm" id="addBit">+ Add at the bottom (bit)</button><span class="muted">Row 1 is the bottom of the string (the bit). A description typed or picked from the Drill String Master fills its sizes.</span></div>`}`;
+      ${readOnly ? '' : `${addFromDbHtml(master, pick)}<div class="toolbar" style="margin-top:8px"><button class="btn sm" id="addComp">+ Add a blank line on top</button><button class="btn sm primary" id="addBit">${comps[0] && comps[0].component_type === 'Bit' ? '✎ Bit at the bottom' : '+ Add bit at the bottom'}</button><span class="muted">Row 1 is the bottom of the string (the bit). Tick To surface on the drill pipe that reaches the rig floor: the components below it make the BHA and the string length, and its own length follows the bit depth. A description typed or picked from the Drill String Master fills its sizes.</span></div>${bitBox ? bitBoxHtml() : ''}`}`;
     if (readOnly) return;
     $$('[data-c]', root).forEach((el) => {
       el.onchange = () => {
@@ -220,8 +223,46 @@ function bhaComponentGrid(root, comps, { readOnly = false, master = [], holeSize
       if (where === 'bottom') comps.unshift(row); else if (dp >= 0) comps.splice(dp, 0, row); else comps.push(row);
       onChange(); render();
     }, render);
-    $('#addBit', root).onclick = () => { comps.unshift({ component_type: 'Bit', description: '', quantity: 1 }); onChange(); render(); };
+    $('#addBit', root).onclick = () => { bitBox = bitBox ? null : bitStart(); render(); };
+    if (bitBox) bindBitBox();
   };
+  // Add a bit at the bottom: from 4.0 Bit (size, make, type, serial no.) or a bit of the Drill String Master; one bit, row 1.
+  function bitStart() {
+    const b = (typeof bitInfo === 'function' ? bitInfo() : bitInfo) || {};
+    const cur = comps[0] && comps[0].component_type === 'Bit' ? comps[0] : null;
+    const size = (cur && cur.od_mm) || b.size_mm || holeSizeMm || null;
+    const desc = (cur && cur.description) || [size ? `${dv(size, 'length', 3)} ${ul('length')}` : '', b.manufacturer, b.bit_type, 'bit'].filter(Boolean).join(' ');
+    return { master_id: (cur && cur.master_id) || '', description: desc, od_mm: size, serial_no: (cur && cur.serial_no) || b.serial_no || '', length_m: (cur && cur.length_m) || 0.3048, replace: !!cur, from4: !cur && !!b.size_mm };
+  }
+  function bitBoxHtml() {
+    const x = bitBox; const bits = master.filter((m) => m.component_type === 'Bit');
+    return `<div class="panel" id="bitBox" style="margin-top:10px;padding:10px 12px;background:var(--bg-soft, #f6f8f8)">
+      <div style="font-weight:600;margin-bottom:6px">${x.replace ? 'Bit at the bottom (row 1)' : 'Add a bit at the bottom (row 1)'}</div>
+      <div class="toolbar" style="flex-wrap:wrap;gap:8px;margin:0;align-items:flex-end">
+        ${bits.length ? `<label class="small">Drill String Master<br><select id="bbM" style="min-width:220px"><option value="">– typed below –</option>${bits.map((m) => `<option value="${m.id}" ${String(m.id) === String(x.master_id) ? 'selected' : ''}>${esc(m.description)}${m.od_mm ? ` · ${esc(dv(m.od_mm, 'length', 3))}` : ''}</option>`).join('')}</select></label>` : ''}
+        <label class="small">Description<br><input id="bbD" value="${esc(x.description)}" style="min-width:220px"></label>
+        <label class="small">Size / OD (${esc(ul('length'))})<br><input id="bbS" type="number" step="any" value="${esc(dn(x.od_mm, 'length'))}" style="width:90px"></label>
+        <label class="small">Serial no.<br><input id="bbN" value="${esc(x.serial_no || '')}" style="width:110px"></label>
+        <label class="small">Length (${esc(ul('depth'))})<br><input id="bbL" type="number" step="any" value="${esc(dn(x.length_m, 'depth'))}" style="width:80px"></label>
+        <button class="btn sm primary" id="bbAdd" type="button">${x.replace ? 'Update the bit' : 'Add bit at the bottom'}</button><button class="btn sm" id="bbX" type="button">Cancel</button>
+      </div>${x.from4 ? '<div class="muted small" style="margin-top:4px">Filled from 4.0 Bit of this report.</div>' : ''}</div>`;
+  }
+  function bindBitBox() {
+    const x = bitBox;
+    if ($('#bbM', root)) $('#bbM', root).onchange = (e) => { const m = master.find((q) => String(q.id) === e.target.value); x.master_id = m ? m.id : ''; if (m) { x.description = m.description; x.od_mm = m.od_mm ?? x.od_mm; if (m.length_m) x.length_m = m.length_m; } render(); };
+    $('#bbX', root).onclick = () => { bitBox = null; render(); };
+    $('#bbAdd', root).onclick = () => {
+      const od = cv($('#bbS', root).value, 'length'); const L = cv($('#bbL', root).value, 'depth');
+      const desc = $('#bbD', root).value.trim();
+      if (!desc) { toast('Type the bit description.', true); return; }
+      const m = master.find((q) => String(q.id) === String(x.master_id));
+      const row = { ...(x.replace ? comps[0] : {}), component_type: 'Bit', description: desc, od_mm: od, id_mm: x.replace ? comps[0].id_mm ?? null : null, serial_no: $('#bbN', root).value.trim() || null, length_m: L, quantity: 1, fill_to_surface: false, master_id: m ? m.id : null };
+      if (m) for (const k of ['weight_kgm', 'connection']) if (m[k] !== null && m[k] !== undefined) row[k] = m[k];
+      if (x.replace) comps[0] = row; else comps.unshift(row);
+      bitBox = null; onChange(); render();
+      toast(x.replace ? 'Bit updated (row 1).' : 'Bit added at the bottom (row 1).');
+    };
+  }
   render();
   return { render };
 }
@@ -674,7 +715,7 @@ async function mountReportSections(host, o) {
           $('#dsKpi').innerHTML = `<div class="kpis" style="margin-top:8px">${out ? kpi('In the hole', 'Nothing', 'out of the hole') : ''}${kpi('BHA length', esc(fmtQ(sd.bha_length_m, 'depth', 1)))}${out ? '' : `${kpi('Total string length', esc(fmtQ(sd.total_length_m, 'depth', 1)))}${kpi('Top of string', esc(fmtQ(sd.top_md_m, 'depth', 1)), 'zero when the string reaches surface')}`}${kpi('Weight in air', esc(fmtQ(sd.air_weight_kg, 'mass', 0)))}</div>`;
         };
         if (ed) {
-          bhaComponentGrid($('#dsGrid'), ed.comps, { master, holeSizeMm: st.openhole.hole_size_mm, onChange: () => { ed.dirty = true; markDirty(); kpis(); } });
+          bhaComponentGrid($('#dsGrid'), ed.comps, { master, holeSizeMm: st.openhole.hole_size_mm, bitInfo: () => st.bit, onChange: () => { ed.dirty = true; markDirty(); kpis(); } });
         } else {
           bhaComponentGrid($('#dsGrid'), bha.string.rows.map((r) => ({ ...r })), { readOnly: true, master, holeSizeMm: st.openhole.hole_size_mm });
         }

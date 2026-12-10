@@ -618,3 +618,6 @@ tr.go-hl > td { background: #fff3c4 !important; }
 .cv-recon { margin: 6px 0; padding: 6px 10px; border-radius: 6px; font-size: 13px; }
 .cv-recon.ok { background: rgba(46,125,50,.1); } .cv-recon.warn { background: rgba(237,108,2,.12); } .cv-recon.bad { background: rgba(198,40,40,.12); }
 .cv-dmr { white-space: pre-wrap; font-family: inherit; font-size: 12.5px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 6px; margin: 6px 0; }
+
+/* 5.0 BHA: components listed above the one marked To surface (build 70) */
+#bhaGrid tr.row-above td { opacity: .5; }

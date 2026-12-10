@@ -43,27 +43,31 @@
 
   // Component depths from the bit up. comps are bottom-up (index 0 = bit); each has length_m (per joint) and quantity.
   // One component may be marked fill_to_surface (normally the drill pipe): its length makes the string reach surface.
+  // The component marked "To surface" reaches the surface: only the components below it (toward the bit) have their own
+  // length, it takes the rest up to surface, and the components listed above it are not in the hole (not counted).
   function stringDepths(comps, bitDepthM) {
     const len = (c) => (num(c.length_m) || 0) * (num(c.quantity) || 1);
     const fill = comps.findIndex((c) => c.fill_to_surface);
-    const fixed = comps.reduce((a, c, i) => a + (i === fill ? 0 : len(c)), 0);
+    const fixed = comps.reduce((a, c, i) => a + (fill >= 0 && i >= fill ? 0 : len(c)), 0);
     const bitDepth = num(bitDepthM);
     const fillLen = fill >= 0 && bitDepth !== null ? Math.max(0, bitDepth - fixed) : null;
     let bottom = bitDepth;
     const rows = comps.map((c, i) => {
+      if (fill >= 0 && i > fill) return { ...c, total_length_m: 0, bottom_md_m: bottom, top_md_m: bottom, above_surface: true };
       const total = i === fill ? fillLen : len(c);
       const r = { ...c, total_length_m: total, bottom_md_m: bottom, top_md_m: bottom !== null && total !== null ? bottom - total : null };
       bottom = r.top_md_m;
       return r;
     });
     const total = rows.reduce((a, r) => a + (r.total_length_m || 0), 0);
-    // BHA = everything below the lowest drill pipe component.
-    const dpAt = rows.findIndex((r) => PIPE.has(r.component_type));
+    // BHA = the components below the one marked "To surface"; without one, everything below the lowest drill pipe.
+    const dpAt = fill >= 0 ? fill : rows.findIndex((r) => PIPE.has(r.component_type));
     const bhaRows = dpAt >= 0 ? rows.slice(0, dpAt) : rows;
     const bhaLength = bhaRows.reduce((a, r) => a + (r.total_length_m || 0), 0);
     // Weight in air = sum of weight per length × length (kg).
     const airKg = rows.reduce((a, r) => a + (num(r.weight_kgm) || 0) * (r.total_length_m || 0), 0);
-    return { rows, total_length_m: total, bha_length_m: bhaLength, bha_count: bhaRows.length, fill_length_m: fillLen, air_weight_kg: airKg, top_md_m: bitDepth !== null ? bitDepth - total : null };
+    return { rows, total_length_m: total, bha_length_m: bhaLength, bha_count: bhaRows.length, fill_length_m: fillLen, fill_index: fill, below_fill_m: fill >= 0 ? fixed : null,
+      above_count: fill >= 0 ? comps.length - fill - 1 : 0, air_weight_kg: airKg, top_md_m: bitDepth !== null ? bitDepth - total : null };
   }
 
   // Total flow area of the bit nozzles: sum of pi/4 × d², d = n/32 in (n = nozzle size in 32nds of an inch). Returns mm².

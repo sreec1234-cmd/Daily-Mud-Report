@@ -338,7 +338,7 @@ test('5.0 BHA pulled out of the hole: no pipe in the hole, the tanks fill the st
   db.saveReportS2(r2, { md_m: 1200, bha_id: bhaId, bit_depth_m: 1200, string_out: true, casing: cas, openhole: oh });
   const s2 = db.getReportS2(r2);
   assert.equal(s2.s2.string_out, true); assert.equal(s2.s2.bit_depth_m, 0); assert.equal(s2.s2.bha_id, bhaId, 'the BHA is kept for running in again');
-  assert.ok(!s2.check.warnings.some((w) => /String length/.test(w.message)), 'no string length warning out of the hole');
+  assert.ok(!s2.check.warnings.some((w) => /add up to/.test(w.message)), 'no string length warning out of the hole');
   const f2 = db.saveReportFluids(r2, { tx: [], fill_loc: String(active) });
   const h2 = f2.hole || db.getReportFluids(r2).check.hole;
   near(h2.displacement_m3, 0, 1e-12); near(h2.pipe_capacity_m3, 0, 1e-12); near(h2.annular_m3, 0, 1e-12);

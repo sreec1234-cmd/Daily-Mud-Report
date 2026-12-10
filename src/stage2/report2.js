@@ -104,7 +104,14 @@ function evaluate(p0, ctx) {
   } else if (ctx.bha) {
     const s = BHA.stringDepths(ctx.bha.components, bitDepth);
     calc.string = { total_length_m: s.total_length_m, bha_length_m: s.bha_length_m, air_weight_kg: s.air_weight_kg, top_md_m: s.top_md_m };
-    if (bitDepth !== null && Math.abs(s.total_length_m - bitDepth) > 0.5) warnings.push({ section: '2.5', message: `String length ${s.total_length_m.toFixed(1)} m differs from the bit depth ${bitDepth.toFixed(1)} m by ${(bitDepth - s.total_length_m).toFixed(1)} m.` });
+    // Lengths in the depth unit of the well.
+    const L = (m) => (ctx.depthFt ? `${(m / FT).toFixed(1)} ft` : `${m.toFixed(1)} m`);
+    const fillC = s.fill_index >= 0 ? ctx.bha.components[s.fill_index] : null;
+    if (bitDepth !== null && fillC && s.below_fill_m > bitDepth + 0.5) {
+      warnings.push({ section: '2.5', message: `The components below "${fillC.description || 'To surface'}" (marked To surface) add up to ${L(s.below_fill_m)}, more than the bit depth of ${L(bitDepth)} by ${L(s.below_fill_m - bitDepth)}: check their lengths and quantities, or mark To surface on a component further down.` });
+    } else if (bitDepth !== null && !fillC && Math.abs(s.total_length_m - bitDepth) > 0.5) {
+      warnings.push({ section: '2.5', message: `The components of the string add up to ${L(s.total_length_m)}, but the bit is at ${L(bitDepth)} (${s.total_length_m > bitDepth ? `${L(s.total_length_m - bitDepth)} too long` : `${L(bitDepth - s.total_length_m)} short`}). Tick "To surface" on the drill pipe that reaches the rig floor: its length then follows the bit depth, and only the components below it count.` });
+    }
     if (ctx.bha.status !== 'Approved') warnings.push({ section: '2.5', message: `BHA "${ctx.bha.name}" is not approved yet.` });
     const big = ctx.bha.components.find((c) => num(c.od_mm) !== null && num(oh.hole_size_mm) !== null && c.od_mm > oh.hole_size_mm + 0.5);
     if (big) errors.push({ section: '2.5', message: `${big.description} OD is larger than the hole size.` });
@@ -198,7 +205,7 @@ const methods = {
     const bha = s2.bha_id ? this.getBha(s2.bha_id, { bitDepthM: bitDepth }) : null;
     const well = this.getWellMaster ? this.getWellMaster(wellId) : null;
     const out = { report, well, s2, casing, openhole, bit, time, well_fluids: wellFluids, prev: prev ? { id: prev.id, report_no: prev.report_no, md_m: prevMd } : null, carried, lookups, bha, units: this.wellUnits(wellId) };
-    out.check = evaluate({ ...s2, casing, openhole, bit, time, well_fluids: wellFluids }, { prevMd, bha });
+    out.check = evaluate({ ...s2, casing, openhole, bit, time, well_fluids: wellFluids }, { prevMd, bha, depthFt: /^ft/i.test(String((out.units.units || {}).depth || '')) });
     return out;
   },
 
@@ -219,7 +226,8 @@ const methods = {
     const bha = p.bha_id ? this.getBha(Number(p.bha_id), { bitDepthM: bitDepth }) : null;
     if (p.bha_id && !bha) throw new Error('The BHA on this report no longer exists.');
     if (bha && bha.well_id !== report.well_id) throw new Error('That BHA belongs to another well. Copy it to this well first.');
-    return { report, prevMd, bha, legacyFt };
+    let depthFt = false; try { depthFt = /^ft/i.test(String(this.wellUnits(report.well_id).units.depth || '')); } catch (e) { depthFt = false; }
+    return { report, prevMd, bha, legacyFt, depthFt };
   },
 
   // Saves every Stage 2 section of the report. strict: refuse when the checks find errors (Validate & Save).
