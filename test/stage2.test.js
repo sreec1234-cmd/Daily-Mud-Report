@@ -47,7 +47,7 @@ test('bit TFA, string depths with drill pipe to surface, BHA length and weight i
   const comps = [
     { component_type: 'Bit', description: 'Bit', od_mm: 311.15, length_m: 0.4, quantity: 1 },
     { component_type: 'Motor', description: 'Motor', od_mm: 244.5, length_m: 9, quantity: 1, weight_kgm: 300 },
-    { component_type: 'Drill collar', description: 'DC', od_mm: 203.2, length_m: 9.4, quantity: 3, weight_kgm: 219 },
+    { component_type: 'Drill collar', description: 'DC', od_mm: 203.2, length_m: 28.2, weight_kgm: 219 },
     { component_type: 'Drill pipe', description: 'DP', od_mm: 127, length_m: 9.45, quantity: 1, fill_to_surface: 1, weight_kgm: 29 },
   ];
   const s = BHA.stringDepths(comps, 2000);
@@ -194,8 +194,8 @@ test('BHA tally from a text PDF goes through the same mapping and checks', async
   const res = await db.importCommit(s.token, { ...opts, mode: 'valid' });
   const b = db.getBha(res.target_id);
   assert.equal(b.source, 'pdf');
-  near(b.components[2].length_m, 31 * FT, 1e-9);
-  assert.equal(b.components[2].quantity, 9);
+  near(b.components[2].length_m, 9 * 31 * FT, 1e-9);
+  assert.equal(b.components[2].quantity, 1);
 });
 
 test('report Stage 2: casing, open hole, bit, time and parameters saved, calculated and checked; carried forward', async () => {
@@ -268,7 +268,7 @@ test('report Stage 2: casing, open hole, bit, time and parameters saved, calcula
 
 test('a version 4 database upgrades to version 5 with the SI profile given the new units', async () => {
   const db = await adminDb();
-  assert.equal(db._scalar('PRAGMA user_version'), 33);
+  assert.equal(db._scalar('PRAGMA user_version'), 34);
   const si = db._scalar("SELECT id FROM unit_profiles WHERE kind = 'si'");
   const items = db._profileItems(si);
   assert.deepEqual([items.force, items.linear_weight, items.area], ['kN', 'kg/m', 'mm2']);

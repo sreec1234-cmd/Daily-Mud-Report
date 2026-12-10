@@ -159,7 +159,7 @@ function bhaSchematicSvg(string, { view = 'full', title = '', holeSizeMm = null,
     g.push(`<path d="M${x0 + od + 4} ${mid} L${left + colW + 20} ${mid} L${lx - 6} ${lyy + 12}" fill="none" stroke="#b0bec5"/>`);
     const no = r.i + 1;
     const lines = [];
-    lines.push(`<tspan font-weight="700">${no}. ${esc(r.description || r.component_type)}</tspan>${r.quantity > 1 ? ` <tspan fill="#546e7a">× ${r.quantity}</tspan>` : ''}${r.serial_no ? ` <tspan fill="#78909c">SN ${esc(r.serial_no)}</tspan>` : ''}`);
+    lines.push(`<tspan font-weight="700">${no}. ${esc(r.description || r.component_type)}</tspan>${r.serial_no ? ` <tspan fill="#78909c">SN ${esc(r.serial_no)}</tspan>` : ''}`);
     const dims = `OD ${fmtQ(r.od_mm, 'length')}${r.id_mm ? ` · ID ${fmtQ(r.id_mm, 'length')}` : ''}${r.tj_od_mm ? ` · TJ ${fmtQ(r.tj_od_mm, 'length')}${r.tj_id_mm ? ` × ${fmtQ(r.tj_id_mm, 'length')}` : ''}` : ''} · L ${fmtQ(r.total_length_m, 'depth', 2)}`;
     const depths = `${fmtQ(r.top_md_m, 'depth', 1)} to ${fmtQ(r.bottom_md_m, 'depth', 1)}${r.fill_to_surface ? ' (to surface)' : ''}`;
     g.push(`<text x="${lx}" y="${lyy + 12}" font-size="11.5" fill="${ink}">${lines[0]}</text>`);

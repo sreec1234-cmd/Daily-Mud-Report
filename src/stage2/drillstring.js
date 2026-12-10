@@ -49,12 +49,20 @@ const BHA_FIELDS = [
   { key: 'notes', label: 'Notes', synonyms: ['notes', 'remarks', 'comments'] },
 ];
 
+// A row has its whole length: a quantity (joints of a tally import, or a payload from before build 71) is multiplied
+// into the length and dropped.
+const V34_SQL = `
+UPDATE bha_components SET length_m = length_m * quantity WHERE quantity > 1 AND length_m IS NOT NULL AND (length_m <= 14
+  OR EXISTS (SELECT 1 FROM drillstring_master d WHERE d.id = bha_components.master_id AND d.length_m > 0 AND ABS(d.length_m - bha_components.length_m) <= 0.02 * d.length_m));
+UPDATE bha_components SET quantity = 1 WHERE quantity <> 1;
+`;
 function cleanComp(c, i) {
   const type = BHA.classify(c.description, c.component_type);
+  const q = num(c.quantity) && num(c.quantity) > 0 ? Math.round(num(c.quantity)) : 1;
   return {
     seq: i + 1, component_type: type, description: String(c.description || '').replace(/\s+/g, ' ').trim(), master_id: c.master_id ? Number(c.master_id) : null,
     serial_no: str(c.serial_no), od_mm: num(c.od_mm), id_mm: num(c.id_mm), tj_od_mm: num(c.tj_od_mm), tj_id_mm: num(c.tj_id_mm),
-    weight_kgm: num(c.weight_kgm), length_m: num(c.length_m), quantity: num(c.quantity) ? Math.round(num(c.quantity)) : 1,
+    weight_kgm: num(c.weight_kgm), length_m: num(c.length_m) === null ? null : num(c.length_m) * q, quantity: 1,
     fill_to_surface: c.fill_to_surface ? 1 : 0, connection: str(c.connection), notes: str(c.notes),
   };
 }
@@ -322,4 +330,4 @@ const perms = {
   listDrillStringMaster: 'read', saveDrillStringMaster: 'edit', setDrillStringStatus: 'edit',
   listBhas: 'read', getBha: 'read', saveBha: 'edit', approveBha: 'approve', copyBha: 'edit', deleteBha: 'edit', bhaReports: 'read',
 };
-module.exports = { methods, perms, importSpecs, BHA_FIELDS, MASTER_FIELDS };
+module.exports = { V34_SQL, methods, perms, importSpecs, BHA_FIELDS, MASTER_FIELDS };

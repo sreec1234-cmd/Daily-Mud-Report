@@ -127,7 +127,7 @@ s1view('s2-drillstring', (o) => masterScreen({
 const COMP_COLS = [
   ['component_type', 'Type', 'type'], ['description', 'Description', 'text'], ['serial_no', 'Serial no.', 'text'],
   ['od_mm', 'OD', 'length'], ['id_mm', 'ID', 'length'], ['tj_od_mm', 'TJ OD', 'length'], ['tj_id_mm', 'TJ ID', 'length'],
-  ['weight_kgm', 'Weight', 'linear_weight'], ['length_m', 'Length', 'depth'], ['quantity', 'Qty', 'int'], ['fill_to_surface', 'To surface', 'check'],
+  ['weight_kgm', 'Weight', 'linear_weight'], ['length_m', 'Length', 'depth'], ['fill_to_surface', 'To surface', 'check'],
 ];
 // "Add from the database": choose the group (drill pipe, HWDP, drill collar, downhole tools); the list then shows only
 // the Drill String Master entries of that group (downhole tools can be narrowed to one tool type).
@@ -152,7 +152,7 @@ function addFromDbHtml(master, p) {
       <select id="adGroup" style="width:auto"><option value="">Component…</option>${DB_GROUPS.map(([v, l]) => `<option value="${v}" ${v === p.group ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
       ${p.group === 'tools' ? `<select id="adTool" style="width:auto"><option value="">All tools</option>${tools.map((t) => `<option ${t === p.tool ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>` : ''}
       <select id="adItem" style="min-width:320px;max-width:520px" ${p.group ? '' : 'disabled'}><option value="">${p.group ? (items.length ? `Choose (${items.length})…` : 'None in the Drill String Master') : 'Choose the component first'}</option>${grouped}</select>
-      <label class="small" style="display:flex;gap:4px;align-items:center">${p.group === 'Drill pipe' || p.group === 'HWDP' ? 'Joints' : 'Qty'} <input id="adQty" type="number" min="1" step="1" value="${esc(p.qty)}" style="width:64px"></label>
+      <label class="small" style="display:flex;gap:4px;align-items:center">${p.group === 'Drill pipe' || p.group === 'HWDP' || p.group === 'Drill collar' ? 'Joints' : 'Pieces'} <input id="adQty" title="The length of the row is the joint length of the Drill String Master × this number; you can change the length afterwards" type="number" min="1" step="1" value="${esc(p.qty)}" style="width:64px"></label>
       <select id="adWhere" style="width:auto"><option value="top" ${p.where === 'top' ? 'selected' : ''}>on top (under the drill pipe)</option><option value="bottom" ${p.where === 'bottom' ? 'selected' : ''}>at the bottom</option></select>
       <button class="btn sm primary" id="adAdd" type="button" ${p.id ? '' : 'disabled'}>Add to BHA</button>
     </div></div>`;
@@ -166,8 +166,10 @@ function bindAddFromDb(root, master, p, add, rerender) {
   $('#adWhere', root).onchange = (e) => { p.where = e.target.value; };
   $('#adAdd', root).onclick = () => {
     const m = master.find((x) => String(x.id) === String(p.id)); if (!m) return;
-    const row = { master_id: m.id, quantity: p.qty || 1, fill_to_surface: false };
+    const row = { master_id: m.id, quantity: 1, fill_to_surface: false };
     for (const k of ['component_type', 'description', 'od_mm', 'id_mm', 'tj_od_mm', 'tj_id_mm', 'weight_kgm', 'length_m', 'connection']) row[k] = m[k] ?? null;
+    // The joints (or pieces) added become the length of the row: joint length × joints.
+    if (row.length_m !== null && (p.qty || 1) > 1) row.length_m *= p.qty;
     add(row, p.where);
     toast(`${m.description} added ${p.where === 'bottom' ? 'at the bottom' : 'on top'}`);
   };
@@ -192,7 +194,7 @@ function bhaComponentGrid(root, comps, { readOnly = false, master = [], holeSize
           if (q === 'type') return `<td><select data-c="${k}" style="min-width:120px">${opt(BHA.TYPES, c[k] || BHA.classify(c.description))}</select></td>`;
           if (q === 'check') return `<td style="text-align:center"><input type="checkbox" data-c="${k}" style="width:auto" ${c[k] ? 'checked' : ''}></td>`;
           if (q === 'text') return `<td><input data-c="${k}" value="${esc(c[k] ?? '')}" ${k === 'description' ? 'list="dlMaster" style="min-width:200px"' : 'style="min-width:80px"'}></td>`;
-          return `<td class="num"><input data-c="${k}" ${q !== 'int' ? `data-q="${q}"` : ''} type="number" step="any" style="width:80px" value="${esc(q === 'int' ? (c[k] ?? '') : dn(c[k], q))}"></td>`;
+          return `<td class="num"><input data-c="${k}" ${q !== 'int' ? `data-q="${q}"` : ''} type="number" step="any" style="width:80px" value="${esc(q === 'int' ? (c[k] ?? '') : q === 'depth' && c[k] !== null && c[k] !== undefined && c[k] !== '' ? Math.round(dn(c[k], q) * 100) / 100 : dn(c[k], q))}"></td>`;
         }).join('')}<td style="font-size:11.5px;max-width:260px">${iss.map((x) => `<div class="${x.severity}">${esc(x.message)}</div>`).join('')}</td>
         ${readOnly ? '' : `<td style="white-space:nowrap"><button class="x" data-up="${i}" title="Move up the string">↑</button><button class="x" data-down="${i}" title="Move toward the bit">↓</button><button class="x" data-rm="${i}" title="Remove">×</button></td>`}</tr>`;
       }).join('')}</tbody></table></div>
@@ -216,7 +218,7 @@ function bhaComponentGrid(root, comps, { readOnly = false, master = [], holeSize
     $$('[data-rm]', root).forEach((b) => { b.onclick = () => { if (!askDelete(`component ${Number(b.dataset.rm) + 1}${comps[Number(b.dataset.rm)].description ? ` (${comps[Number(b.dataset.rm)].description})` : ''}`)) return; comps.splice(Number(b.dataset.rm), 1); onChange(); render(); }; });
     $$('[data-up]', root).forEach((b) => { b.onclick = () => { const i = Number(b.dataset.up); if (i < comps.length - 1) { [comps[i], comps[i + 1]] = [comps[i + 1], comps[i]]; onChange(); render(); } }; });
     $$('[data-down]', root).forEach((b) => { b.onclick = () => { const i = Number(b.dataset.down); if (i > 0) { [comps[i], comps[i - 1]] = [comps[i - 1], comps[i]]; onChange(); render(); } }; });
-    $('#addComp', root).onclick = () => { comps.push({ component_type: 'Other', description: '', quantity: 1 }); onChange(); render(); };
+    $('#addComp', root).onclick = () => { comps.push({ component_type: 'Other', description: '', quantity: 1, length_m: null }); onChange(); render(); };
     bindAddFromDb(root, master, pick, (row, where) => {
       // On top: drill pipe goes to the top of the string; anything else goes on top of the BHA, under the drill pipe.
       const dp = row.component_type === 'Drill pipe' ? -1 : comps.findIndex((c) => c.component_type === 'Drill pipe');
@@ -286,7 +288,7 @@ function schematicPanel(root, getData) {
         <div class="panel" style="margin:0" id="schSel">${sel ? `<h2>${esc(`${selected + 1}. ${sel.description}`)}</h2>
           <table class="compact data">${[['Type', esc(sel.component_type)], ['Serial no.', esc(sel.serial_no || '–')], ['OD', esc(fmtQ(sel.od_mm, 'length'))], ['ID', esc(fmtQ(sel.id_mm, 'length'))],
             ['Tool joint OD', esc(fmtQ(sel.tj_od_mm, 'length'))], ['Tool joint ID', esc(fmtQ(sel.tj_id_mm, 'length'))], ['Weight', esc(fmtQ(sel.weight_kgm, 'linear_weight', 1))],
-            ['Length each', esc(fmtQ(sel.length_m, 'depth', 2))], ['Quantity', esc(sel.quantity ?? 1)], ['Total length', esc(fmtQ(sel.total_length_m, 'depth', 2))],
+            ['Length', esc(fmtQ(sel.total_length_m, 'depth', 2))],
             ['Top depth', esc(fmtQ(sel.top_md_m, 'depth', 1))], ['Bottom depth', esc(fmtQ(sel.bottom_md_m, 'depth', 1))], ['Connection', esc(sel.connection || '–')]].map(([k, v]) => `<tr><td class="muted">${k}</td><td>${v}</td></tr>`).join('')}</table>`
     : '<div class="muted">Click a component on the drawing to see its details.</div>'}</div></div>`;
     $$('[data-v]', root).forEach((b) => { b.onclick = () => { view = b.dataset.v; localStorage.setItem('s2view', view); render(); }; });
@@ -332,7 +334,7 @@ async function bhaDialog(id, { wellId = null, bitDepthM = null, casing = [], onD
   });
   const holeOf = () => { const v = $('[data-k="hole_size_mm"]', m.body); return v && v.value !== '' ? cv(v.value, 'hole_size') : b.hole_size_mm; };
   const grid = bhaComponentGrid($('#bGrid', m.body), comps, { readOnly: ro, master, holeSizeMm: holeOf() });
-  const sch = schematicPanel($('#bSch', m.body), () => ({ components: comps, bitDepthM: bitDepthM ?? comps.reduce((a, c) => a + (Number(c.length_m) || 0) * (Number(c.quantity) || 1), 0), title: $('[data-k="name"]', m.body).value || 'BHA', holeSizeMm: holeOf(), casing }));
+  const sch = schematicPanel($('#bSch', m.body), () => ({ components: comps, bitDepthM: bitDepthM ?? comps.reduce((a, c) => a + (Number(c.length_m) || 0), 0), title: $('[data-k="name"]', m.body).value || 'BHA', holeSizeMm: holeOf(), casing }));
   $$('[data-bt]', m.body).forEach((t) => { t.onclick = () => { $$('[data-bt]', m.body).forEach((x) => x.classList.toggle('on', x === t)); $('#bGrid', m.body).style.display = t.dataset.bt === 'grid' ? '' : 'none'; $('#bSch', m.body).style.display = t.dataset.bt === 'sch' ? '' : 'none'; if (t.dataset.bt === 'sch') sch.render(); else grid.render(); }; });
   return m;
 }

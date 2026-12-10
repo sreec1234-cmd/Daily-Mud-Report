@@ -41,12 +41,13 @@
   const blank = (v) => v === null || v === undefined || v === '' || (typeof v === 'number' && Number.isNaN(v));
   const num = (v) => (blank(v) ? null : Number(v));
 
-  // Component depths from the bit up. comps are bottom-up (index 0 = bit); each has length_m (per joint) and quantity.
+  // Component depths from the bit up. comps are bottom-up (index 0 = bit); length_m is the whole length of the row (since
+  // build 71 there is no quantity: a row of 15 joints carries the length of the 15 joints).
   // One component may be marked fill_to_surface (normally the drill pipe): its length makes the string reach surface.
   // The component marked "To surface" reaches the surface: only the components below it (toward the bit) have their own
   // length, it takes the rest up to surface, and the components listed above it are not in the hole (not counted).
   function stringDepths(comps, bitDepthM) {
-    const len = (c) => (num(c.length_m) || 0) * (num(c.quantity) || 1);
+    const len = (c) => num(c.length_m) || 0;
     const fill = comps.findIndex((c) => c.fill_to_surface);
     const fixed = comps.reduce((a, c, i) => a + (fill >= 0 && i >= fill ? 0 : len(c)), 0);
     const bitDepth = num(bitDepthM);

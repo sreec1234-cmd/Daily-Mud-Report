@@ -36,7 +36,7 @@ async function importBha(db, wellId, name, bytes, sheet = null) {
   const res = await db.importCommit(s.token, { ...opts, mode: 'valid' });
   return { s, preview, bha: db.getBha(res.target_id) };
 }
-const totalFt = (b) => b.components.reduce((a, c) => a + c.length_m * (c.quantity || 1), 0) / FT;
+const totalFt = (b) => b.components.reduce((a, c) => a + c.length_m, 0) / FT;
 
 test('values: fractions, inches marks, gauge/body pairs and sizes in descriptions', () => {
   assert.equal(X.parseNum('6-3/4"'), 6.75);
@@ -96,15 +96,15 @@ test('rig BHA worksheets: one BHA per sheet, joints grouped, nozzles noted, fill
   assert.equal(c.length, 5);
   assert.equal(c[0].component_type, 'Bit'); near(c[0].od_mm, 17.5 * IN); assert.match(c[0].notes, /Nozzles 3X18/);
   assert.equal(c[0].connection, '6 5/8 Reg');
-  assert.equal(c[2].quantity, 6); assert.equal(c[2].component_type, 'Drill collar');
-  near(c[2].length_m, (30 + 30.5 + 31 + 30 + 30.5 + 31) / 6 * FT, 1e-9);
+  assert.equal(c[2].quantity, 1); assert.equal(c[2].component_type, 'Drill collar');
+  near(c[2].length_m, (30 + 30.5 + 31 + 30 + 30.5 + 31) * FT, 1e-9);
   assert.equal(c[2].serial_no, 'DC-1, DC-2, DC-3, DC-4, DC-5, DC-6');
   near(c[2].weight_kgm, 220 * LBFT, 1e-9);
   assert.equal(c[4].component_type, 'Jar');
   near(totalFt(bha), tot1, 1e-9);
   const second = await importBha(db, wellId, 'rig.xlsx', bytes, 'BHA #2 - 17.5in Stiff (BHA read)');
   near(totalFt(second.bha), tot2, 1e-9);
-  assert.equal(second.bha.components[2].quantity, 3);
+  assert.equal(second.bha.components[2].quantity, 1);
 });
 
 test('joint-by-joint tally with merged names, two-line headers, inch marks, and a closing note line', async () => {
@@ -138,7 +138,7 @@ test('joint-by-joint tally with merged names, two-line headers, inch marks, and 
   assert.equal(preview.summary.rejected, 0);
   const c = bha.components;
   assert.deepEqual(c.map((x) => x.component_type), ['Bit', 'Motor', 'HWDP', 'Jar', 'HWDP']);
-  assert.equal(c[2].description, '5" HWDP'); assert.equal(c[2].quantity, 3); near(c[2].length_m, 30.5 * FT, 1e-9);
+  assert.equal(c[2].description, '5" HWDP'); assert.equal(c[2].quantity, 1); near(c[2].length_m, 3 * 30.5 * FT, 1e-9);
   near(c[1].od_mm, 6.75 * IN, 1e-9); near(c[1].id_mm, 2.143 * IN, 1e-9);
   near(c[3].id_mm, 2.75 * IN, 1e-9);
   assert.equal(c[1].connection, '4-1/2" IF');
@@ -166,7 +166,7 @@ test('directional BHA sheet: gauge/body OD, bit size from its name, remarks, bac
   near(c[0].od_mm, 12.25 * IN, 1e-9); assert.match(c[0].notes, /Nozzles 6\*14/);
   near(c[1].od_mm, 8 * IN, 1e-9); assert.match(c[1].notes, /Gauge 12 in/); assert.match(c[1].notes, /Float valve fitted/);
   assert.ok(!/VENDOR/.test(c[1].notes));
-  assert.equal(c[3].quantity, 2); assert.match(c[3].notes, /F\/C TOP@60/);
+  assert.equal(c[3].quantity, 1); assert.match(c[3].notes, /F\/C TOP@60/);
   near(totalFt(bha), 98.2, 1e-9);
 });
 
@@ -193,7 +193,7 @@ test('design-software export: clean table on a hidden sheet, units row, top-down
   assert.ok(preview.general.some((g) => /top down/.test(g.message)));
   const c = bha.components;
   assert.deepEqual(c.map((x) => x.component_type), ['Bit', 'RSS', 'HWDP', 'Drill pipe']);
-  assert.equal(c[2].quantity, 10); near(c[2].length_m, 31 * FT, 1e-9); near(c[2].tj_od_mm, 6.5 * IN, 1e-9);
+  assert.equal(c[2].quantity, 1); near(c[2].length_m, 10 * 31 * FT, 1e-9); near(c[2].tj_od_mm, 6.5 * IN, 1e-9);
   assert.match(c[1].notes, /Max OD 8.4/);
   near(totalFt(bha), 367, 1e-9);
 });
@@ -215,7 +215,7 @@ test('work string PDF report: numbered rows with connections, item and total len
   assert.equal(preview.summary.rejected, 0);
   const c = bha.components;
   assert.deepEqual(c.map((x) => x.component_type), ['Bit', 'Motor', 'Drill collar', 'Drill pipe']);
-  assert.equal(c[3].quantity, 100); near(c[3].tj_od_mm, 6.625 * IN, 1e-9);
+  assert.equal(c[3].quantity, 1); near(c[3].tj_od_mm, 6.625 * IN, 1e-9);
   assert.match(c[1].notes, /Max OD 12/);
   near(totalFt(bha), 3236, 1e-9);
   assert.equal(bha.source, 'pdf');
