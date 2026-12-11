@@ -6,6 +6,8 @@
 // dm: { treatment, comments, engineering: [], services: [], suggest, currency, carried, sub }.
 
 const DMR_MAX = { engineering: 5, services: 9 };
+// 18.0 Daily mud engineer service: the roles offered for the description.
+const ENG_ROLES = ['Mud Supervisor', 'Mud Engineer', 'Night Mud Engineer'];
 
 // A text box with formatting: font, size, bold, italic, underline, strikethrough, superscript / subscript and colour of
 // the selected text, bullet and numbered lists, alignment and indent of its paragraphs, undo / redo (RichText).
@@ -137,13 +139,27 @@ function chargesTab(body, dm, cb) {
     const inSec = (p.by[sk] || 0) + q; const all = p.qty + q;
     return `<b>${esc(fq(all))}</b>${secs.length > 1 && Math.abs(inSec - all) > 1e-9 ? `<div class="small muted">${esc(fq(inSec))} in ${esc(secName(sid))}</div>` : ''}`;
   };
+  // Mud engineer service: the description from a list (the usual roles and those used on earlier reports of the
+  // well), or "Other…" to type one.
+  const engList = (() => {
+    const seen = new Set(); const out = [];
+    for (const d of [...ENG_ROLES, ...Object.values((dm.prior || {}).engineering || {}).map((p) => p.name), ...dm.engineering.map((l) => l.description)]) {
+      const s = String(d || '').trim(); if (!s || seen.has(key(s))) continue; seen.add(key(s)); out.push(s);
+    }
+    return out;
+  })();
+  const descCell = (l, i) => {
+    if (kind !== 'engineering' || l._other) return `<span style="display:inline-flex;gap:4px"><input data-i="${i}" data-f="description" style="min-width:200px;text-align:left" value="${esc(l.description || '')}" placeholder="${kind === 'engineering' ? 'e.g. Mud Supervisor-2' : 'e.g. Solids control package'}" ${ro ? 'readonly' : ''}>${kind === 'engineering' && !ro ? `<button class="btn sm" type="button" data-dlist="${i}" title="Back to the list">List</button>` : ''}</span>`;
+    const cur = String(l.description || '').trim();
+    return `<select data-i="${i}" data-f="description" style="min-width:200px" ${ro ? 'disabled' : ''}><option value="" ${cur ? '' : 'selected'}>Choose…</option>${engList.map((d) => `<option value="${esc(d)}" ${key(d) === key(cur) ? 'selected' : ''}>${esc(d)}</option>`).join('')}<option value="__other">Other… (type it)</option></select>`;
+  };
   const secSel = (l, i) => `<select data-i="${i}" data-f="section_id" ${ro ? 'disabled' : ''}>${secs.length ? '' : '<option value="">No sections in Well Master</option>'}${(l.section_id === null || l.section_id === undefined) && !dm.section_id && secs.length ? '<option value="">Pick the section</option>' : ''}${secs.map((s) => `<option value="${esc(s.id)}" ${Number(l.section_id ?? dm.section_id) === Number(s.id) ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}</select>`;
   body.innerHTML = `${secHead('sc', `<span class="muted sec-sub">Today: ${esc(money(total('engineering') + total('services')))} ${esc(cur)}</span>`)}
     ${dm.carried ? '<div class="notice">The lines are carried from the previous report (services without the quantity): check them and save.</div>' : ''}
     <div class="seg" id="scSub">${['engineering', 'services'].map((k) => `<button data-ssub="${k}" class="${k === kind ? 'on' : ''}">${esc(label[k])} <span class="cnt">${dm[k].length}</span></button>`).join('')}</div>
     <div class="checks"><table class="edit compact" id="scT"><thead><tr><th>Description</th><th>Section charged</th><th class="num">${qn}</th><th class="num" title="This report and the earlier reports of the well (same description)">Cumulative ${qn.toLowerCase()}</th><th class="num">Rate${cur ? ` (${esc(cur)})` : ''}</th><th class="num">Cost${cur ? ` (${esc(cur)})` : ''}</th>${ro ? '' : '<th></th>'}</tr></thead><tbody>
       ${ls.map((l, i) => `<tr>
-        <td><input data-i="${i}" data-f="description" style="min-width:200px;text-align:left" value="${esc(l.description || '')}" placeholder="${kind === 'engineering' ? 'e.g. Mud Supervisor-1' : 'e.g. Solids control package'}" ${ro ? 'readonly' : ''}></td>
+        <td>${descCell(l, i)}</td>
         <td>${secSel(l, i)}</td>
         <td><input data-i="${i}" data-f="qty" type="number" step="any" min="0" value="${esc(l.qty ?? '')}" ${ro ? 'readonly' : ''}></td>
         <td class="num calc" data-cum="${i}">${cumHtml(l)}</td>
@@ -160,6 +176,7 @@ function chargesTab(body, dm, cb) {
     inp[inp.tagName === 'SELECT' ? 'onchange' : 'oninput'] = () => {
       const l = ls[Number(inp.dataset.i)];
       const f = inp.dataset.f;
+      if (f === 'description' && inp.value === '__other') { l._other = true; l.description = ''; chargesTab(body, dm, cb); const el = $(`#scT input[data-i="${inp.dataset.i}"][data-f="description"]`, body); if (el) el.focus(); return; }
       l[f] = f === 'description' ? inp.value : inp.value === '' ? null : Number(inp.value);
       const c = $(`[data-cost="${inp.dataset.i}"]`, body);
       if (c) c.textContent = money(cost(l));
@@ -170,6 +187,7 @@ function chargesTab(body, dm, cb) {
       cb.changed();
     };
   });
+  $$('[data-dlist]', body).forEach((b) => { b.onclick = () => { delete ls[Number(b.dataset.dlist)]._other; chargesTab(body, dm, cb); }; });
   $$('[data-del]', body).forEach((b) => { b.onclick = () => { ls.splice(Number(b.dataset.del), 1); cb.changed(); chargesTab(body, dm, cb); }; });
   if ($('#scAdd', body)) $('#scAdd', body).onclick = () => { ls.push({ description: '', section_id: dm.section_id || null, qty: null, rate: null }); cb.changed(); chargesTab(body, dm, cb); };
   $$('[data-ssub]', body).forEach((b) => { b.onclick = () => { dm.sub = b.dataset.ssub; chargesTab(body, dm, cb); }; });

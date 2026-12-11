@@ -329,6 +329,36 @@ function evaluateFluids(locs, tx, o = {}) {
     if (fillLoc || sysFill) { /* taken from the pit or the system (or warned above) */ }
     else if (Math.abs(fill) > EPS) warnings.push({ section: SECTION, message: 'No pit chosen to fill the hole: the change in hole volume is not taken from any pit.' });
   } else if (holeLoc) warnings.push({ section: SECTION, message: `Hole volume not calculated: ${hole.calc ? hole.calc.reason : 'no well geometry'}. The hole is kept from its own movements.` });
+  // Volumes shown with few decimals (Well configuration → Decimal): a tank that would close below zero by less than the
+  // screen can show (half of the last digit, o.round_m3) was emptied. Example: 249.56 bbl shown as 250 and 250 bbl
+  // transferred out. What leaves it last (transfer, loss, sent out) is cut by that much; the tank it went to gets that much less.
+  const round = num(o.round_m3) || 0;
+  const trims = [];
+  const closeOf = (l) => { const s = sums.get(l.key); return l.opening_m3 + s.base_fluid + s.water + s.built + s.product + s.weight + s.whole_mud + s.transfer_in - s.transfer_out_int + s.fill - s.loss - s.sent_out + s.adj; };
+  if (round > VTOL) for (const l of locs) {
+    if (l.kind !== 'pit') continue;
+    let short = -closeOf(l);
+    if (!(short > VTOL && short < round)) continue;
+    for (let i = tx.length - 1; i >= 0 && short > 1e-12; i--) {
+      const t = tx[i]; const v = num(t.volume_m3);
+      if (!(v > 0) || t.from_loc !== l.key || !['transfer', 'loss', 'transfer_out'].includes(t.tx_type)) continue;
+      if (t.tx_type === 'transfer' && (!sums.has(t.to_loc) || t.to_loc === t.from_loc)) continue;
+      const cut = Math.min(short, v);
+      const s = sums.get(l.key);
+      if (t.tx_type === 'transfer') {
+        s.transfer_out_int -= cut; sums.get(t.to_loc).transfer_in -= cut;
+        const b = byKey.get(t.to_loc);
+        if (!isEq(t)) { totals.transfer_m3 -= cut; if (!t.mix_id && b && b.kind === 'pit') totals.transfer_dir[`${l.system === 'reserve' ? 'reserve' : 'active'}_${b.system === 'reserve' ? 'reserve' : 'active'}`] -= cut; }
+      } else if (t.tx_type === 'loss') {
+        s.loss -= cut; totals.loss_m3 -= cut; if (t.sub_type in totals.losses) totals.losses[t.sub_type] -= cut; totals.loss_groups[lossGroup(t.sub_type)] -= cut;
+      } else {
+        s.sent_out -= cut; totals.sent_out_m3 -= cut; if (t.sub_type in totals.sent) totals.sent[t.sub_type] -= cut; if (t.sub_type === 'Backload to mud plant') totals.backload_m3 -= cut;
+      }
+      trims.push({ key: l.key, name: l.name, ix: i, volume_m3: cut });
+      if (rows[i]) rows[i].trim_m3 = (rows[i].trim_m3 || 0) + cut;
+      short -= cut;
+    }
+  }
   const locations = locs.map((l) => {
     const s = sums.get(l.key);
     const mixed = s.base_fluid + s.water + s.built + s.product + s.weight;
@@ -377,7 +407,7 @@ function evaluateFluids(locs, tx, o = {}) {
   totals.circulating_m3 = totals.active_m3 + totals.hole_m3;
   // Balance of the whole location: transfers inside the well and the hole fill cancel out (unless no pit fills the hole).
   totals.balance_m3 = totals.opening_m3 + totals.received_m3 + totals.product_m3 + totals.weight_m3 - totals.loss_m3 - totals.sent_out_m3 + totals.adjust_m3 + (auto ? fill - fillTaken : 0);
-  return { rows, locations, by_fluid: [...byFluid.values()], stock, hole: hole.calc || null, totals, errors, warnings };
+  return { rows, locations, by_fluid: [...byFluid.values()], stock, hole: hole.calc || null, totals, errors, warnings, trims };
 }
 
 const TX_COLS = ['tx_type', 'sub_type', 'from_loc', 'to_loc', 'volume_m3', 'reference', 'remarks', 'fluid_id', 'fluid_label', 'unit_price', 'price_unit_m3', 'section_id', 'grp', 'grp_total_m3', 'conc_json', 'mix_id', 'entered_at', 'entered_by'];
@@ -514,7 +544,7 @@ const methods = {
     // Half of the last volume digit shown for the well, in m³: the hole fill typed for the tanks matches within it.
     let fillTol = 1e-6;
     try { const wu = this.wellUnits(report.well_id); const u = wu.units.volume; const d = wu.decimals && wu.decimals.volume !== null && wu.decimals.volume !== undefined ? wu.decimals.volume : (Units.DECIMALS[Units.resolveUnit('volume', u)] ?? 2); fillTol = Units.toCanonical(0.5 * 10 ** -d, 'volume', u) || 1e-6; } catch (e) { fillTol = 1e-6; }
-    const opts = { products, measured, hole: { calc, fill_loc: fillLoc, fill_dist: fillDist, fill_tol: fillTol }, fluids };
+    const opts = { products, measured, hole: { calc, fill_loc: fillLoc, fill_dist: fillDist, fill_tol: fillTol }, fluids, round_m3: fillTol };
     let res = evaluateFluids(locs, data.tx, opts);
     // Losses from the Active or the Reserve system: split over its tanks by their volume before the loss.
     const sysTx = splitSysLosses(res.locations, data.tx);

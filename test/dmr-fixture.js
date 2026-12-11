@@ -36,7 +36,7 @@ async function buildDmrWell({ fluid = 'OBM' } = {}) {
 
   const geo = (md) => ({ md_m: md, tvd_m: md - 10, inc_deg: 12.5, azi_deg: 145.25, bit_depth_m: md, bha_id: bhaId, interval_id: null, formation: 'SYN FORMATION',
     operator_rep: 'Op Rep', contractor_rep: 'DC Rep', activity: 'Drilling', engineer1_id: eng1, engineer2_id: eng2,
-    rpm_min: 100, rpm_max: 140, rop_min_mh: 10, rop_max_mh: 20, wob_min_kn: 40, wob_max_kn: 80, drilling_hours: 18, pu_weight_kn: 600, so_weight_kn: 500, rot_weight_kn: 550,
+    rpm_min: 100, rpm_max: 140, rop_min_mh: 10, rop_max_mh: 20, wob_min_kn: 40, wob_max_kn: 80, drilling_hours: 18, pu_weight_kn: 600, so_weight_kn: 500, rot_weight_kn: 550, torque_on_knm: 20, torque_off_knm: 14,
     casing: [{ description: '13-3/8"', od_mm: 13.375 * IN, id_mm: 12.415 * IN, top_md_m: 0, shoe_md_m: 600, cemented: true, hole_mm: 17.5 * IN },
       { description: '9-5/8"', od_mm: 9.625 * IN, id_mm: 8.681 * IN, top_md_m: 0, shoe_md_m: 1450, cemented: true, toc_md_m: 900, hole_mm: 12.25 * IN }],
     openhole: { hole_size_mm: 8.5 * IN, start_md_m: 1450, end_md_m: md, washout_pct: 5 },

@@ -12,7 +12,9 @@ const ACTIVITIES = ['Drilling', 'Sliding', 'Reaming', 'Circulating', 'Tripping i
 const DRILLING_CATS = ['Drilling', 'Sliding'];
 const S2_COLS = ['dmr_no', 'report_time', 'engineer1_id', 'engineer2_id', 'operator_rep', 'contractor_rep', 'activity', 'md_m', 'tvd_m', 'inc_deg', 'azi_deg',
   'interval_id', 'interval_label', 'formation', 'npt_hours', 'bha_id', 'bit_depth_m', 'string_out', 'wob_min_kn', 'wob_max_kn', 'rpm_min', 'rpm_max', 'rop_min_mh', 'rop_max_mh',
-  'drilling_hours', 'rot_weight_kn', 'so_weight_kn', 'pu_weight_kn'];
+  'drilling_hours', 'rot_weight_kn', 'so_weight_kn', 'pu_weight_kn', 'torque_on_knm', 'torque_off_knm'];
+// 9.0 Drilling parameters: drilling (on-bottom) torque and off-bottom torque, in kN·m.
+const V35_SQL = 'ALTER TABLE report_s2 ADD COLUMN torque_on_knm REAL; ALTER TABLE report_s2 ADD COLUMN torque_off_knm REAL;';
 const TEXT = new Set(['dmr_no', 'report_time', 'operator_rep', 'contractor_rep', 'activity', 'interval_label', 'formation']);
 const FT = 0.3048;
 
@@ -142,6 +144,8 @@ function evaluate(p0, ctx) {
   }
   if (num(p.pump_pressure_kpa) !== null && p.pump_pressure_kpa < 0) errors.push({ section: '2.8', message: 'Pump pressure cannot be negative.' });
   if (num(p.pu_weight_kn) !== null && num(p.rot_weight_kn) !== null && p.pu_weight_kn < p.rot_weight_kn) warnings.push({ section: '2.8', message: 'Pick-up weight is less than the rotating weight.' });
+  for (const [k, label] of [['torque_on_knm', 'Drilling torque'], ['torque_off_knm', 'Off-bottom torque']]) if (num(p[k]) !== null && p[k] < 0) errors.push({ section: '2.8', message: `${label} cannot be negative.` });
+  if (num(p.torque_on_knm) !== null && num(p.torque_off_knm) !== null && p.torque_off_knm > p.torque_on_knm) warnings.push({ section: '2.8', message: 'Off-bottom torque is more than the drilling torque: check the two values (the drilling torque, on bottom, is usually the higher one).' });
   if (num(p.so_weight_kn) !== null && num(p.rot_weight_kn) !== null && p.so_weight_kn > p.rot_weight_kn) warnings.push({ section: '2.8', message: 'Slack-off weight is more than the rotating weight.' });
   return { errors, warnings, calc };
 }
@@ -163,7 +167,7 @@ const methods = {
     const carried = !saved && !!from;
     if (!s2) {
       // Out of the hole at the end of the previous report: this one starts out of the hole too.
-      const keep = ['engineer1_id', 'engineer2_id', 'operator_rep', 'contractor_rep', 'interval_id', 'interval_label', 'formation', 'bha_id', 'string_out', 'wob_min_kn', 'wob_max_kn', 'rpm_min', 'rpm_max', 'rot_weight_kn', 'so_weight_kn', 'pu_weight_kn'];
+      const keep = ['engineer1_id', 'engineer2_id', 'operator_rep', 'contractor_rep', 'interval_id', 'interval_label', 'formation', 'bha_id', 'string_out', 'wob_min_kn', 'wob_max_kn', 'rpm_min', 'rpm_max', 'rot_weight_kn', 'so_weight_kn', 'pu_weight_kn', 'torque_on_knm', 'torque_off_knm'];
       s2 = { report_id: reportId, ...(prevS2 ? Object.fromEntries(keep.map((k) => [k, prevS2[k]])) : {}) };
     }
     s2.string_out = isOut(s2);
@@ -283,4 +287,4 @@ const methods = {
 
 const perms = { getReportS2: 'read', validateReportS2: 'read', saveReportS2: 'edit' };
 const V32_SQL = 'ALTER TABLE report_s2 ADD COLUMN string_out INTEGER;';
-module.exports = { V32_SQL, isOut,  methods, perms, evaluate, ACTIVITIES, timeHours };
+module.exports = { V32_SQL, V35_SQL, isOut,  methods, perms, evaluate, ACTIVITIES, timeHours };

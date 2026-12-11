@@ -22,11 +22,8 @@ function concTab(body, d, ctx) {
   const ro = !can('edit');
   const P = d.products;
   const mud = d.mud_kgm3;
-  const name = (pid) => d.names[pid] || `Product ${pid}`;
   const methodSel = (p) => `<select style="min-width:190px" data-cm="${p.product_id}" ${ro ? 'disabled' : ''}>${Object.entries(d.methods).map(([k, m]) => `<option value="${k}" ${p.method === k ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}</select>`;
   const unitSel = (p) => `<select style="min-width:110px" data-cu="${p.product_id}" ${ro ? 'disabled' : ''}>${Object.entries(d.units).map(([k, u]) => `<option value="${k}" ${p.conc_unit === k ? 'selected' : ''}>${esc(u.label)}</option>`).join('')}</select>`;
-  const masses = (pm) => Object.entries(pm || {}).filter(([, m]) => Math.abs(m) > 5e-7).map(([pid, m]) => `${name(pid)} ${concKg(m)}`).join('; ');
-  const vol = (v) => `${dv(v, 'volume', 1) || '0'} ${ul('volume')}`;
   body.innerHTML = `${secHead('2.15', `<span class="muted sec-sub">mass balance from report #1 to report #${esc(d.report_no)}${d.section ? ` · section ${esc(d.section)}` : ''}</span>`)}
     <div class="seg" id="ccMode"><button data-ccm="conc" class="${CONC_MODE.v === 'conc' ? 'on' : ''}">Concentration</button><button data-ccm="hist" class="${CONC_MODE.v === 'hist' ? 'on' : ''}">Transaction history</button></div>
     <div id="ccHist" class="${CONC_MODE.v === 'hist' ? '' : 'hidden'}"></div>
@@ -50,17 +47,13 @@ function concTab(body, d, ctx) {
         <td class="num out">${esc(concKg(p.lost_kg))}</td><td class="num out">${esc(concKg(p.dumped_kg))}</td><td class="num out">${esc(concKg(p.sent_kg))}</td><td class="num">${esc(concKg(p.neutral_kg))}</td>
         <td class="num close"><b>${esc(concKg(p.active_close_kg + p.reserve_close_kg) || '0')}</b></td><td class="num">${esc(concKg(p.to_reserve_kg))}</td><td class="num">${esc(concKg(p.to_active_kg))}</td>
         <td>${Math.abs(p.balance_kg) < 1e-6 ? '<span class="tag ok">balanced</span>' : `<span class="tag bad">${esc(p.balance_kg.toFixed(3))} kg</span>`}</td></tr>`).join('') || '<tr><td colspan="12" class="empty">Nothing yet.</td></tr>'}</tbody></table></div>
-    <h3>Sources of this report</h3>
-    <div class="checks"><table class="data compact" id="ccSrc"><thead><tr><th>Source</th><th>Report</th><th>Line</th><th>Transaction</th><th>Location</th><th class="num">Quantity / volume</th><th>Product mass (${esc(ul('mass'))})</th></tr></thead>
-      <tbody>${d.sources.map((s) => `<tr><td>${esc(s.source === '13.0' ? '13.0 Product inventory' : '14.0 Fluid inventory')}</td><td>#${esc(s.report_no)}</td><td>${s.line ? esc(s.line) : '–'}</td><td>${esc(s.kind)}</td><td>${esc(s.location || 'no pit')}</td>
-        <td class="num">${s.source === '13.0' ? `${esc(+s.qty.toFixed(3))} × ${esc(s.product || '')}` : esc(vol(s.volume_m3))}</td><td>${esc(s.source === '13.0' ? (s.mass_kg === null ? 'unknown' : concKg(s.mass_kg)) : masses(s.product_masses) || (s.note || ''))}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">No product or fluid lines on this report.</td></tr>'}</tbody></table></div>
     <h3>Checks</h3>
     <div id="ccChecks">${issuesList([...d.errors.map((m) => ({ severity: 'error', message: m })), ...d.warnings.map((m) => ({ severity: 'warning', message: m }))], 'Mass balance closes for every product; all data needed is there.')}</div>
     <ul class="hint" style="line-height:1.6">
       <li>The active system (Active and Suction pits and the hole) is circulated: one well-mixed mud with one concentration; each other pit has its own. Products consumed into a pit (13.0) add their mass; whole mud received adds the products of its fluid master formulation; base fluid and water add volume only (dilution). Every transfer, loss, dumping and transfer out (14.0) takes its volume at the concentration of the pit (or active system) it leaves at that moment, in the order of the lines; a transfer inside the active system moves volume only. Corrections keep the concentration. The calculated hole takes its change from the fill pit.</li>
       <li>Retained = product mass ÷ volume of the active system (Active and Suction pits + hole). Daily added = mass added to the active system today ÷ its closing volume (as if nothing was lost). Cumulative added = all mass added to date ÷ all mud built to date (initial pit volumes, whole mud, base fluid, water, product volume). Interval = mass added in the hole section ÷ (volume on location at its start + mud built in it).</li>
       <li>Calculation method per product (for this well): solids by mass (lb/bbl, kg/m³), liquid additives by volume (gal/bbl, vol %: need the product SG), dissolved chemicals (mg/L, or ppm by weight: needs the mud weight of 10.0). Mass of a quantity: pack size × quantity (Master inventory), for liquids × SG.</li>
-      <li>Nothing is stored: the balance is worked out again from the saved reports (and the lines on screen for this report) every time, so editing a report never counts anything twice. Each figure comes from the report and line listed under Sources.</li>
+      <li>Nothing is stored: the balance is worked out again from the saved reports (and the lines on screen for this report) every time, so editing a report never counts anything twice. The 13.0 and 14.0 lines behind the figures are under Transaction history.</li>
       <li>Transaction history: the saved 13.0 and 14.0 lines behind these figures, with Undo and Restore.</li>
     </ul></div>`;
   // Concentration or the transaction history behind it (13.0 lines by default), with undo.

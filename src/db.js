@@ -9,7 +9,7 @@ const path = require('path');
 const initSqlJs = require('sql.js');
 const { migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, migrateV7, migrateV8, migrateV9, migrateV10, migrateV11, migrateV12, migrateV13, migrateV14, migrateV15, migrateV16, migrateV17, migrateV18, migrateV19, migrateV20, migrateV21, migrateV22, migrateV23, migrateV24, migrateV25, migrateV26, migrateV27, migrateV28, migrateV29, migrateV30, migrateV31 } = require('./stage1/core');
 
-const SCHEMA_VERSION = 34;
+const SCHEMA_VERSION = 35;
 // Whole mud received in 14.0 Fluid inventory is part of the daily cost.
 const { FLUID_COST_SQL } = require('./stage2/reportfluids');
 
@@ -625,6 +625,20 @@ class MudDatabase {
       } catch (err) {
         this.db.run('ROLLBACK');
         throw new Error(`Database upgrade to version 34 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 35) {
+      // 9.0 Drilling parameters: drilling torque and off-bottom torque.
+      this.db.run('BEGIN');
+      try {
+        this.db.exec(require('./stage2/report2').V35_SQL);
+        const si = this._scalar("SELECT id FROM unit_profiles WHERE kind = 'si' AND builtin = 1");
+        if (si) this.db.run('INSERT OR IGNORE INTO unit_profile_items(profile_id, quantity, unit) VALUES (?,?,?)', [si, 'torque', 'kN.m']);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 35 failed, nothing was changed: ${err.message}`);
       }
       this._migrated = true;
     }

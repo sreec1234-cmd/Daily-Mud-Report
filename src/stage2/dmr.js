@@ -186,7 +186,7 @@ const methods = {
       for (const k of ['engineering', 'services']) {
         for (const l of cleanLines(r[`${k}_json`])) {
           const key = lineKey(l.description); if (!key || l.qty === null) continue;
-          const e = out[k][key] || (out[k][key] = { qty: 0, by: {} });
+          const e = out[k][key] || (out[k][key] = { qty: 0, by: {}, name: String(l.description).trim().replace(/\s+/g, ' ') });
           e.qty += l.qty;
           const s = lineSection(l, r); const sk = s === null ? 'none' : String(s);
           e.by[sk] = (e.by[sk] || 0) + l.qty;
@@ -637,8 +637,11 @@ const methods = {
     D.AT93 = param(lbf(s2.wob_min_kn), lbf(s2.wob_max_kn), 0);
     void mm;
     D.AT94 = f(degF(dmr.bhct_c), 1);
-    D.BM91 = f0(lbf(s2.pu_weight_kn)); D.BM92 = f0(lbf(s2.so_weight_kn)); D.BM94 = f0(lbf(s2.rot_weight_kn));
-    D.AZ93 = 'On-Bottom Rotate Weight (lbf)'; D.AZ94 = 'Off-Bottom Rotate Weight (lbf)';
+    D.BM91 = f0(lbf(s2.pu_weight_kn)); D.BM92 = f0(lbf(s2.so_weight_kn)); D.BM93 = f0(lbf(s2.rot_weight_kn));
+    D.AZ93 = 'Rotating Weight (lbf)'; D.AZ94 = 'Torque Drilling/Off-Btm (ft-lb)';
+    // Torque, kN·m to ft·lbf (1 ft·lbf = 1.3558179483314004 N·m): drilling (on bottom) / off bottom.
+    const ftlb = (v) => (num(v) === null ? null : v * 1000 / 1.3558179483314004);
+    D.BM94 = num(s2.torque_on_knm) !== null || num(s2.torque_off_knm) !== null ? `${f0(ftlb(s2.torque_on_knm)) || '-'}/${f0(ftlb(s2.torque_off_knm)) || '-'}` : '';
     const pumps = this.getReportPumps(reportId);
     const prow = ((pumps.check && pumps.check.rows) || []);
     if (prow.length > 4) warnings.push(`${prow.length} pumps; the DMR shows 4.`);

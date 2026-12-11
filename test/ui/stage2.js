@@ -521,11 +521,9 @@ async function tally(file) {
   await page.selectOption(`${fd} [data-drole="${pitR}"]`, 'active');
   await page.waitForSelector(`${fd} [data-drole="${pitR}"].active`);
   assert.match(await page.textContent(fd), /was Reserve/);
-  await page.waitForSelector(`#flTanks [data-tank="${pitR}"].active`);
   await shot('10e-receipt-tank-status');
   await page.selectOption(`${fd} [data-drole="${pitR}"]`, 'reserve');
   await page.waitForSelector(`${fd} [data-drole="${pitR}"].reserve`);
-  await page.waitForSelector(`#flTanks [data-tank="${pitR}"].reserve`);
   assert.doesNotMatch(await page.textContent(fd), /was Reserve/);
   assert.equal(await page.textContent(`${rc} [data-fc]`), '1,389.00', 'cost = 100 bbl × 13.89');
   await page.click('[data-fsub="transfer"]');
@@ -558,6 +556,9 @@ async function tally(file) {
   await page.waitForTimeout(600);
   assert.match(await locTxt(String(pitR)), /^110(\.0+)?$/, 'correction booked');
   assert.equal(await page.$eval('#flSub .on', (b) => b.dataset.fsub), 'adjustment');
+  // 14.1 Tank schematic (its own tab since build 72).
+  await shot('10f-fluid-inventory');
+  await page.click('#s2tabs [data-t="tk"]');
   await page.waitForFunction((a) => { const c = document.querySelector(`#flTanks [data-tank="${a}"]`); return c && /Barite \(synthetic\)/.test(c.textContent); }, String(pitA), { timeout: 8000 });
   assert.equal(await page.$$eval('#flTanks .tk-card.active, #flTanks .tk-card.hole', (c) => c.length), 2, 'Active 1 and the hole in the active system');
   assert.equal(await page.$$eval('#flTanks .tk-card.reserve', (c) => c.length), 1, 'Reserve 1');
@@ -565,8 +566,8 @@ async function tally(file) {
   assert.match(await page.textContent(`#flTanks [data-tank="${pitR}"]`), /% full/);
   await page.selectOption('#tkProd', { label: (await page.$$eval('#tkProd option', (o) => o.map((x) => x.textContent))).find((x) => /Barite/.test(x)) });
   assert.match(await page.textContent(`#flTanks [data-tank="${pitA}"] .tk-conc`), /Barite \(synthetic\)\s*[\d.]+/);
-  await shot('10f-fluid-inventory');
   if (shots) { const el = await page.$('#flTanks'); await el.screenshot({ path: path.join(shots, '10k-tank-schematic.png') }); }
+  await page.click('#s2tabs [data-t="2.14"]');
   step(`fluid inventory: whole mud from the fluid master with cost, transfer, downhole loss made up from the active pit, hole ${holeTxt} bbl calculated, measured volume booked`);
   noErrors('fluid inventory');
   // Active inventory: products and fluids together.

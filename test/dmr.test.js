@@ -88,6 +88,9 @@ test('OBM report: header, volume balance, mud checks, products and costs', async
   assert.equal(D('AR96'), '3200'); assert.equal(D('AT94'), (80 * 9 / 5 + 32).toFixed(1));
   assert.ok(n(D('AR97')) > 0); assert.ok(n(D('L91')) > 0); assert.match(D('L92'), /^\d+\/\d+\.\d$/); assert.match(D('AC92'), /^\d+\.\d\d\/\d+\.\d\d$/);
   assert.equal(D('AT91'), '100.0 - 140.0'); assert.equal(D('BM91'), String(Math.round(600 * 224.808943)));
+  // 9.0: rotating weight, and the drilling / off-bottom torque in ft-lb (1 ft·lbf = 1.3558179483314004 N·m).
+  assert.equal(D('AZ93'), 'Rotating Weight (lbf)'); assert.equal(D('BM93'), String(Math.round(550 * 224.808943)));
+  assert.equal(D('AZ94'), 'Torque Drilling/Off-Btm (ft-lb)'); assert.equal(D('BM94'), `${Math.round(20000 / 1.3558179483314004)}/${Math.round(14000 / 1.3558179483314004)}`);
   assert.equal(D('AY97'), 'Shaker 1'); assert.equal(D('BF97'), '120/120/140/140'); assert.equal(D('AY105'), 'HS centrifuge'); assert.equal(D('BK105'), (1920 / 119.826427).toFixed(2));
   // Cuttings: 100 m drilled with an 8 1/2 in bit.
   assert.equal(D('AT104'), (100 / 0.3048).toFixed(1));
@@ -232,8 +235,8 @@ test('18.0: cumulative days by service, the section each line is charged to, and
   const sec2 = db._run('INSERT INTO sections(well_id, hole_size, sort) VALUES (?,?,?)', [wellId, '6" hole', 9]);
   db.saveDmr(r1, { engineering: [{ description: 'Mud Supervisor-1', qty: 1, rate: 300 }, { description: 'Mud Engineer-2', qty: 0.5, rate: 200, section_id: sec2 }] });
   const g = db.getDmr(r2);
-  assert.deepEqual(g.prior.engineering['mud supervisor-1'], { qty: 1, by: { [sec]: 1 } }, 'blank section = section of the report');
-  assert.deepEqual(g.prior.engineering['mud engineer-2'], { qty: 0.5, by: { [sec2]: 0.5 } });
+  assert.deepEqual(g.prior.engineering['mud supervisor-1'], { qty: 1, by: { [sec]: 1 }, name: 'Mud Supervisor-1' }, 'blank section = section of the report');
+  assert.deepEqual(g.prior.engineering['mud engineer-2'], { qty: 0.5, by: { [sec2]: 0.5 }, name: 'Mud Engineer-2' });
   assert.equal(g.engineering[1].section_id, sec, 'carried lines are charged to the section of this report');
   // Same description with other spacing and case is the same service.
   db.saveDmr(r2, { engineering: [{ description: ' mud  supervisor-1 ', qty: 1, rate: 300, section_id: sec }, { description: 'Mud Engineer-2', qty: 1, rate: 200, section_id: sec2 }] });

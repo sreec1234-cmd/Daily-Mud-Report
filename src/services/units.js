@@ -44,6 +44,8 @@
     // Weight on bit and hook loads: 1 lbf = 4.4482216152605 N (exact by definition of the pound and g0);
     // 1 tonne-force = 9.80665 kN.
     force:       { label: 'Force (WOB, hook load)', canonical: 'kN', units: { klb: 4.4482216152605, kN: 1, lbf: 0.0044482216152605, tonf: 9.80665 } },
+    // Torque (drilling and off-bottom): 1 ft·lbf = 0.3048 m × 4.4482216152605 N = 1.3558179483314004 N·m.
+    torque:      { label: 'Torque', canonical: 'kN.m', units: { 'ft.lbf': 0.0013558179483314004, 'kft.lbf': 1.3558179483314004, 'kN.m': 1, 'N.m': 0.001 } },
     // Pipe weight per length: 1 lb/ft = 0.45359237 kg / 0.3048 m = 1.4881639435695537 kg/m.
     linear_weight: { label: 'Weight per length', canonical: 'kg/m', units: { 'lb/ft': 0.45359237 / FT, 'kg/m': 1 } },
     rotary_speed: { label: 'Rotary speed', canonical: 'rpm', units: { rpm: 1 } },
@@ -72,7 +74,7 @@
     'kg/m3': 'kg/m³', m3: 'm³', 'm3/min': 'm³/min', 'm3/hr': 'm³/hr', degC: '°C', degF: '°F', 'mPa.s': 'mPa·s',
     'lb/100ft2': 'lb/100ft²', 'deg/100ft': '°/100ft', 'deg/30m': '°/30m', 'deg/10m': '°/10m', deg: '°',
     'm3/stk': 'm³/stk', um: 'µm', 'g/cc': 'g/cm³', in2: 'in²', mm2: 'mm²',
-    '1/32in': '1/32 in', 'lb.s^n/100ft2': 'lb·sⁿ/100ft²', 'Pa.s^n': 'Pa·sⁿ', 'dyne.s^n/cm2': 'dyne·sⁿ/cm²', 'hp/in2': 'hp/in²', 'kW/cm2': 'kW/cm²', 'm3/m': 'm³/m',
+    '1/32in': '1/32 in', 'lb.s^n/100ft2': 'lb·sⁿ/100ft²', 'Pa.s^n': 'Pa·sⁿ', 'dyne.s^n/cm2': 'dyne·sⁿ/cm²', 'hp/in2': 'hp/in²', 'kW/cm2': 'kW/cm²', 'm3/m': 'm³/m', 'ft.lbf': 'ft·lbf', 'kft.lbf': 'kft·lbf', 'kN.m': 'kN·m', 'N.m': 'N·m',
   };
 
   const PROFILES = {
@@ -81,7 +83,7 @@
       pressure: 'psi', temperature: 'degF', volume: 'bbl', viscosity: 'cP', stress: 'lb/100ft2', fluid_loss: 'mL',
       concentration: 'ppb', rop: 'ft/hr', dogleg: 'deg/100ft', angle: 'deg', displacement: 'bbl/stk', mass: 'lb',
       concentration_ion: 'mg/L', voltage: 'V', percent: '%', screen_opening: 'um', funnel_viscosity: 's/qt',
-      force: 'klb', linear_weight: 'lb/ft', rotary_speed: 'rpm', area: 'in2', time_hours: 'hr',
+      force: 'klb', torque: 'ft.lbf', linear_weight: 'lb/ft', rotary_speed: 'rpm', area: 'in2', time_hours: 'hr',
       cake_thickness: '1/32in', titration: 'mL', consistency: 'lb.s^n/100ft2',
       velocity: 'ft/min', jet_velocity: 'ft/s', power: 'hp', power_density: 'hp/in2', pipe_capacity: 'bbl/ft',
     },
@@ -90,7 +92,7 @@
       pressure: 'kPa', temperature: 'degC', volume: 'm3', viscosity: 'cP', stress: 'Pa', fluid_loss: 'mL',
       concentration: 'kg/m3', rop: 'm/hr', dogleg: 'deg/30m', angle: 'deg', displacement: 'm3/stk', mass: 'kg',
       concentration_ion: 'mg/L', voltage: 'V', percent: '%', screen_opening: 'um', funnel_viscosity: 's/qt',
-      force: 'kN', linear_weight: 'kg/m', rotary_speed: 'rpm', area: 'mm2', time_hours: 'hr',
+      force: 'kN', torque: 'kN.m', linear_weight: 'kg/m', rotary_speed: 'rpm', area: 'mm2', time_hours: 'hr',
       cake_thickness: 'mm', titration: 'mL', consistency: 'Pa.s^n',
       velocity: 'm/min', jet_velocity: 'm/s', power: 'kW', power_density: 'kW/cm2', pipe_capacity: 'm3/m',
     },
@@ -170,7 +172,7 @@
   const DECIMALS = {
     ft: 1, m: 2, in: 3, mm: 1, ppg: 2, pcf: 1, sg: 3, 'kg/m3': 0, 'g/cc': 3, gpm: 0, 'bbl/min': 2, 'm3/hr': 2, 'm3/min': 3,
     psi: 0, kPa: 0, bar: 1, degF: 0, degC: 1, bbl: 1, m3: 2, cP: 0, Pa: 1, 'lb/100ft2': 0, ppb: 2, 'deg/100ft': 2, 'deg/30m': 2,
-    deg: 2, 'bbl/stk': 4, 'm3/stk': 5, 'gal/stk': 3, 'L/stk': 2, '1/32in': 0, 'Pa.s^n': 3, 'lb.s^n/100ft2': 3, 'dyne.s^n/cm2': 2, mL: 1, 'bbl/ft': 5, 'm3/m': 5, 'L/m': 2,
+    deg: 2, 'bbl/stk': 4, 'm3/stk': 5, 'gal/stk': 3, 'L/stk': 2, '1/32in': 0, 'Pa.s^n': 3, 'lb.s^n/100ft2': 3, 'dyne.s^n/cm2': 2, mL: 1, 'bbl/ft': 5, 'm3/m': 5, 'L/m': 2, 'ft.lbf': 0, 'kft.lbf': 1, 'kN.m': 2, 'N.m': 0,
   };
 
   function format(value, quantity, unit, decimals) {

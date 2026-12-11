@@ -73,7 +73,7 @@ function fld(f, val) {
   else if (f.type === 'textarea') input = `<textarea ${common}>${esc(val)}</textarea>`;
   else if (f.type === 'check') input = `<input type="checkbox" style="width:auto" ${common} ${val ? 'checked' : ''}>`;
   else if (f.type === 'calc') input = `<div class="calc" data-calc="${f.k}">${esc(val ?? '')}</div>`;
-  else input = `<input ${common} type="${f.type === 'number' ? 'number' : f.type || 'text'}" ${f.type === 'number' ? 'step="any"' : ''} ${f.list ? `list="${f.list}"` : ''} value="${esc(f.q ? dn(val, f.q) : val)}">`;
+  else input = `<input ${common} type="${f.type === 'number' ? 'number' : f.type || 'text'}" ${f.type === 'number' ? 'step="any"' : ''} ${f.list ? `list="${f.list}"` : ''} value="${esc(f.q ? dn(val, f.q) : f.type === 'number' && !blank(val) && Number.isFinite(Number(val)) ? +Number(val).toPrecision(12) : val)}">`;
   return `<div class="field ${f.cls || ''}" data-field="${f.k}">${lab}${input}${f.help ? `<div class="hint">${esc(f.help)}</div>` : ''}</div>`;
 }
 function fields(list, obj = {}) { return list.map((f) => fld(f, obj[f.k])).join(''); }

@@ -115,7 +115,6 @@
       // Fluid leaving k (to `to`, or off location as `kind`) at the concentration of k at that moment.
       const take = (k, v, to, kind) => {
         const pm = new Map();
-        if (V.get(k) < v - 1e-9 && locs.get(k).system !== 'hole') warnings.push(`${locs.get(k).name}: ${v.toFixed(3)} m³ taken out of ${Math.max(0, V.get(k)).toFixed(3)} m³ at that point of the day.`);
         if (!(to && poolOf(to) === poolOf(k))) {
           for (const [pid, c] of conc(k)) { const m = c * v; pm.set(pid, m); addM(k, pid, -m); if (to) addM(to, pid, m); else madd(flows[kind], pid, m); }
           if (to && sysOf(k) !== sysOf(to)) for (const [pid, m] of pm) madd(flows.moved[`${sysOf(k)}>${sysOf(to)}`], pid, m);
@@ -148,10 +147,13 @@
         madd(cum.added, p.id, mass);
         madd(secOf(secKey(l.section_id)).added, p.id, mass);
       }
-      // 2. Fluid lines from 14.0, in their order.
-      for (const t of d.tx || []) {
+      // 2. Fluid lines from 14.0. Fluid cannot leave a tank before it is in it: what comes in first (receipts, the water
+      // and base fluid of the mixes), then the transfers (a transfer out of a tank that does not hold it yet waits for the
+      // transfers into that tank), then the losses and what is sent out, then the adjustments (corrections to the
+      // measured volume), and last the levelling of equalized tanks (end of the day). The volumes of 14.0 do not depend on this order; the product masses carried do.
+      const one = (t) => {
         const v = Number(t.volume_m3);
-        if (!Number.isFinite(v) || v === 0) continue;
+        if (!Number.isFinite(v) || v === 0) return;
         const base = { source: '14.0', report_id: d.id, report_no: d.report_no, line: t.seq, kind: `${t.tx_type}${t.sub_type ? ` (${t.sub_type})` : ''}`, volume_m3: v, product_masses: null };
         if (t.tx_type === 'receipt' && locs.has(t.to_loc)) {
           V.set(t.to_loc, V.get(t.to_loc) + v); cum.built_m3 += v; secOf(secKey(t.section_id)).built_m3 += v;
@@ -173,7 +175,16 @@
           const pm = take(t.from_loc, v, null, kind);
           sources.push({ ...base, location: locs.get(t.from_loc).name, product_masses: Object.fromEntries(pm) });
         }
+      };
+      const rank = (t) => (String(t.grp || '').startsWith('eq:') ? 4 : t.tx_type === 'receipt' ? 0 : t.tx_type === 'transfer' ? 1 : t.tx_type === 'adjustment' ? 3 : 2);
+      const of = (r) => (d.tx || []).filter((t) => rank(t) === r);
+      of(0).forEach(one);
+      const pend = of(1);
+      while (pend.length) {
+        const i = pend.findIndex((t) => !locs.has(t.from_loc) || V.get(t.from_loc) >= Number(t.volume_m3) - 1e-9);
+        one(pend.splice(Math.max(0, i), 1)[0]);
       }
+      of(2).forEach(one); of(3).forEach(one); of(4).forEach(one);
       // 3. Hole volume calculated from the geometry: the change comes from the fill pit; the hole ends at its
       // calculated volume (an empty hole, on the first report, is full of the mud of the active pits).
       const H = [...locs.values()].find((l) => l.system === 'hole');
@@ -191,9 +202,10 @@
         if (holeStart <= 1e-12 && d.hole_m3 > 1e-12) warnings.push('The hole is taken as full of mud at the concentration of the active system (first report with a calculated hole volume): shown as volume correction.');
         if (Math.abs(V.get(H.key) - d.hole_m3) > 1e-12) neutral(H.key, d.hole_m3);
       }
-      // Negative masses (fluid taken before it arrived) are set to 0 and shown.
+      // Negative masses (more taken out of a tank than it held: the 14.0 volume balance shows it) are set to 0, as a
+      // volume correction.
       for (const [k, mm] of M) for (const [pid, m] of mm) {
-        if (m < -1e-9) { warnings.push(`${k === ACT ? 'Active system' : locs.get(k).name}: more ${ctx.products.get(pid) ? ctx.products.get(pid).name : 'product'} leaves than is in it; set to 0.`); madd(flows.neutral, pid, -m); mm.set(pid, 0); }
+        if (m < -1e-9) { madd(flows.neutral, pid, -m); mm.set(pid, 0); }
         else if (m < 0) mm.set(pid, 0);
       }
       const close = { active: sysTotals('active'), reserve: sysTotals('reserve') };

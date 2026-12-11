@@ -375,10 +375,10 @@ const S2_TABS = [
   ['2.1', '1.0', 'Well information'], ['2.2', '2.0', 'Cased hole'], ['2.3', '3.0', 'Open hole'], ['wp', '3.1', 'Well profile'], ['2.4', '4.0', 'Bit information'], ['2.5', '5.0', 'BHA'],
   ['2.7', '6.0', 'BHA visualization'], ['2.9', '8.0', 'Time distribution'], ['2.8', '9.0', 'Drilling parameters'],
   ['2.10', '10.0', 'Mud properties'], ['2.11', '11.0', 'Mud pumps'], ['2.12', '12.0', 'Solids control equipment'],
-  ['2.13', '13.0', 'Product inventory'], ['2.14', '14.0', 'Fluid inventory'], ['2.15', '15.0', 'Product concentration'], ['inv', '∑', 'Active inventory'],
+  ['2.13', '13.0', 'Product inventory'], ['2.14', '14.0', 'Fluid inventory'], ['tk', '14.1', 'Tank schematic'], ['2.15', '15.0', 'Product concentration'], ['inv', '∑', 'Active inventory'],
   ['2.16', '16.0', 'Hydraulics'], ['ur', '17.0', 'User remarks'], ['sc', '18.0', 'Daily service charges'],
 ];
-const S2_GROUPS = [['Well and hole', ['2.1', '2.2', '2.3', 'wp', '2.4']], ['Drill string and BHA', ['2.5', '2.7']], ['Operations', ['2.9', '2.8']], ['Fluids and circulation', ['2.10', '2.11']], ['Solids control', ['2.12']], ['Inventory', ['2.13', '2.14', '2.15', 'inv']], ['Hydraulics', ['2.16']], ['Remarks and charges', ['ur', 'sc']]];
+const S2_GROUPS = [['Well and hole', ['2.1', '2.2', '2.3', 'wp', '2.4']], ['Drill string and BHA', ['2.5', '2.7']], ['Operations', ['2.9', '2.8']], ['Fluids and circulation', ['2.10', '2.11']], ['Solids control', ['2.12']], ['Inventory', ['2.13', '2.14', 'tk', '2.15', 'inv']], ['Hydraulics', ['2.16']], ['Remarks and charges', ['ur', 'sc']]];
 const secNo = (k) => (S2_TABS.find((t) => t[0] === k) || [k, k])[1];
 const secName = (k) => { const t = S2_TABS.find((x) => x[0] === k); return t ? `${t[1]} ${t[2]}` : k; };
 // Checks: a click on a check opens its section, scrolls to the line or field and highlights it, says what to do and,
@@ -758,7 +758,9 @@ async function mountReportSections(host, o) {
         { k: 'rop_min_mh', label: 'ROP min', type: 'number', q: 'rop' }, { k: 'rop_max_mh', label: 'ROP max', type: 'number', q: 'rop' },
         { k: 'pump_pressure_kpa', label: 'Pump pressure (standpipe)', type: 'number', q: 'pressure' },
         { k: 'rot_weight_kn', label: 'Rotating weight', type: 'number', q: 'force' }, { k: 'so_weight_kn', label: 'Slack-off weight', type: 'number', q: 'force' },
-        { k: 'pu_weight_kn', label: 'Pick-up weight', type: 'number', q: 'force' }, { k: 'drilling_hours', label: 'Drilling hours (if no time distribution)', type: 'number', q: 'time_hours' },
+        { k: 'pu_weight_kn', label: 'Pick-up weight', type: 'number', q: 'force' },
+        { k: 'torque_on_knm', label: 'Drilling torque (on bottom)', type: 'number', q: 'torque' }, { k: 'torque_off_knm', label: 'Off-bottom torque', type: 'number', q: 'torque' },
+        { k: 'drilling_hours', label: 'Drilling hours (if no time distribution)', type: 'number', q: 'time_hours' },
       ], st.s2)}<div id="c28" style="display:contents"></div></div>
       <p class="hint">Average ROP = depth drilled since the previous report ÷ drilling hours (Drilling and Sliding rows of the time distribution). Pump pressure: the standpipe pressure while drilling; 16.0 Hydraulics compares it with the total pressure loss worked out, and the DMR shows it.</p>`;
       bind($('#dp'), st.s2);
@@ -954,9 +956,10 @@ async function mountReportSections(host, o) {
       changed: async (full) => { markDirty(); if (full) { await revalInv(); await tabs['2.14'](); return; } await revalInv(); redraw(); },
     };
     iv.cbRef = mcb; iv.flInfo = invFluid(); iv.flTanks = invTanks();
-    el.innerHTML = `<div class="pump-kpis" id="mixKpis" style="margin:8px 0"></div>${mixPanelHtml(iv, iv.flTanks, !can('edit'))}
-      <ul class="hint" style="line-height:1.6"><li>Mixing: set the volume to mix, the mud type and the mud weight; add the products (from the stock of 13.0 Product inventory: each one is a consumption line there, so the stock and the cost follow), the water and the base fluid. Volume mixed = weighting material + products + water + base fluid. Then put all of it into tanks of the Active or Reserve system and the hole: each tank gets its share in the volumes above (water, base fluid, products), and the hole share goes through the pit it is filled from.</li></ul>`;
+    el.innerHTML = `<div class="pump-kpis" id="mixKpis" style="margin:8px 0"></div>${mixPanelHtml(iv, iv.flTanks, !can('edit'), { prodRo: true })}
+      <ul class="hint" style="line-height:1.6"><li>Mixing: set the volume to mix, the mud type and the mud weight, the water and the base fluid. The products of the mix and their quantities come from 13.0 Product inventory (consumption lines there, so the stock and the cost follow): they are changed in 13.0 only. Volume mixed = weighting material + products + water + base fluid. Then put all of it into tanks of the Active or Reserve system and the hole: each tank gets its share in the volumes above (water, base fluid, products), and the hole share goes through the pit it is filled from.</li></ul>`;
     bindMixPanel(el, iv, iv.flTanks, mcb);
+    $$('[data-mxgo13]', el).forEach((b) => { b.onclick = () => { iv.sub = 'consumption'; openTab('2.13'); }; });
     redraw();
   };
   let flTmr;
@@ -986,6 +989,17 @@ async function mountReportSections(host, o) {
       } },
       conc: () => call('concentrationReport', o.id, { inventoryTx: iv.tx, fluidData: flPayload(), geometry: geoPayload() }),
     });
+  };
+  // 14.1 Tank schematic: every pit filled to its closing volume of 14.0 (as on screen), with the concentrations of 15.0.
+  tabs.tk = async () => {
+    await checkFluids();
+    renderCalc = () => {};
+    body.innerHTML = `${secHead('tk', '<span class="muted sec-sub">closing volumes of 14.0 Fluid inventory, concentrations of 15.0</span>')}<div id="flTanks" class="tk-wrap"></div>
+      <p class="hint">Each tank of the well filled to its closing volume of 14.0 Fluid inventory (with the lines on screen), grouped by Active and Reserve system and the hole. Pick a product to see its concentration in each tank (15.0 Product concentration).</p>`;
+    const draw = () => { const el = $('#flTanks', body); if (el && tab === 'tk') tankSchematic(el, flCheck || {}, fl.concData || null, fl.concErr || null); };
+    draw();
+    try { fl.concData = await call('concentrationReport', o.id, { inventoryTx: iv.tx, fluidData: flPayload(), geometry: geoPayload() }); fl.concErr = null; } catch (e) { fl.concData = null; fl.concErr = e.message; }
+    draw();
   };
   // Transaction history (14.0 and 15.0): undo and restore of saved lines. The lines of this report are read again
   // after a change to it; a report with unsaved changes on screen is saved first.
@@ -1651,7 +1665,7 @@ const mixFillPit = (tanks, fi) => {
 };
 // Products of a mix: the 13.0 consumption lines put into it, edited here (product from the well's product list with
 // its stock, quantity, fresh mix or treatment); volume and stock left come from the checks (mixRefresh).
-function mixProdTable(iv, m, ro) {
+function mixProdTable(iv, m, ro, prodRo) {
   const cat = iv.catalog || [];
   const groups = [...new Set(cat.map((p) => p.category || 'Other'))];
   const ck = iv.cbRef && iv.cbRef.getCheck ? iv.cbRef.getCheck() : null;
@@ -1659,7 +1673,13 @@ function mixProdTable(iv, m, ro) {
   const fq = (v) => (v === null || v === undefined ? '' : (+Number(v).toFixed(3)).toLocaleString('en-US', { maximumFractionDigits: 3 }));
   const rows = iv.tx.map((t, i) => [t, i]).filter(([t]) => t.tx_type === 'consumption' && t.mix_id === m.id);
   const sel = (i, cur) => `<select data-mpp="${i}" ${ro ? 'disabled' : ''} style="min-width:200px"><option value="">Choose a product…</option>${groups.map((g) => `<optgroup label="${esc(g)}">${cat.filter((p) => (p.category || 'Other') === g).map((p) => { const s0 = stockOf(p.product_id); return `<option value="${p.product_id}" ${Number(cur) === p.product_id ? 'selected' : ''}>${esc(p.name)} (${esc(p.unit || 'unit')})${s0 !== null ? ` · stock ${esc(fq(s0))}` : ''}</option>`; }).join('')}</optgroup>`).join('')}</select>`;
-  if (!rows.length) return '<div class="muted small">No products in this mix yet: add them below (from the product stock of 13.0), or in 13.0 Consumption with Added to: Active or Reserve.</div>';
+  if (!rows.length) return prodRo ? '<div class="muted small">No products in this mix yet: add them in 13.0 Product inventory → Consumption (Added to: Active or Reserve, and this mix).</div>'
+    : '<div class="muted small">No products in this mix yet: add them below (from the product stock of 13.0), or in 13.0 Consumption with Added to: Active or Reserve.</div>';
+  // 14.0: read only; the quantity is changed in 13.0 Product inventory only.
+  if (prodRo) return `<table class="compact fl-dist-t mix-prod"><thead><tr><th>Product</th><th>Used for</th><th class="num">Quantity</th><th class="num">${uh('Volume', 'volume')}</th><th class="num">Stock left</th></tr></thead><tbody>
+    ${rows.map(([t, i]) => { const p = cat.find((x) => x.product_id === Number(t.product_id)); return `<tr><td>${esc(p ? p.name : 'Product not chosen')}</td><td>${esc(t.sub_type || 'Fresh mix')}</td>
+      <td class="num" title="Change the quantity in 13.0 Product inventory"><b>${esc(fq(t.qty) || '0')}</b> <span class="u">${esc((p || {}).unit || '')}</span></td>
+      <td class="num calc" data-mpv="${i}"></td><td class="num calc" data-mps="${i}"></td></tr>`; }).join('')}</tbody></table>`;
   return `<table class="compact fl-dist-t mix-prod"><thead><tr><th>Product</th><th>Used for</th><th class="num">Quantity</th><th class="num">${uh('Volume', 'volume')}</th><th class="num">Stock left</th><th></th></tr></thead><tbody>
     ${rows.map(([t, i]) => { const p = cat.find((x) => x.product_id === Number(t.product_id)); return `<tr><td>${sel(i, t.product_id)}</td>
       <td><select data-mpt="${i}" ${ro ? 'disabled' : ''}>${['Fresh mix', 'Treatment'].map((x) => `<option ${(t.sub_type || 'Fresh mix') === x ? 'selected' : ''}>${x}</option>`).join('')}</select></td>
@@ -1672,7 +1692,7 @@ const nowStamp = () => { const d = new Date(); const p = (x) => String(x).padSta
 const sysCards = (attr, cur, tot, n, label) => ['active', 'reserve'].map((s) => `<button type="button" class="fill-card ${s} ${cur === s ? 'on' : ''}" ${attr}="${s}" ${n(s) ? '' : 'disabled'}>
   <span class="fc-k">${cur === s ? '✔ ' : ''}${esc(label(s))}</span><span class="fc-v">${esc(dv(tot(s), 'volume', 1) || '0')} <small>${esc(ul('volume'))}</small></span><span class="fc-s">${n(s)} tank${n(s) === 1 ? '' : 's'} · volume now</span></button>`).join('');
 const tankOpt = (x, cur, val = x.key) => `<option value="${esc(val)}" ${String(cur) === String(val) ? 'selected' : ''}>${esc(x.name)}${x.code ? ` · ${esc(x.code)}` : ''} — ${esc(dv(x.closing_m3, 'volume', 1) || '0')}${x.capacity_m3 > 0 ? ` of ${esc(dv(x.capacity_m3, 'volume', 1))}` : ''} ${esc(ul('volume'))}</option>`;
-function mixPanelHtml(iv, tanks, ro) {
+function mixPanelHtml(iv, tanks, ro, opt = {}) {
   const mixes = iv.mixes;
   const fi = iv.flInfo || {};
   const vIn = (m3) => { if (m3 === null || m3 === undefined || m3 === '') return ''; const v = dn(m3, 'volume'); return v === '' || v === null || v === undefined ? '' : String(+Number(v).toFixed(4)); };
@@ -1726,8 +1746,8 @@ function mixPanelHtml(iv, tanks, ro) {
         </div>
         <div>
           <div class="fl-dist-h" style="margin-bottom:4px">Products in this mix <span class="muted small">(from 13.0 Product inventory: booked there as consumption)</span></div>
-          ${mixProdTable(iv, m, ro)}
-          ${ro ? '' : `<button class="btn sm" type="button" data-mxprod="${k}" style="margin-top:6px" ${(iv.catalog || []).length ? '' : 'disabled title="No products for this well (Master inventory)"'}>+ Add a product to this mix</button>`}
+          ${mixProdTable(iv, m, ro, opt.prodRo)}
+          ${opt.prodRo ? `<button class="btn sm" type="button" data-mxgo13="${k}" style="margin-top:6px" title="The products and their quantities are changed in 13.0 Product inventory only">✎ Change products or quantities in 13.0 Product inventory</button>` : ro ? '' : `<button class="btn sm" type="button" data-mxprod="${k}" style="margin-top:6px" ${(iv.catalog || []).length ? '' : 'disabled title="No products for this well (Master inventory)"'}>+ Add a product to this mix</button>`}
         </div>
       </div>
       <div class="fl-dist-h" style="margin:10px 0 4px">Put the volume mixed into tanks of the Active or Reserve system and the hole</div>
@@ -2442,8 +2462,6 @@ function fluidsTab(body, fl, cb) {
       <tfoot id="flLocFoot"></tfoot></table></div>
     <h3>Equalized tanks</h3>
     <div id="flEq"></div>
-    <h3>Tank schematic</h3>
-    <div id="flTanks" class="tk-wrap"></div>
     <h3>Fluid stock (fluid master)</h3>
     <div class="checks" id="flStock"></div>
     <h3>Tank transaction history</h3>

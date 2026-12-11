@@ -36,9 +36,11 @@ function readForm(root) {
   for (const el of $$('[data-f]', root)) out[el.dataset.f] = el.type === 'checkbox' ? el.checked : el.value;
   return out;
 }
+// A number in a box without the noise of a unit conversion (1809.9999999999998 → 1810).
+const numIn = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? v : String(+Number(v).toPrecision(12)));
 const field = (label, name, value, { type = 'text', cls = '', list = '', step = 'any' } = {}) => `
   <div class="${cls}"><label>${esc(label)}</label>
-  <input data-f="${name}" type="${type}" ${type === 'number' ? `step="${step}"` : ''} value="${esc(value)}" ${list ? `list="${list}"` : ''}></div>`;
+  <input data-f="${name}" type="${type}" ${type === 'number' ? `step="${step}"` : ''} value="${esc(type === 'number' ? numIn(value) : value)}" ${list ? `list="${list}"` : ''}></div>`;
 
 // ---------- state ----------
 const state = {
