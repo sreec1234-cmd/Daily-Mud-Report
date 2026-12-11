@@ -1,5 +1,5 @@
 'use strict';
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
 async function unwrap(promise) {
   const res = await promise;
@@ -13,4 +13,6 @@ contextBridge.exposeInMainWorld('api', {
   backup: () => unwrap(ipcRenderer.invoke('app:backup')),
   showDb: () => ipcRenderer.invoke('app:showDb'),
   quit: () => ipcRenderer.invoke('app:quit'),
+  // Zoom of the window (Tutorial notes bar, View menu).
+  zoom: { get: () => webFrame.getZoomFactor(), set: (f) => webFrame.setZoomFactor(Number(f) || 1) },
 });

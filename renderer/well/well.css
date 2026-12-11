@@ -621,3 +621,15 @@ tr.go-hl > td { background: #fff3c4 !important; }
 
 /* 5.0 BHA: components listed above the one marked To surface (build 70) */
 #bhaGrid tr.row-above td { opacity: .5; }
+
+/* Tutorial notes and zoom (build 73): the notes of each page open in a pop-up (Tutorial notes), not on the page. */
+#main ul.hint, #main p.hint { display: none !important; }
+.tut-bar { position: fixed; right: 14px; bottom: 12px; z-index: 40; display: flex; gap: 8px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; box-shadow: 0 4px 16px rgba(0,0,0,.15); }
+.tut-bar .zm { display: inline-flex; gap: 2px; }
+.tut-bar #zmPct { min-width: 58px; }
+.tut-notes { font-size: 14px; line-height: 1.6; }
+.tut-notes ul.tut-block { padding-left: 20px; margin: 0 0 12px; }
+.tut-notes ul.tut-block li { margin-bottom: 6px; }
+.tut-notes p.tut-block { margin: 0 0 12px; }
+@media print { .tut-bar { display: none !important; } }
+#main { padding-bottom: 64px; }
