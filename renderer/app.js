@@ -169,8 +169,9 @@ async function viewDashboard() {
   if (!wells.length) {
     main.innerHTML = `<h1>Dashboard</h1>
       <div class="panel empty">Welcome. Start by checking your <b>Product list</b> prices, then create a well and its first daily report.<br><br>
-      <button class="btn primary" id="toWell">Create a well</button></div>`;
+      <button class="btn primary" id="toWell">Create a well</button> ${can('edit') ? '<button class="btn" id="wfImp" title="Add the well of a .dmrwell file, to check its reports">⤒ Import well file</button>' : ''}</div>`;
     $('#toWell').onclick = () => go('well', null);
+    if ($('#wfImp')) $('#wfImp').onclick = () => importWellFile();
     return;
   }
   if (!wells.some((w) => w.id === state.wellId)) state.wellId = wells[0].id;
@@ -244,8 +245,9 @@ async function viewReports() {
   if (!wells.length) {
     main.innerHTML = `<h1>Daily reports</h1>
       <div class="panel empty">No wells yet. Create a well first, then you can start daily reports for it.<br><br>
-      <button class="btn primary" id="toWell">Create a well</button></div>`;
+      <button class="btn primary" id="toWell">Create a well</button> ${can('edit') ? '<button class="btn" id="wfImp" title="Add the well of a .dmrwell file, to check its reports">⤒ Import well file</button>' : ''}</div>`;
     $('#toWell').onclick = () => go('well', null);
+    if ($('#wfImp')) $('#wfImp').onclick = () => importWellFile();
     return;
   }
   if (!wells.some((w) => w.id === state.wellId)) state.wellId = wells[0].id;
@@ -253,9 +255,11 @@ async function viewReports() {
   const s = { ...state.settings, currency: cur };
   main.innerHTML = `
     <h1>Daily reports</h1>
-    <div class="sub">Pick a well to see its reports. Click a report to open, view and edit it.</div>
+    <div class="sub">Pick a well to see its reports. Click a report to open, view and edit it.</div>${WELL_FILE_NOTES}
     <div class="toolbar">
       <div style="width:260px"><select id="wellSel">${wells.map((w) => `<option value="${w.id}" ${w.id === state.wellId ? 'selected' : ''}>${esc(w.name)}${w.rig_name ? ` (${esc(w.rig_name)})` : ''}</option>`).join('')}</select></div>
+      <button class="btn" id="wfDown" title="Everything of this well in one file: a backup, or to open on another computer">⤓ Download well file</button>
+      ${can('edit') ? '<button class="btn" id="wfImp" title="Add the well of a .dmrwell file, to check its reports">⤒ Import well file</button>' : ''}
       <span class="spacer"></span>
       <button class="btn primary" id="newRep">+ New daily report</button>
     </div>
@@ -268,6 +272,8 @@ async function viewReports() {
         <td>${esc(r.activity || '')}</td><td class="num">${money(r.daily_cost)}</td><td>${esc(r.updated_at)}</td></tr>`).join('')}
       </tbody></table>` : '<div class="empty">No reports for this well yet. Click "New daily report" to start report #1.</div>'}
     </div>`;
+  $('#wfDown').onclick = () => downloadWellFile(state.wellId, $('#wfDown'));
+  if ($('#wfImp')) $('#wfImp').onclick = () => importWellFile();
   $('#wellSel').onchange = (e) => { state.wellId = Number(e.target.value); localStorage.setItem('wellId', state.wellId); viewReports(); };
   $('#newRep').onclick = () => go('report', { wellId: state.wellId });
   $$('tr[data-id]').forEach((tr) => tr.addEventListener('click', () => go('report', { id: Number(tr.dataset.id) })));
@@ -528,16 +534,18 @@ async function viewWells() {
   const wells = await call('listWells');
   main.innerHTML = `
     <h1>Wells</h1>
-    <div class="sub">Create and edit wells, their rig and hole sections.</div>
-    <div class="toolbar"><span class="spacer"></span><button class="btn primary" id="newWell">+ New well</button></div>
+    <div class="sub">Create and edit wells, their rig and hole sections.</div>${WELL_FILE_NOTES}
+    <div class="toolbar"><span class="spacer"></span>${can('edit') ? '<button class="btn" id="wfImp" title="Add the well of a .dmrwell file, to check its reports">⤒ Import well file</button>' : ''} <button class="btn primary" id="newWell">+ New well</button></div>
     <div class="panel" style="padding:0">
-    ${wells.length ? `<table><thead><tr><th>Well</th><th>Rig</th><th>Field</th><th>Operator</th><th>Type</th><th>Spud date</th><th class="num">Reports</th><th>Last report</th></tr></thead>
+    ${wells.length ? `<table><thead><tr><th>Well</th><th>Rig</th><th>Field</th><th>Operator</th><th>Type</th><th>Spud date</th><th class="num">Reports</th><th>Last report</th><th></th></tr></thead>
       <tbody>${wells.map((w) => `<tr class="clickable" data-id="${w.id}"><td><b>${esc(w.name)}</b></td><td>${esc(w.rig_name || '')}</td><td>${esc(w.field || '')}</td>
-        <td>${esc(w.operator || '')}</td><td>${esc(w.well_type || '')}</td><td>${esc(w.spud_date || '')}</td><td class="num">${w.report_count}</td><td>${esc(w.last_report_date || '')}</td></tr>`).join('')}</tbody></table>`
+        <td>${esc(w.operator || '')}</td><td>${esc(w.well_type || '')}</td><td>${esc(w.spud_date || '')}</td><td class="num">${w.report_count}</td><td>${esc(w.last_report_date || '')}</td><td class="num"><button class="btn sm" data-wf="${w.id}" title="Everything of this well in one file">⤓ Download well file</button></td></tr>`).join('')}</tbody></table>`
       : '<div class="empty">No wells yet.</div>'}
     </div>`;
   $('#newWell').onclick = () => go('well', null);
-  $$('tr[data-id]').forEach((tr) => tr.addEventListener('click', () => go('well', Number(tr.dataset.id))));
+  if ($('#wfImp')) $('#wfImp').onclick = () => importWellFile();
+  $$('[data-wf]').forEach((b) => { b.onclick = () => downloadWellFile(b.dataset.wf, b); });
+  $$('tr[data-id]').forEach((tr) => tr.addEventListener('click', (e) => { if (!e.target.closest('button')) go('well', Number(tr.dataset.id)); }));
 }
 
 async function viewWell(id) {
@@ -546,7 +554,7 @@ async function viewWell(id) {
   const sections = well.sections.map((x) => ({ ...x }));
   main.innerHTML = `
     <div class="toolbar"><button class="btn" id="back">← All wells</button><span class="spacer"></span>
-      ${id ? '<button class="btn danger" id="del">Delete well</button><button class="btn" id="toReports">Open daily reports</button>' : ''}
+      ${id ? '<button class="btn danger" id="del">Delete well</button><button class="btn" id="wfDown">⤓ Download well file</button><button class="btn" id="toReports">Open daily reports</button>' : ''}
       <button class="btn primary" id="save">Save well</button></div>
     <h1>${id ? esc(well.name) : 'New well'}</h1>
     <div class="panel" id="wf"><h2>Well details</h2><div class="grid">
@@ -585,6 +593,7 @@ async function viewWell(id) {
     go('well', newId);
   };
   if (id) {
+    $('#wfDown').onclick = () => downloadWellFile(id, $('#wfDown'));
     $('#toReports').onclick = () => { state.wellId = id; localStorage.setItem('wellId', id); go('reports'); };
     $('#del').onclick = async () => {
       if (!confirm(`Delete well ${well.name} and ALL of its daily reports? This cannot be undone.`)) return;

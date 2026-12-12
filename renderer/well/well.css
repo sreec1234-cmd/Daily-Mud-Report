@@ -633,3 +633,5 @@ tr.go-hl > td { background: #fff3c4 !important; }
 .tut-notes p.tut-block { margin: 0 0 12px; }
 @media print { .tut-bar { display: none !important; } }
 #main { padding-bottom: 64px; }
+.wf-info { margin: 0 0 12px; }
+.wf-info td { padding: 3px 14px 3px 0; border: 0; }

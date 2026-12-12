@@ -187,8 +187,8 @@ s1view('s1-master', async (opts = {}) => {
   const archived = !!opts.archived;
   const rows = await call('listWellMasters', { search, includeArchived: archived });
   await loadUnits(null);
-  main.innerHTML = `<div class="page-head"><div><div class="crumb">Well management</div><h1>Well Master</h1><div class="muted">Every well, its setup status and configuration history.</div></div>
-      <span class="spacer"></span>${can('edit') ? '<button class="btn primary" id="newW">+ Create new well</button>' : ''}</div>
+  main.innerHTML = `<div class="page-head"><div><div class="crumb">Well management</div><h1>Well Master</h1><div class="muted">Every well, its setup status and configuration history.</div></div>${WELL_FILE_NOTES}
+      <span class="spacer"></span>${can('edit') ? '<button class="btn" id="wfImp" title="Add the well of a .dmrwell file, to check its reports">⤒ Import well file</button>' : ''} ${can('edit') ? '<button class="btn primary" id="newW">+ Create new well</button>' : ''}</div>
     <div class="toolbar"><input id="q" placeholder="Search by name, Well ID, rig, client or field" style="max-width:360px" value="${esc(search)}">
       <label style="display:flex;gap:6px;align-items:center;margin:0;font-size:12px"><input type="checkbox" id="arch" style="width:auto" ${archived ? 'checked' : ''}> Show archived</label></div>
     <div class="panel" style="padding:0">${dataTable([
@@ -202,9 +202,11 @@ s1view('s1-master', async (opts = {}) => {
   ], rows, {
     empty: search ? 'No well matches the search.' : 'No wells yet.',
     rowAttr: (r) => `class="clickable ${r.archived_at ? 'inactive' : ''}" data-id="${r.id}"`,
-    tools: (r) => `<button class="btn sm" data-hist="${r.id}">History</button>${can('edit') && !r.archived_at ? ` <button class="btn sm" data-dup="${r.id}">Duplicate</button>` : ''}${can('approve') ? (r.archived_at ? ` <button class="btn sm" data-res="${r.id}">Restore</button>` : ` <button class="btn sm danger" data-arc="${r.id}">Archive</button>`) : ''}`,
+    tools: (r) => `<button class="btn sm" data-wf="${r.id}" title="Everything of this well in one file: a backup, or to open on another computer">⤓ Well file</button> <button class="btn sm" data-hist="${r.id}">History</button>${can('edit') && !r.archived_at ? ` <button class="btn sm" data-dup="${r.id}">Duplicate</button>` : ''}${can('approve') ? (r.archived_at ? ` <button class="btn sm" data-res="${r.id}">Restore</button>` : ` <button class="btn sm danger" data-arc="${r.id}">Archive</button>`) : ''}`,
   })}</div>`;
   if ($('#newW')) $('#newW').onclick = () => go('s1-new');
+  if ($('#wfImp')) $('#wfImp').onclick = () => importWellFile();
+  $$('[data-wf]').forEach((b) => { b.onclick = () => downloadWellFile(b.dataset.wf, b); });
   let t;
   $('#q').oninput = (e) => { clearTimeout(t); t = setTimeout(async () => { await window.S1VIEWS['s1-master']({ search: e.target.value, archived }); const q = $('#q'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }, 250); };
   $('#arch').onchange = (e) => window.S1VIEWS['s1-master']({ search: $('#q').value, archived: e.target.checked });
