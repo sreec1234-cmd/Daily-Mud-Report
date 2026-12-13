@@ -625,6 +625,9 @@ tr.go-hl > td { background: #fff3c4 !important; }
 /* Tutorial notes and zoom (build 73): the notes of each page open in a pop-up (Tutorial notes), not on the page. */
 #main ul.hint, #main p.hint { display: none !important; }
 .tut-bar { position: fixed; right: 14px; bottom: 12px; z-index: 40; display: flex; gap: 8px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; box-shadow: 0 4px 16px rgba(0,0,0,.15); }
+.tut-bar { touch-action: none; user-select: none; }
+.tut-bar.moving, .tut-bar.moving * { cursor: grabbing !important; }
+.tut-bar .tut-grip { cursor: grab; padding: 2px 4px; font-size: 16px; line-height: 1; color: var(--muted); border-radius: 4px; }
 .tut-bar .zm { display: inline-flex; gap: 2px; }
 .tut-bar #zmPct { min-width: 58px; }
 .tut-notes { font-size: 14px; line-height: 1.6; }

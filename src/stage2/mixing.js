@@ -17,6 +17,7 @@
 // Each tank of a mix carries the mud type and the mud weight of the mud it receives.
 // Volumes in m3, mud weight in kg/m3.
 const { num, str } = require('../stage1/core');
+const Units = require('../services/units');
 
 const SECTION = '2.13';
 const SYSTEMS = ['active', 'reserve'];
@@ -131,9 +132,18 @@ function bindMixLines(tx, mixes) {
   });
 }
 
+// Volumes are typed and read in the unit and decimals of the well (show: { unit, decimals }): a difference those decimals
+// hide is no difference. Example, no decimals: 938 bbl put in of 937.9 bbl mixed reads "938 of 938". Hidden: the
+// difference itself rounds to 0, or both volumes read the same.
+function hiddenDiff(a, b, show) {
+  if (!show) return false;
+  const p = 10 ** show.decimals; const r = (v) => Math.round(Units.fromCanonical(v, 'volume', show.unit) * p + 1e-7);
+  return r(Math.abs(a - b)) === 0 || r(a) === r(b);
+}
+
 // mixes as typed; tx: 13.0 lines (consumption lines carry mix_id); products: Map id → product row (category, pack,
 // density); addedBy: (product, qty) → { volume_m3, mass_kg, reason }; pits: [{ id, name }].
-function evaluateMixes(mixesIn, tx, products, addedBy, pits = []) {
+function evaluateMixes(mixesIn, tx, products, addedBy, pits = [], show = null) {
   const errors = []; const warnings = [];
   const mixes = cleanMixes(mixesIn);
   const pitName = (id) => { if (id === HOLE) return 'Hole'; const p = pits.find((x) => x.id === Number(id)); return p ? p.name : null; };
@@ -195,7 +205,7 @@ function evaluateMixes(mixesIn, tx, products, addedBy, pits = []) {
       else if (t.to && t.to !== m.tank && (m.tank || !pits.length || (t.to === HOLE ? pitName(t.via) : pitName(t.to)))) moved += t.volume_m3;
     });
     // Volume balance: the volume mixed is all shared into the tanks and the hole (a mix with a mix tank keeps the rest).
-    const left = mixed - moved;
+    const left = !m.tank && moved > 0 && hiddenDiff(mixed, moved, show) ? 0 : mixed - moved;
     const balanced = mixed > TOL && Math.abs(left) <= TOL;
     // Without a volume to mix, only water or base fluid typed and not put into a tank is flagged (it would not be
     // booked anywhere); products not put in a tank are still consumed, and more put in than mixed comes from the mud
@@ -236,4 +246,4 @@ function withMixed(mixes, evaluated) {
   return cleanMixes(mixes).map((m) => (by.has(m.id) ? { ...m, mixed_m3: by.get(m.id) } : m));
 }
 
-module.exports = { HOLE, ACTIVE, V24_SQL, SECTION, cleanMixes, parseMixes, mixFluidLines, bindMixLines, shares, resolveHole, withMixed, evaluateMixes, makeUp, newMixId, isWeight };
+module.exports = { HOLE, ACTIVE, V24_SQL, SECTION, cleanMixes, parseMixes, mixFluidLines, bindMixLines, shares, resolveHole, withMixed, evaluateMixes, hiddenDiff, makeUp, newMixId, isWeight };

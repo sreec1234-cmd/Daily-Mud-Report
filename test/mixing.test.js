@@ -240,3 +240,17 @@ test('Volume to mix left empty: no message about the volume to mix or the mix ba
   const w = db.validateReportInventory(r1, tx, { mixes: [{ ...mixes[0], water_m3: 10 }] });
   assert.match(mixMsgs(w).join(' | '), /water and base fluid typed but only 0 m³ put into the tanks/);
 });
+
+test('build 75: a difference the volume decimals hide is not flagged; one they show is', () => {
+  const run = (water, typed, show) => MIX.evaluateMixes([{ id: 'a', name: 'A', target_m3: 938 * BBL, water_m3: water * BBL, transfers: typed.map((v, i) => ({ to: i + 1, volume_m3: v * BBL })) }], [], new Map(), null, [{ id: 1, name: 'T1' }, { id: 2, name: 'T2' }], show);
+  const bbl = (decimals) => ({ unit: 'bbl', decimals });
+  // 937.9 bbl mixed, 938 bbl typed: "938 of 938" without decimals.
+  const a = run(937.9, [900, 38], bbl(0));
+  assert.equal(a.mixes[0].left_m3, 0); assert.equal(a.mixes[0].balanced, true); assert.deepEqual(a.errors, []);
+  // Both read 938 although they are 0.8 bbl apart.
+  assert.equal(run(938.4, [900, 37.6], bbl(0)).mixes[0].balanced, true);
+  // With 1 or 2 decimals the 0.1 bbl shows, and is flagged; so is a whole barrel without decimals.
+  for (const r of [run(937.9, [900, 38], bbl(1)), run(937.9, [900, 38], bbl(2)), run(937, [900, 38], bbl(0))]) { assert.equal(r.mixes[0].balanced, false); assert.equal(r.errors.length, 1); }
+  // Nothing put in yet is never hidden.
+  assert.equal(run(0.4, [], bbl(0)).mixes[0].balanced, false);
+});

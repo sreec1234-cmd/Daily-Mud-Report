@@ -359,12 +359,14 @@ on screen for the report being edited, the saved lines for every earlier report)
   ECD / ESD with and without cuttings at the casing shoe and at TD, Bit data / fluid properties (jet velocity,
   HHP / HSI, PV / YP, n and K) and Circulation (strokes and minutes surface to bit, bottoms up, surface to surface,
   pits).
-- Read from the report: hole and drill string (1.0 to 5.0 with the BHA), nozzles and bit size (4.0), ROP (8.0), mud
+- Read from the report: hole and drill string (1.0 to 5.0 with the BHA), nozzles and bit size (4.0), ROP (9.0), mud
   weight and Fann readings of the chosen mud check (10.0, the last one by default), flow rate and SPM (11.0), active
   pit volume (14.0) and TVD from the actual survey (else the planned survey, else MD). Entered on 16.0: the mud check,
   the motor and downhole tool pressure losses and the cuttings density (SG 2.6 by default).
 - Equations: API RP 13D power law (`src/services/hydraulics.js`, the header lists each one). Total pressure loss
-  leaves out the surface equipment. ESD has no downhole temperature or pressure correction.
+  includes the surface equipment (case 4 by default). The bit loss uses a nozzle coefficient of 0.95 (ρ Q² / (10858 TFA²)).
+  Nearly equal 600 and 300 rpm readings (n under 0.2) are flagged: the friction factor is then very small and the drill
+  string loss reads low. ESD has no downhole temperature or pressure correction.
 - The inputs and the results are kept with the report when it is saved (`report_hydraulics`).
 
 ## Transaction history and undo (14.0 and 15.0)

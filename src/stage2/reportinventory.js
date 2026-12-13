@@ -251,10 +251,10 @@ const TX_COLS = ['tx_type', 'sub_type', 'product_id', 'qty', 'pit_id', 'pit_labe
 // checks added.
 // holePit: the pit a hole filled from the Active system goes through (the 14.0 fill pit). The volume mixed is worked
 // out first, so each tank of a mix gets exactly the volume typed for it (MIX.shares).
-function evaluateWithMixes(catalog, tx, pits, mixesIn, holePit = null) {
+function evaluateWithMixes(catalog, tx, pits, mixesIn, holePit = null, show = null) {
   const products = new Map(catalog.map((p) => [p.product_id, p]));
   const rm = MIX.resolveHole(mixesIn, holePit);
-  const m = MIX.evaluateMixes(rm, tx, products, addedBy, pits);
+  const m = MIX.evaluateMixes(rm, tx, products, addedBy, pits, show);
   const mixes = MIX.withMixed(rm, m.mixes);
   const res = evaluateInventory(catalog, MIX.bindMixLines(tx, mixes), pits);
   res.mixes = m.mixes; res.mix_totals = m.totals;
@@ -333,7 +333,7 @@ const methods = {
     return {
       tx, mixes, catalog, pits, legacy, saved: !!saved, sections: this._recapSections(report.well_id), report_section_id: report.section_id || null, cost_before: cum, prev_report_no: prev ? prev.report_no : null,
       options: { types: TYPES, pack_units: PACK_UNITS }, updated_at: saved ? saved.updated_at : null, updated_by: saved ? saved.updated_by : null,
-      check: evaluateWithMixes(catalog, tx, pits, mixes, this._holePit(report)),
+      check: evaluateWithMixes(catalog, tx, pits, mixes, this._holePit(report), this._volumeShown(report.well_id)),
     };
   },
 
@@ -341,7 +341,12 @@ const methods = {
   validateReportInventory(reportId, tx, { mixes, fillLoc = null } = {}) {
     const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
     if (!report) throw new Error('Report not found.');
-    return evaluateWithMixes(this._inventoryCatalog(report), (tx || []).map(cleanTx), this._inventoryPits(report.well_id), mixes === undefined ? this._savedMixes(reportId) : MIX.cleanMixes(mixes), this._holePit(report, fillLoc));
+    return evaluateWithMixes(this._inventoryCatalog(report), (tx || []).map(cleanTx), this._inventoryPits(report.well_id), mixes === undefined ? this._savedMixes(reportId) : MIX.cleanMixes(mixes), this._holePit(report, fillLoc), this._volumeShown(report.well_id));
+  },
+  // The unit and the decimals the volumes of a well are shown with.
+  _volumeShown(wellId) {
+    const wu = this.wellUnits(wellId); const unit = wu.units.volume; const d = wu.decimals ? wu.decimals.volume : null;
+    return { unit, decimals: d ?? 2 };
   },
   _savedMixes(reportId) {
     return MIX.parseMixes((this._get('SELECT mixes_json FROM report_inventory WHERE report_id = ?', [reportId]) || {}).mixes_json);
@@ -361,7 +366,7 @@ const methods = {
     const skipped = all.length - tx.length;
     const catalog = this._inventoryCatalog(report);
     const pits = this._inventoryPits(report.well_id);
-    const res = evaluateWithMixes(catalog, strict ? all : typed, pits, mixes, this._holePit(report, fillLoc));
+    const res = evaluateWithMixes(catalog, strict ? all : typed, pits, mixes, this._holePit(report, fillLoc), this._volumeShown(report.well_id));
     if (strict && res.errors.length) throw new Error(`Correct these before saving: ${res.errors.map((e) => `[${sectionName(e.section)}] ${e.message}`).join(' ')}`);
     return this._tx(() => {
       this._run('DELETE FROM report_inventory_tx WHERE report_id = ?', [reportId]);

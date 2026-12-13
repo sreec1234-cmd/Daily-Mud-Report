@@ -9,6 +9,8 @@ const { MudDatabase } = require('../src/db');
 const IN = 25.4; const FT = 0.3048; const GAL = 0.003785411784; const PPG = 119.826427; const PSI = 6.894757293; const BBL = 0.158987294928;
 // Surface equipment, case 4 (the default): 0.00001 × 4 × 10 ppg × (PV 20 / 10)^0.14 × 400^1.86 psi.
 const SURF4 = 0.00001 * 4 * 10 * (20 / 10) ** 0.14 * 400 ** 1.86;
+// Bit: 10 × 400² / (12031 × 0.95² × TFA²), TFA = 3 × 12/32".
+const BIT = 10 * 400 ** 2 / (12031 * 0.95 ** 2 * (3 * Math.PI / 4 * (12 / 32) ** 2) ** 2);
 const near = (a, b, tol) => assert.ok(a !== null && Math.abs(a - b) <= tol, `${a} is not within ${tol} of ${b}`);
 
 // 10,000 ft of 5" drill pipe (ID 4.276") in 8.5" hole; 10 ppg, 600/300/100/3 = 50/30/20/4; 400 gpm; 3 × 12/32".
@@ -27,11 +29,11 @@ test('power law, velocities, pressure losses and bit as worked by hand', () => {
   near(s.ds_vel_mmin / FT, 536.201, 1e-3); assert.equal(s.ds_regime, 'turbulent');
   near(s.ann_vel_mmin / FT, 207.492, 1e-3); assert.equal(s.ann_regime, 'laminar');
   near(s.ds_loss_kpa / PSI, 479.478, 1e-2); near(s.ann_loss_kpa / PSI, 145.247 * 1.5, 1e-2);
-  near(r.bit.dp_kpa / PSI, 1211.354, 1e-2); near(r.bit.jet_ms / FT, 387.276, 1e-2);
-  near(r.bit.hhp_kw / 0.745699872, 282.696, 1e-2); near(r.bit.hsi, 4.9819, 1e-3);
+  near(r.bit.dp_kpa / PSI, BIT, 1e-2); near(r.bit.jet_ms / FT, 387.276, 1e-2);
+  near(BIT, 1342.22, 1e-2); near(r.bit.hhp_kw / 0.745699872, 282.696 / 0.95 ** 2, 1e-2); near(r.bit.hsi, 4.9819 / 0.95 ** 2, 1e-3);
   near(SURF4, 30.48, 1e-2); near(r.losses.surface_kpa / PSI, SURF4, 1e-9); assert.equal(r.losses.surface_case, 4);
-  near(r.losses.total_kpa / PSI, SURF4 + 479.478 + 145.247 * 1.5 + 1211.354, 3e-2);
-  near(H.calculate({ ...base, surface_case: 0 }).losses.total_kpa / PSI, 479.478 + 145.247 * 1.5 + 1211.354, 3e-2);
+  near(r.losses.total_kpa / PSI, SURF4 + 479.478 + 145.247 * 1.5 + BIT, 3e-2);
+  near(H.calculate({ ...base, surface_case: 0 }).losses.total_kpa / PSI, 479.478 + 145.247 * 1.5 + BIT, 3e-2);
   near(H.calculate({ ...base, surface_case: 1 }).losses.surface_kpa / PSI, SURF4 * 22 / 4, 1e-6);
   near(r.losses.pct.surface + r.losses.pct.bit + r.losses.pct.ds + r.losses.pct.ann, 100, 1e-9);
   // Pump pressure against the total: within 20 % no warning, more is flagged.
@@ -54,7 +56,7 @@ test('power law, velocities, pressure losses and bit as worked by hand', () => {
 test('motor and tools, cuttings, survey TVD, and what is missing', () => {
   const r = H.calculate({ ...base, motor_kpa: 300 * PSI, tools_kpa: 100 * PSI, rop_mh: 60 * FT, survey: [{ md_m: 0, tvd_m: 0 }, { md_m: L, tvd_m: 8000 * FT }] });
   near(r.losses.motor_kpa / PSI, 300, 1e-9); near(r.losses.tools_kpa / PSI, 100, 1e-9);
-  near(r.losses.total_kpa / PSI, SURF4 + 479.478 + 145.247 * 1.5 + 1211.354 + 400, 3e-2);
+  near(r.losses.total_kpa / PSI, SURF4 + 479.478 + 145.247 * 1.5 + BIT + 400, 3e-2);
   // Cuttings: 60 ft/hr in 8.5" = 0.3940 ft³/min against 53.47 ft³/min of mud → Ca = 0.7316 %.
   const qc = 1 * Math.PI / 4 * (8.5 / 12) ** 2; const qm = 400 / 7.48051948;
   const ca = qc / (qc + qm);
@@ -99,7 +101,7 @@ test('16.0 of a daily report: geometry, BHA, bit, mud check, pumps; saved with t
   near(r.sections[2].length_m, 9.4 * 9, 1e-6);
   // Bit: 5 × 12/32".
   const A = 5 * Math.PI / 4 * (12 / 32) ** 2; const q = flow / GAL; const rho = 1210 / PPG;
-  near(r.bit.dp_kpa / PSI, rho * q * q / (12031 * A * A), 1e-3);
+  near(r.bit.dp_kpa / PSI, rho * q * q / (12031 * 0.95 ** 2 * A * A), 1e-3);
   near(r.shoe.md_m, 1450, 1e-9);
   assert.ok(r.td.ecd_kgm3 > 1210 && r.shoe.ecd_kgm3 > 1210, 'annular friction adds to the mud weight');
   assert.deepEqual(r.errors, []);
@@ -130,4 +132,13 @@ test('16.0 of a daily report: geometry, BHA, bit, mud check, pumps; saved with t
   // Without pumps: a clear reason.
   db.saveReportPumps(r1, [{ pump_id: p1, spm: 0 }]);
   assert.match(db.hydraulicsReport(r1).result.reason, /no flow rate/);
+});
+
+test('build 75: nozzle coefficient 0.95 in the bit loss; nearly equal 600 and 300 rpm readings are flagged', () => {
+  // 9.0 ppg, 800 gpm, TFA 0.3728 in²: 3446 psi without a nozzle coefficient, ÷ 0.95² with it (10858 in place of 12031).
+  const r = H.calculate({ ...base, mud: { ...base.mud, mw_kgm3: 9 * PPG }, flow_m3min: 800 * GAL, tfa_mm2: 0.3728 * IN ** 2 });
+  near(r.bit.dp_kpa / PSI, 800 ** 2 * 9 / (10858 * 0.3728 ** 2), 1); near(r.bit.dp_kpa / PSI * 0.95 ** 2, 3446, 2);
+  const low = H.calculate({ ...base, mud: { mw_kgm3: 9 * PPG, r600: 34, r300: 31, r100: 21, r3: 8 } });
+  assert.ok(low.warnings.some((w) => /600 and 300 rpm readings are nearly the same/.test(w)));
+  assert.ok(!H.calculate(base).warnings.some((w) => /nearly the same/.test(w)));
 });

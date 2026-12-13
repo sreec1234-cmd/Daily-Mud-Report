@@ -19,7 +19,7 @@
 //   hose, 6 ft × 3" swivel, 40 ft × 4" kelly).
 // Total pressure loss = surface equipment + drill string + bit + annulus + motor + downhole tools; it is what the
 //   pumps work against, so it is compared with the pump (standpipe) pressure of 9.0.
-// Bit: ΔP = ρ Q² / (12031 A²) psi (A = TFA, in²); jet velocity = 0.3208 Q / A ft/s; HHP = ΔP Q / 1714;
+// Bit: ΔP = ρ Q² / (12031 Cd² A²) psi (A = TFA, in²; Cd = 0.95, the nozzle coefficient: 12031 Cd² = 10858); jet velocity = 0.3208 Q / A ft/s; HHP = ΔP Q / 1714;
 //   HSI = HHP / (π/4 × bit size²).
 // ECD = MW + Σ annular ΔP above the depth / (0.052 × TVD). ESD = MW (no temperature or pressure correction).
 // Cuttings (+ Cut): volume fraction in the annulus Ca = ROP·A_bit / (ROP·A_bit + Q) (no slip), mud with cuttings
@@ -55,6 +55,8 @@
     if (re > rt) return { f: fTurb(n, re), regime: 'turbulent' };
     return { f: lam / rl + (re - rl) / 800 * (fTurb(n, rt) - lam / rl), regime: 'transitional' };
   }
+  const NOZZLE_CD = 0.95; // nozzle discharge coefficient
+  const LOW_N = 0.2; // below it the turbulent friction factor falls far under that of water: the losses read low
   // Surface equipment cases (Cse).
   const SURFACE_CASES = { 1: 22, 2: 8, 3: 5, 4: 4 };
   const surfaceLoss = (kase, rho, pv, qGpm) => { const c = SURFACE_CASES[kase]; if (!c || !(qGpm > 0) || !(rho > 0)) return 0; return 0.00001 * c * rho * (Math.max(pv, 0.1) / rho) ** 0.14 * qGpm ** 1.86; };
@@ -101,6 +103,7 @@
     if (!pl) return { ok: false, reason: 'no 600 and 300 rpm readings (10.0 Mud properties)', errors, warnings };
     if (Q === null || Q <= 0) return { ok: false, reason: 'no flow rate (11.0 Mud pumps: SPM of the running pumps)', errors, warnings };
     if (pl.ann_from !== '100/3') warnings.push('Annulus: no 100 and 3 rpm readings, the 600/300 power law is used for the annulus too.');
+    if (pl.n_pipe < LOW_N) warnings.push(`The 600 and 300 rpm readings are nearly the same (PV ${+pl.pv.toFixed(1)} cP, n ${pl.n_pipe.toFixed(2)}): the API RP 13D friction factor is then very small and the drill string loss is likely too low. Check the 600 and 300 rpm readings (10.0).`);
     const rho = mw / PPG; const qGpm = Q / GAL;
     const survey = (i.survey || []).filter((s) => num(s.md_m) !== null && num(s.tvd_m) !== null).sort((a, b) => a.md_m - b.md_m);
     if (!survey.length) warnings.push('No survey: TVD is taken as the MD (vertical well) for the ECD and ESD.');
@@ -134,7 +137,7 @@
     let bitRes = null;
     if (tfa > 0) {
       const A = tfa / IN_MM ** 2;
-      const dp = rho * qGpm * qGpm / (12031 * A * A);
+      const dp = rho * qGpm * qGpm / (12031 * NOZZLE_CD * NOZZLE_CD * A * A);
       const hhp = dp * qGpm / 1714;
       bitRes = { dp_psi: dp, jet_fts: 0.3208 * qGpm / A, hhp, hsi: bitD > 0 ? hhp / (Math.PI / 4 * (bitD / IN_MM) ** 2) : null };
       if (!(bitD > 0)) warnings.push('No bit size (4.0 Bit information): HSI not worked out.');
@@ -146,7 +149,7 @@
     const total = surf + ds + ann + bitDp + motor + tools;
     const pp = num(i.pump_pressure_kpa);
     const pump = pp !== null && pp > 0 ? { measured_kpa: pp, calc_kpa: total * PSI, diff_kpa: pp - total * PSI, diff_pct: total > 0 ? (pp / PSI - total) / total * 100 : null } : null;
-    if (pump && pump.diff_pct !== null && Math.abs(pump.diff_pct) > 20) warnings.push(`Pump pressure (9.0) is ${Math.abs(pump.diff_pct).toFixed(0)} % ${pump.diff_pct > 0 ? 'more' : 'less'} than the total pressure loss worked out: check the flow rate (11.0), nozzles (4.0), drill string IDs (5.0), the mud check and the surface equipment case.`);
+    if (pump && pump.diff_pct !== null && Math.abs(pump.diff_pct) > 20) warnings.push(`Pump pressure (9.0) is ${Math.abs(pump.diff_pct).toFixed(0)} % ${pump.diff_pct > 0 ? 'more' : 'less'} than the total pressure loss worked out: check the flow rate (11.0: SPM, liner, stroke, efficiency), nozzles (4.0), drill string IDs (5.0), the mud check and the surface equipment case.`);
     // ECD and ESD at the shoe and at TD; annular loss down to a depth (no flow below the bit).
     const annTo = (depth) => sections.reduce((acc, s) => {
       if (!s.ann || depth <= s.from_m) return acc;
@@ -193,5 +196,5 @@
     };
   }
 
-  return { calculate, powerLaw, friction, flow, tvdAt, surfaceLoss, SURFACE_CASES };
+  return { calculate, powerLaw, friction, flow, tvdAt, surfaceLoss, SURFACE_CASES, NOZZLE_CD };
 }));
