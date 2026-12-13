@@ -1063,14 +1063,14 @@ async function mountReportSections(host, o) {
   $$('#s2tabs [data-t]').forEach((b) => { b.onclick = () => { goHide(); openTab(b.dataset.t); }; });
   // Checks → the problem: the section (and its sub-tab), the line or field, highlighted, with what to do.
   const tankRoom = (x) => Math.max(0, (Number(x.capacity_m3) || 0) - Math.max(0, Number(x.closing_m3) || 0));
-  // Puts need m³ of a mix into tanks with room left (in proportion to the room; no row more than the tank holds): tanks of its own system first, then
+  // Puts need m³ of a mix into tanks with room left (in proportion to the room): tanks of its own system first, then
   // the other system. Returns the tanks used and what did not fit.
   const mixShare = (m, need, skip) => {
     let left = need; const put = [];
     for (const sys of [m.system, m.system === 'reserve' ? 'active' : 'reserve']) {
       if (left <= 1e-6) break;
       const room = invTanks().filter((x) => x.id && x.system === sys && x.status !== 'Out of service' && x.capacity_m3 > 0 && x.id !== skip && x.id !== Number(m.tank))
-        .map((x) => { const row = (m.transfers || []).find((t) => Number(t.to) === x.id); return [x, Math.min(tankRoom(x), x.capacity_m3 - (row ? Number(row.volume_m3) || 0 : 0))]; }).filter(([, r]) => r > 1e-6);
+        .map((x) => [x, tankRoom(x)]).filter(([, r]) => r > 1e-6);
       const tot = room.reduce((a, [, r]) => a + r, 0);
       if (tot <= 1e-6) continue;
       const f = Math.min(1, left / tot);
@@ -1101,7 +1101,7 @@ async function mountReportSections(host, o) {
     const m = iv.mixes[k]; const t = m && (m.transfers || [])[j]; if (!t) return;
     const x = invTanks().find((y) => y.id === Number(t.to)); if (!x) return;
     const v0 = Number(t.volume_m3) || 0;
-    const nv = Math.max(0, Math.min(v0 - Math.max(0, (Number(x.closing_m3) || 0) - x.capacity_m3), x.capacity_m3));
+    const nv = Math.max(0, v0 - Math.max(0, (Number(x.closing_m3) || 0) - x.capacity_m3));
     const move = v0 - nv;
     if (move <= 1e-6) { toast(`${x.name} has room for this row now.`); return; }
     t.volume_m3 = nv;
@@ -1131,13 +1131,7 @@ async function mountReportSections(host, o) {
       const r = { tab: '2.14', prep: () => { fl.sub = 'mix'; }, find: card };
       if (k < 0) return r;
       const m = iv.mixes[k];
-      if ((mm = msg.match(/into (.+?) is more than the total capacity/))) {
-        const x = invTanks().find((y) => y.name === mm[1]);
-        const j = x ? (m.transfers || []).findIndex((t) => Number(t.to) === x.id) : -1;
-        r.find = (b) => rowOf(b, j);
-        if (j >= 0) { r.focus = `[data-mxtv="${k}:${j}"]`; r.fix = { label: 'Move the extra to tanks with room', run: () => fixMixRow(k, j) }; }
-        r.tip = `${mm[1]} cannot take that much: lower the volume on this row and put the rest into other tanks (+ Tank), or let the program move the extra to tanks with room.`;
-      } else if ((mm = msg.match(/, transfer (\d+)/))) {
+      if ((mm = msg.match(/, transfer (\d+)/))) {
         const j = Number(mm[1]) - 1; r.find = (b) => rowOf(b, j); r.focus = `[data-mxtv="${k}:${j}"]`;
       } else if (/enter the volume to mix/.test(msg)) {
         r.find = (b) => { const i = $(`[data-mxk="target_m3"][data-mx="${k}"]`, b); return i && (i.closest('.field') || i); };
@@ -1167,7 +1161,10 @@ async function mountReportSections(host, o) {
       const locs = (flCheck && (flCheck.tanks || flCheck.locations)) || [];
       const l = locs.filter((x) => msg.startsWith(`${x.name}:`)).sort((a, b) => b.name.length - a.name.length)[0];
       if (l) {
-        return { tab: '2.14', find: (b) => $(`#flLoc tr[data-lk="${CSS.escape(l.key)}"]`, b),
+        // Over its capacity with a mix put into it: the extra of the mix can go into tanks with room.
+        const over = /more than its capacity/.test(msg); let mk = -1; let mj = -1;
+        if (over) (iv.mixes || []).forEach((m, k) => { if (mk >= 0 || m.tank) return; const j = (m.transfers || []).findIndex((t) => String(t.to) === String(l.key) && Number(t.volume_m3) > 0); if (j >= 0) { mk = k; mj = j; } });
+        return { ...(mk >= 0 ? { fix: { label: 'Move the extra of the mix to tanks with room', run: () => fixMixRow(mk, mj) } } : {}), tab: '2.14', find: (b) => $(`#flLoc tr[data-lk="${CSS.escape(l.key)}"]`, b),
           tip: /more fluid leaves/.test(msg) ? `More leaves ${l.name} today than it holds: lower a transfer, a loss or the hole fill taken from it (the columns of this row show each movement).`
             : /capacity/.test(msg) ? `${l.name} would hold more than its capacity: move some into another tank (Tank transfers) or put less into it.` : '' };
       }
@@ -1888,17 +1885,22 @@ function bindMixPanel(body, iv, tanks, cb) {
   }; });
   $$('[data-mxtv]', body).forEach((el) => {
     el.addEventListener('input', () => { const [k, j] = ix(el.dataset.mxtv); mixes[k].transfers[j].volume_m3 = el.value === '' ? null : cv(el.value, 'volume'); cb.changed(false); });
-    // More than the tank can hold: a pop-up when the volume is entered.
+    // The tank would close over its capacity: a pop-up when the volume is entered. Its closing volume (14.0, all lines of
+    // the day) as it was when the box was opened, with the change typed.
+    const tankOfRow = (t) => (t.to && t.to !== 'hole' ? (iv.flTanks || tanks).find((y) => y.id === Number(t.to)) : null);
+    let was = null;
+    el.addEventListener('focus', () => { const [k, j] = ix(el.dataset.mxtv); const t = mixes[k].transfers[j]; const x = tankOfRow(t); was = x ? { to: t.to, v: Number(t.volume_m3) || 0, closing: Number(x.closing_m3) || 0 } : null; });
     el.addEventListener('change', () => {
       const [k, j] = ix(el.dataset.mxtv); const t = mixes[k].transfers[j];
-      const x = t.to && t.to !== 'hole' ? tanks.find((y) => y.id === Number(t.to)) : null;
+      const x = tankOfRow(t);
       if (!x || !(x.capacity_m3 > 0) || !(Number(t.volume_m3) > 0)) return;
-      const into = mixes.reduce((a, mm) => a + (mm.transfers || []).filter((tt) => Number(tt.to) === x.id).reduce((b, tt) => b + (Number(tt.volume_m3) || 0), 0), 0);
-      const end = (Number(x.opening_m3) || 0) + into;
-      if (end <= x.capacity_m3 + 1e-6) return;
+      if (!was || was.to !== t.to) return;
+      const end = was.closing + Number(t.volume_m3) - was.v;
+      was = { to: t.to, v: Number(t.volume_m3), closing: end };
       const V = (v) => `${dv(v, 'volume', 2) || '0'} ${ul('volume')}`;
+      if (end <= x.capacity_m3 + 1e-6 || V(end) === V(x.capacity_m3)) return;
       openModal({ title: 'Volume more than the tank capacity', size: 'small',
-        body: `<p><b>${esc(x.name)}</b>${x.code ? ` (${esc(x.code)})` : ''} holds <b>${esc(V(x.capacity_m3))}</b>.</p><p>${Number(x.opening_m3) > 1e-6 ? `Opening ${esc(V(x.opening_m3))} + ` : ''}mix ${esc(V(into))} = <b class="bad">${esc(V(end))}</b>, which is <b class="bad">${esc(V(end - x.capacity_m3))}</b> more than the tank capacity.</p><p class="muted small">Put less into this tank, or share the rest into another tank.</p>`,
+        body: `<p><b>${esc(x.name)}</b>${x.code ? ` (${esc(x.code)})` : ''} holds <b>${esc(V(x.capacity_m3))}</b>.</p><p>It would close the day at <b class="bad">${esc(V(end))}</b>, which is <b class="bad">${esc(V(end - x.capacity_m3))}</b> more than the tank capacity.</p><p class="muted small">Put less into this tank, or share the rest into another tank.</p>`,
         buttons: [{ label: 'OK', cls: 'primary' }] });
     });
   });
@@ -1927,7 +1929,8 @@ function mixChecks(m, r, fi, tanks) {
   const fp = mixFillPit(tanks, fi);
   const keys = [m.tank, ...rows.map((t) => (t.to === 'hole' ? (t.via === 'active' ? fp && fp.id : t.via) : t.to))].filter(Boolean).map(Number);
   const touched = tanks.filter((x) => keys.includes(x.id));
-  const neg = touched.filter((x) => Number(x.closing_m3) < -1e-3); const over = touched.filter((x) => x.capacity_m3 > 0 && Number(x.closing_m3) > x.capacity_m3 + 1e-3);
+  const N = (x) => Number(String(dv(x, 'volume', 2) || '0').replace(/,/g, ''));
+  const neg = touched.filter((x) => N(x.closing_m3) < 0); const over = touched.filter((x) => x.capacity_m3 > 0 && N(x.closing_m3) > N(x.capacity_m3));
   add('Tanks: not below empty, not over capacity (14.0 closing)', !neg.length && !over.length,
     [...neg.map((x) => `${x.name} below empty (${V(x.closing_m3)})`), ...over.map((x) => `${x.name} over capacity (${V(x.closing_m3)} of ${V(x.capacity_m3)})`)].join(', ') || touched.map((x) => `${x.name} ${V(x.closing_m3)}`).join(', ') || 'no tank');
   const ah = rows.find((t) => t.to === 'hole' && t.auto);
@@ -2320,22 +2323,22 @@ function fluidsTab(body, fl, cb) {
     const msg = Math.abs(left) < 1e-6 ? (tot > 0 ? 'all distributed' : '') : left > 0 ? `${vol(left, 3)} still to distribute` : `${vol(-left, 3)} too much`;
     return `<span class="fl-dist-sum ${cls}">Distributed ${esc(vol(s, 3) || '0')} of ${esc(vol(tot, 3) || '0')}${msg ? ` · ${esc(msg)}` : ''}</span>`;
   };
-  // A tank cannot take more than its total capacity: the volume put into it, and what it holds at the end of the day
+  // Closing volume of a tank with a receipt typed into it, against its capacity: what it holds at the end of the day
   // (without the receipts of this report, from the last check, plus the receipt volumes into it typed now).
   const capMsg = (ix, jx, key, v) => {
     const l = locs.find((x) => x.key === key || (x.members || []).some((m) => m.key === key));
     if (!l || l.kind !== 'pit' || !(l.capacity_m3 > 0) || !(v > 0)) return null;
     const u = (x) => `${vol(x, 2)} ${ul('volume')}`;
-    if (v > l.capacity_m3 + 1e-9) return `${u(v)} is more than the total capacity of ${l.name} (${u(l.capacity_m3)}).`;
     const keys = new Set([l.key, ...(l.members || []).map((m) => m.key)]);
     const other = l.closing_m3 - (l.whole_mud + l.base_fluid + l.water + l.built);
     let rec = 0;
     fl.tx.forEach((t, i) => { if (t.tx_type === 'receipt' && Array.isArray(t.dist)) t.dist.forEach((d, j) => { if (keys.has(d.to_loc) && !(i === ix && j === jx)) rec += Number(d.volume_m3) || 0; }); });
     const end = other + rec + v;
-    if (end > l.capacity_m3 + 1e-9) return `${l.name} would hold ${u(end)} at the end of the day, more than its total capacity of ${u(l.capacity_m3)}. Room left: ${u(Math.max(0, l.capacity_m3 - other - rec))}.`;
+    if (u(end) !== u(l.capacity_m3) && end > l.capacity_m3 + 1e-9) return `${l.name} would hold ${u(end)} at the end of the day, more than its total capacity of ${u(l.capacity_m3)}. Room left: ${u(Math.max(0, l.capacity_m3 - other - rec))}.`;
     return null;
   };
-  const capAlert = (m) => window.alert(`Volume is more than the total tank capacity.\n\n${m}\n\nThe value is not taken.`);
+  // The volume is kept: mud may still be moved out of the tank on a later line.
+  const capAlert = (m) => toast(`${m} Move some of it out of the tank, or put less into it.`, true);
   // The receipt goes into the Active or the Reserve system first; its tanks are those of that system on this report.
   const sysOf = (t) => {
     if (t.system === 'active' || t.system === 'reserve') return t.system;
@@ -2476,7 +2479,7 @@ function fluidsTab(body, fl, cb) {
       <li>Hole volume = hole capacity − pipe displacement (= annular volume + drill string capacity + below the bit), from 1.0 Well information (MD), 2.0 Cased hole, 3.0 Open hole (with washout) and 5.0 BHA. The change in hole volume and the hole losses are taken from the pit chosen to fill the hole.</li>
       <li>Whole mud received: fluid and unit price from the fluid master (Well management → OBM Master, assigned to the well); cost = volume ÷ price unit × unit price, part of the daily cost. Fluid stock = whole mud on location not yet in the active system: opening + received − used (into the active pits or the hole) − backload − lost.</li>
       <li>Active system = Active and Suction pits; circulating volume = active system + hole.</li>
-      <li>Receipt: enter the volume received, choose whether it goes into the Active system or the Reserve system, then distribute it over the tanks or pits of that system (type each volume, or use Split evenly / Split by tank volume); the volumes in the tanks must add up to the volume received. A tank out of service cannot receive fluid, and no tank can take more than its total capacity: a volume that does not fit is refused. The products of the received mud go into each tank with its share, so the concentrations follow.</li>
+      <li>Receipt: enter the volume received, choose whether it goes into the Active system or the Reserve system, then distribute it over the tanks or pits of that system (type each volume, or use Split evenly / Split by tank volume); the volumes in the tanks must add up to the volume received. A tank out of service cannot receive fluid, and every tank must close the day within its total capacity (more may be put in when mud also leaves it the same day). The products of the received mud go into each tank with its share, so the concentrations follow.</li>
       <li>Equalized tanks: tanks of one system opened to each other can be equalized under a new name (Equalized tanks → + Equalize tanks). From that report on they are one tank everywhere (receipts, transfers, losses, 13.0, the DMR) with the volume and capacity of its tanks added up; at the end of each day the tanks are levelled (each holds its share by capacity) and mixed (same concentration). Unequalize to have them back under their own names, each with its share of the volume.</li>
       <li>Tank status: every tank is Active (circulated with the active system) or Reserve. It starts from the pit type of the Well configuration (Active and Suction pits are Active, every other type Reserve) and can be changed on a receipt; the change holds from this report on, until another report changes it. A tank put into the Active system mixes into it (15.0 Product concentration).</li>
       <li>Interval / section: the hole section a line is for, used by the RECAP; "Report section" follows the hole section of the report. A transfer out with a fluid keeps its unit rate: the backload value is shown on the line and in the RECAP (monthly fluid transactions), without crediting the daily cost.</li>
@@ -2592,16 +2595,10 @@ function fluidsTab(body, fl, cb) {
   $$('[data-fk="volume_m3"]', body).forEach((el) => {
     const ix = Number(el.dataset.fx); const t = fl.tx[ix];
     if (t.tx_type !== 'receipt') return;
-    el.addEventListener('focus', () => { el._prev = t.volume_m3 ?? null; });
     el.addEventListener('change', () => {
       if (!Array.isArray(t.dist) || t.dist.length !== 1) return;
       const m = capMsg(ix, 0, t.dist[0].to_loc, Number(t.volume_m3));
-      if (!m) { el._prev = t.volume_m3; return; }
-      capAlert(m);
-      t.volume_m3 = el._prev === undefined ? null : el._prev; t.dist[0].volume_m3 = t.volume_m3; el.value = dn(t.volume_m3, 'volume');
-      const e = $(`[data-dk="volume_m3"][data-dx="${ix}"][data-dj="0"]`, body); if (e) e.value = dn(t.volume_m3, 'volume');
-      const s = $(`[data-dsum="${ix}"]`, body); if (s) s.innerHTML = distState(t);
-      cb.changed(false);
+      if (m) capAlert(m);
     });
   });
   // Distribution of the receipts and the status of the tanks.
@@ -2610,7 +2607,7 @@ function fluidsTab(body, fl, cb) {
       const t = fl.tx[Number(el.dataset.dx)]; const d = t.dist[Number(el.dataset.dj)];
       if (el.dataset.dk === 'to_loc') {
         const m = capMsg(Number(el.dataset.dx), Number(el.dataset.dj), el.value, Number(d.volume_m3));
-        if (m) { capAlert(m); el.value = d.to_loc || ''; return; }
+        if (m) capAlert(m);
         d.to_loc = el.value || null; cb.changed(true); return;
       }
       d.volume_m3 = cv(el.value, 'volume');
@@ -2619,15 +2616,10 @@ function fluidsTab(body, fl, cb) {
     });
     if (el.dataset.dk !== 'volume_m3') return;
     const ix = Number(el.dataset.dx); const jx = Number(el.dataset.dj);
-    el.addEventListener('focus', () => { el._prev = fl.tx[ix].dist[jx].volume_m3 ?? null; });
     el.addEventListener('change', () => {
       const t = fl.tx[ix]; const d = t.dist[jx];
       const m = capMsg(ix, jx, d.to_loc, Number(d.volume_m3));
-      if (!m) { el._prev = d.volume_m3; return; }
-      capAlert(m);
-      d.volume_m3 = el._prev === undefined ? null : el._prev; el.value = dn(d.volume_m3, 'volume');
-      const s = $(`[data-dsum="${ix}"]`, body); if (s) s.innerHTML = distState(t);
-      cb.changed(false);
+      if (m) capAlert(m);
     });
   });
   $$('[data-dadd]', body).forEach((b) => { b.onclick = () => {
@@ -2659,10 +2651,10 @@ function fluidsTab(body, fl, cb) {
     // The last tank takes what is left, so the parts add up to the volume received exactly.
     let put = 0;
     const next = list.map((l, k) => { const v = k === list.length - 1 ? Number(t.volume_m3) - put : +(Number(t.volume_m3) * (W > 0 ? w[k] / W : 1 / list.length)).toFixed(9); put += v; return { to_loc: l.key, volume_m3: v }; });
-    // Every tank of the split within its capacity, else the split is not made.
-    const old = t.dist; t.dist = next.map(() => ({ to_loc: null, volume_m3: null }));
+    // A tank of the split that would close over its capacity is named; the volumes can be changed.
+    t.dist = next.map(() => ({ to_loc: null, volume_m3: null }));
     const over = []; next.forEach((d, j) => { const m = capMsg(Number(ix), j, d.to_loc, d.volume_m3); if (m) over.push(m); t.dist[j] = d; });
-    if (over.length) { t.dist = old; capAlert(over.join('\n')); return; }
+    if (over.length) capAlert(over.join(' '));
     cb.changed(true);
   }; });
   $$('[data-drm]', body).forEach((b) => { b.onclick = () => { const [i, j] = b.dataset.drm.split(':').map(Number); fl.tx[i].dist.splice(j, 1); cb.changed(true); }; });
@@ -2812,7 +2804,8 @@ const xferDir = (locs, f, t) => {
 // Closing of both tanks of a transfer line at the end of the day (all lines counted), with a mark when out of range.
 const xferAfter = (locs, f, t) => {
   const one = (k) => { const l = locs.find((x) => x.key === k); if (!l) return ''; const c = Number(l.closing_m3) || 0;
-    const bad = c < -1e-6 ? 'below empty' : l.capacity_m3 > 0 && c > l.capacity_m3 + 1e-6 ? 'over capacity' : '';
+    const n = (x) => Number(String(dv(x, 'volume', 1) || '0').replace(/,/g, ''));
+    const bad = n(c) < 0 ? 'below empty' : l.capacity_m3 > 0 && n(c) > n(l.capacity_m3) ? 'over capacity' : '';
     return `<span class="${bad ? 'bad' : ''}" title="${esc(bad || '')}">${esc(l.name)} ${esc(dv(c, 'volume', 1) || '0')}${l.capacity_m3 > 0 ? ` / ${esc(dv(l.capacity_m3, 'volume', 1))}` : ''}</span>`; };
   return [one(f), one(t)].filter(Boolean).join(' · ');
 };
@@ -3067,6 +3060,7 @@ const balText = (s) => String(s || '').replace(/⟦([^⟧]+)⟧/g, (m, n) => `${
 // with a button to go to it and, where the answer is clear, one to fix it. issues: the checks of the report that hold
 // the volumes back (14.0 lines and the mixes). Returns { html, acts, n } (acts: what each button does).
 function balancePanel(B, c, issues = []) {
+  const hadIssues = issues.length > 0;
   const u = ul('volume');
   const vol = (v) => `${dv(v, 'volume', 2) || '0'} ${u}`;
   const n2 = (v) => dv(v, 'volume', 2) || '0';
@@ -3089,9 +3083,11 @@ function balancePanel(B, c, issues = []) {
   const bad = (B.checks || []).filter((x) => !x.ok && x.key !== 'lines');
   for (const x of bad) {
     const I = x.items || [];
+    // A tank out of range is also an entry to correct: shown once, here, with the link of that check (and its quick fix).
+    const goLim = (i) => { const e = issues.find((y) => String(y.message || '').startsWith(`${i.name}: closing volume`)); if (e) issues = issues.filter((y) => y !== e); return e ? act('Go to it ›', { check: e }) : go({ row: i.key }); };
     if (x.key === 'limits') card('Tanks out of range', I.map((i) => (i.kind === 'below'
-      ? it(`${i.name} would close at ${vol(i.closing_m3)}: more is taken out of it today than it holds.`, go({ row: i.key }))
-      : it(`${i.name} would hold ${vol(i.closing_m3)}, more than its capacity of ${vol(i.capacity_m3)}.`, go({ row: i.key })))), 'Lower what is taken out of the tank (or put into it): a transfer, a loss, the hole fill or a mix.');
+      ? it(`${i.name} would close at ${vol(i.closing_m3)}: more is taken out of it today than it holds.`, goLim(i))
+      : it(`${i.name} would hold ${vol(i.closing_m3)}, more than its capacity of ${vol(i.capacity_m3)}.`, goLim(i)))), 'Lower what is taken out of the tank (or put into it): a transfer, a loss, the hole fill or a mix.');
     else if (x.key === 'transfers' && I.length) {
       const i = I[0]; const taken = i.fill_m3 - i.untaken_m3;
       card('Hole fill not taken from the tanks', [it(i.untaken_m3 > 0
@@ -3109,7 +3105,7 @@ function balancePanel(B, c, issues = []) {
     else card(x.label, [it(balText(x.detail))]);
   }
   if (issues.length) card('Entries to correct', issues.map((e) => it(msgUnits(e.message), act('Go to it ›', { check: e }))), 'Each one opens the line to change, with a quick fix where there is one.');
-  else if ((B.checks || []).some((x) => x.key === 'lines' && !x.ok)) card('Entries to correct', [it(balText((B.checks.find((x) => x.key === 'lines') || {}).detail), act('Show the checks', { checks: true }))]);
+  else if (!hadIssues && (B.checks || []).some((x) => x.key === 'lines' && !x.ok)) card('Entries to correct', [it(balText((B.checks.find((x) => x.key === 'lines') || {}).detail), act('Show the checks', { checks: true }))]);
   const n = cards.reduce((a, k) => a + k.items.length, 0);
   const ok = !n;
   const passed = (B.checks || []).filter((x) => x.ok).length;

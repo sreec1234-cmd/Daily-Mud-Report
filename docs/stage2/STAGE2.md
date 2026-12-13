@@ -292,10 +292,10 @@ active, circulating and reserve totals, the fluid stock and the tank transaction
 report. In 15.0 a tank put into the Active system mixes its products into the active pool at the start of the day;
 a tank put into Reserve keeps the active mud it holds, at the concentration of the active system.
 
-Capacity: a tank cannot take more than its total capacity. On screen, a volume typed into a tank (or a split) that is
-more than the capacity of the tank, or that would leave it holding more than its capacity at the end of the day (what
-it holds without today's receipts, from the last check, plus the receipt volumes into it), is refused with a message
-and the earlier value is kept. Validation refuses a receipt line into a tank that is more than its capacity.
+Capacity: only the closing volume of a tank is checked: it may not be below zero or above the total capacity (a
+difference the volume decimals of the well hide is not flagged). One receipt, transfer or mix may be more than the
+capacity when mud also leaves the tank the same day. On screen, a receipt or mix volume that would leave the tank over
+its capacity at the end of the day gives a message, and the volume typed is kept.
 
 **Equalized tanks** (`src/stage2/equalize.js`): under "Equalized tanks", "+ Equalize tanks" takes two or more tanks of one
 system (Active or Reserve, not already equalized) and a name. From that report on they are one tank everywhere (14.0

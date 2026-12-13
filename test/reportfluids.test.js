@@ -210,7 +210,13 @@ test('tank to tank transfers: Active to Active, Active to Reserve, Reserve to Ac
   assert.equal(v.errors.length, 0, JSON.stringify(v.errors));
   // More than the tank holds: the tank would go below empty; more than the receiving tank's capacity (36 m3): refused.
   assert.match(db.validateReportFluids(r1, { tx: [T(active2, reserve2, 8)] }).errors.map((e) => e.message).join(' | '), /Active 2: closing volume would be -3/);
-  assert.match(db.validateReportFluids(r1, { tx: [{ tx_type: 'receipt', sub_type: 'Water', to_loc: String(active), volume_m3: 30 }, T(active, reserve2, 40)] }).errors.map((e) => e.message).join(' | '), /Line 2, transfer: 40 m³ into Reserve 2 is more than the total capacity of the tank \(36 m³\)/);
+  assert.match(db.validateReportFluids(r1, { tx: [{ tx_type: 'receipt', sub_type: 'Water', to_loc: String(active), volume_m3: 30 }, T(active, reserve2, 40)] }).errors.map((e) => e.message).join(' | '), /Reserve 2: closing volume 40 m³ is more than its capacity of 36 m³/);
+  // Only the closing counts: 40 m3 passes through Reserve 2 (36 m3) the same day and 20 m3 is left: no check.
+  const through = db.validateReportFluids(r1, { tx: [{ tx_type: 'receipt', sub_type: 'Water', to_loc: String(active), volume_m3: 30 }, T(active, reserve2, 40), T(reserve2, active, 20)] });
+  near(through.locations.find((l) => l.key === String(reserve2)).closing_m3, 20);
+  assert.deepEqual(through.errors, []); assert.ok(through.balance.ok);
+  // The same for one receipt larger than the tank.
+  assert.deepEqual(db.validateReportFluids(r1, { tx: [{ tx_type: 'receipt', sub_type: 'Water', to_loc: String(reserve2), volume_m3: 40 }, T(reserve2, active, 10)] }).errors, []);
   // A tank set to the Reserve system on this report counts as Reserve.
   const v2 = db.validateReportFluids(r1, { tx: [T(active, active2, 1)], roles: { [String(active2)]: 'reserve' } });
   assert.deepEqual(v2.totals.transfer_dir, { active_active: 0, active_reserve: 1, reserve_active: 0, reserve_reserve: 0 });

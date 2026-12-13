@@ -359,6 +359,8 @@ function evaluateFluids(locs, tx, o = {}) {
       short -= cut;
     }
   }
+  // Closing volume of a tank: below empty or over its capacity by more than the decimals shown can hide.
+  const lim = Math.max(VTOL, round);
   const locations = locs.map((l) => {
     const s = sums.get(l.key);
     const mixed = s.base_fluid + s.water + s.built + s.product + s.weight;
@@ -366,8 +368,8 @@ function evaluateFluids(locs, tx, o = {}) {
     const m = num(measured[l.key]);
     const out = { ...l, ...s, mixed, closing_m3: closing, measured_m3: m, diff_m3: m === null ? null : m - closing, calculated: l.kind === HOLE && auto,
       fill_pct: l.capacity_m3 > 0 ? closing / l.capacity_m3 * 100 : null };
-    if (closing < -VTOL) errors.push({ section: SECTION, message: `${l.name}: closing volume would be ${+closing.toFixed(3)} m³; more fluid leaves than is in it.` });
-    else if (l.capacity_m3 > 0 && closing > l.capacity_m3 + VTOL) errors.push({ section: SECTION, message: `${l.name}: closing volume ${+closing.toFixed(2)} m³ is more than its capacity of ${+l.capacity_m3.toFixed(2)} m³ (a tank cannot hold more than its capacity).` });
+    if (closing < -lim) errors.push({ section: SECTION, message: `${l.name}: closing volume would be ${+closing.toFixed(3)} m³; more fluid leaves than is in it.` });
+    else if (l.capacity_m3 > 0 && closing > l.capacity_m3 + lim) errors.push({ section: SECTION, message: `${l.name}: closing volume ${+closing.toFixed(2)} m³ is more than its capacity of ${+l.capacity_m3.toFixed(2)} m³ (a tank cannot hold more than its capacity).` });
     if (m !== null && m < 0) errors.push({ section: SECTION, message: `${l.name}: the measured volume cannot be negative.` });
     else if (out.diff_m3 !== null && Math.abs(out.diff_m3) > 0.0005 && !out.calculated) warnings.push({ section: SECTION, message: `${l.name}: measured ${+m.toFixed(2)} m³ differs from the calculated ${+closing.toFixed(2)} m³ by ${out.diff_m3 > 0 ? '+' : ''}${+out.diff_m3.toFixed(2)} m³ (add a correction to book it).` });
     return out;
@@ -560,21 +562,11 @@ const methods = {
     res.equal = { before: EQ.E.before.map(lab), after: groups.map(lab), changes: EQ.E.changes };
     for (const v of res.tanks) {
       if (!v.equalized) continue;
-      if (v.capacity_m3 > 0 && v.closing_m3 > v.capacity_m3 + VTOL) res.errors.push({ section: SECTION, message: `${v.name}: closing volume ${+v.closing_m3.toFixed(2)} m³ is more than its capacity of ${+v.capacity_m3.toFixed(2)} m³ (a tank cannot hold more than its capacity).` });
+      if (v.capacity_m3 > 0 && v.closing_m3 > v.capacity_m3 + Math.max(VTOL, fillTol)) res.errors.push({ section: SECTION, message: `${v.name}: closing volume ${+v.closing_m3.toFixed(2)} m³ is more than its capacity of ${+v.capacity_m3.toFixed(2)} m³ (a tank cannot hold more than its capacity).` });
       if (v.diff_m3 !== null && Math.abs(v.diff_m3) > 0.0005) res.warnings.push({ section: SECTION, message: `${v.name}: measured ${+v.measured_m3.toFixed(2)} m³ differs from the calculated ${+v.closing_m3.toFixed(2)} m³ by ${v.diff_m3 > 0 ? '+' : ''}${+v.diff_m3.toFixed(2)} m³ (add a correction to book it).` });
     }
-    // A tank cannot take more than its total capacity in one receipt (an equalized tank: the capacity of its pits).
-    const tankOf = new Map(); for (const v of res.tanks) { tankOf.set(v.key, v); for (const m of v.members || []) tankOf.set(m.key, v); }
-    for (const t of data.tx) {
-      if (t.tx_type !== 'receipt' || !t.to_loc) continue;
-      const v = tankOf.get(t.to_loc); const q = num(t.volume_m3);
-      if (v && v.kind === 'pit' && v.capacity_m3 > 0 && q > v.capacity_m3 + VTOL) res.errors.push({ section: SECTION, message: `${t.mix_id ? `Mixing "${t.mix_name || 'mix'}" (13.0), ${t.sub_type ? t.sub_type.toLowerCase() : 'receipt'}` : `Line ${(t.ui_ix ?? 0) + 1}, receipt`}: ${+q.toFixed(3)} m³ into ${v.name} is more than the total capacity of the tank (${+v.capacity_m3.toFixed(3)} m³).` });
-    }
-    for (const [i, t] of data.tx.entries()) {
-      if (t.tx_type !== 'transfer' || t.mix_id || !t.to_loc || !t.from_loc) continue;
-      const v = tankOf.get(t.to_loc); const w = tankOf.get(t.from_loc); const q = num(t.volume_m3);
-      if (v && v !== w && v.kind === 'pit' && v.capacity_m3 > 0 && q > v.capacity_m3 + VTOL) res.errors.push({ section: SECTION, message: `Line ${(t.ui_ix ?? i) + 1}, transfer: ${+q.toFixed(3)} m³ into ${v.name} is more than the total capacity of the tank (${+v.capacity_m3.toFixed(3)} m³).` });
-    }
+    // The volume of one receipt or transfer is not checked against the capacity: mud may leave the tank the same day
+    // (a loss, the hole, another transfer). What counts is the closing volume of the tank, checked above.
     res.fill_loc = fillLoc; res.fill_dist = fillDist;
     for (const g of groupsOf(data.tx)) {
       if (g.total === null) continue;
@@ -611,7 +603,7 @@ const methods = {
     const plugM3 = plugs.reduce((a, f) => a + f.volume_m3, 0);
     res.other = { fluids: plugs, cement: cement.rows, fluids_m3: plugM3, cement_m3: cement.volume_m3, cement_open_m3: cement.open_m3, cement_cased_m3: cement.cased_m3, total_m3: plugM3 + cement.volume_m3 };
     Object.assign(res.totals, { other_fluids_m3: plugM3, cement_m3: cement.volume_m3, non_mud_m3: plugM3 + cement.volume_m3, in_well_m3: (res.totals.hole_m3 || 0) + plugM3 + cement.volume_m3 });
-    res.balance = volumeBalance(res, [...data.tx, ...sysTx, ...eqTx]);
+    res.balance = volumeBalance(res, [...data.tx, ...sysTx, ...eqTx], Math.max(VTOL, fillTol));
     if (data.conv && data.conv_ctx) {
       const C = data.conv_ctx;
       const mudFluid = data.mud_fluid || (this._get('SELECT fluid_type FROM report_mud WHERE report_id = ?', [report.id]) || {}).fluid_type || null;
@@ -873,7 +865,7 @@ function groupsOf(tx) {
 // Volume balance check of 14.0 (the "Check volume balance" button): every figure worked out a second way and
 // compared. Returns { ok, discrepancies, checks: [{ key, label, ok, detail, diff_m3 }] }.
 const TOL = 0.0005; // m3 (0.5 litre)
-function volumeBalance(res, txIn) {
+function volumeBalance(res, txIn, lim = VTOL) {
   const checks = [];
   const V = (x) => `⟦${+Number(x).toFixed(6)}⟧`;
   const add = (key, label, ok, detail, diff = null, items = []) => checks.push({ key, label, ok, detail, diff_m3: diff, items });
@@ -909,7 +901,7 @@ function volumeBalance(res, txIn) {
   add('measured', 'Measured (strapped) = calculated volume', !off.length, meas.length ? (off.length ? off.map((l) => `${l.name} ${l.diff_m3 > 0 ? '+' : ''}${V(l.diff_m3)}`).join(', ') : `${meas.length} pit${meas.length > 1 ? 's' : ''} measured, all match`) : 'no pit measured today (type the strapped volumes to compare)', null,
     off.map((l) => ({ key: l.key, name: l.name, diff_m3: l.diff_m3, measured_m3: l.measured_m3, closing_m3: l.closing_m3 })));
   // 6. No pit below empty or over its capacity.
-  const neg = locs.filter((l) => l.closing_m3 < -VTOL); const over = locs.filter((l) => l.capacity_m3 > 0 && l.closing_m3 > l.capacity_m3 + VTOL);
+  const neg = locs.filter((l) => l.closing_m3 < -lim); const over = locs.filter((l) => l.capacity_m3 > 0 && l.closing_m3 > l.capacity_m3 + lim);
   add('limits', 'No pit below empty or over capacity', !neg.length && !over.length, [...neg.map((l) => `${l.name} below empty`), ...over.map((l) => `${l.name} over capacity`)].join(', ') || 'all pits within 0 and their capacity', null,
     [...neg.map((l) => ({ key: l.key, name: l.name, kind: 'below', closing_m3: l.closing_m3 })), ...over.map((l) => ({ key: l.key, name: l.name, kind: 'over', closing_m3: l.closing_m3, capacity_m3: l.capacity_m3 }))]);
   // 7. Hole: closing = calculated hole volume (mud), the other fluids taken off.

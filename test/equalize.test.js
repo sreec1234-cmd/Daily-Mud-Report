@@ -97,7 +97,7 @@ test('equalized tanks are one tank with the volumes and capacity of both, mixed 
   near(t4.locations.find((l) => l.key === String(A1)).opening_m3, db.validateReportFluids(r3, db.getReportFluids(r3)).locations.find((l) => l.key === String(A1)).closing_m3);
 });
 
-test('equalizing needs two tanks of one system that are not already equalized; a receipt cannot be more than the tank capacity', async () => {
+test('equalizing needs two tanks of one system that are not already equalized; a tank cannot close over its capacity', async () => {
   const { db, r2, R1, R2, A1 } = await setup();
   const d = db.getReportFluids(r2);
   const err = (equal) => db.validateReportFluids(r2, { ...d, equal }).errors.map((e) => e.message).join(' ');
@@ -109,8 +109,7 @@ test('equalizing needs two tanks of one system that are not already equalized; a
 
   const cap2 = db.validateReportFluids(r2, d).tanks.find((t) => t.key === String(R2)).capacity_m3;
   const rc = (to, v, equal) => db.validateReportFluids(r2, { ...d, equal, tx: [...d.tx, { tx_type: 'receipt', sub_type: 'Base fluid', volume_m3: v, dist: [{ to_loc: String(to), volume_m3: v }] }] }).errors.map((e) => e.message).join(' ');
-  assert.match(rc(R2, cap2 + 1), /into Reserve 2 is more than the total capacity of the tank/);
-  assert.doesNotMatch(rc(R2, cap2 - 1), /total capacity/);
+  assert.match(rc(R2, cap2 + 1), /Reserve 2: closing volume .* is more than its capacity/);
   // Equalized, the tank takes up to the capacity of both pits.
-  assert.doesNotMatch(rc(R1, cap2 + 1, { add: [{ id: 'a', name: 'R1+R2', pits: [R1, R2] }] }), /total capacity/);
+  assert.doesNotMatch(rc(R1, cap2 + 1, { add: [{ id: 'a', name: 'R1+R2', pits: [R1, R2] }] }), /total capacity of the tank/);
 });
