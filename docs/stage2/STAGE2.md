@@ -509,9 +509,20 @@ and the standard downhole tools.
 
 Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well scoped).
 
+## Spell check (build 77)
+
+- Electron's checker, en-US; on Windows it is the Windows spell checker. Words all in capitals are never flagged. On a PC
+  without English (US) in Windows, Electron downloads a dictionary on first use (needs internet once).
+- Checked: the 17.0 remarks boxes, every multi-line text box, and one-line remarks, notes, comments, reason and geological
+  description fields (`renderer/well/spell.js`). Text already in a box is underlined after the first click in it.
+- "ABC ✓" in the remarks toolbar and "Check spelling" in the right-click menu switch it on / off everywhere (localStorage `dmrSpell`).
+- `src/spell.js`: the right-click menu. "Add to dictionary" writes to the Windows dictionary of the user
+  (`%APPDATA%\Microsoft\Spelling`), shared with other programs, and Electron cannot take a word out of it again. So the mud
+  terms are offered in the menu and never added without asking. Do not press it in automated checks.
+
 ## Tests
 
-- `npm test`: 124 tests pass: the tubular database and downhole tools (loaded, conversions, loading again keeps
+- `npm test`: 183 tests pass: the right-click spelling menu in `test/spell.test.js`; the tubular database and downhole tools (loaded, conversions, loading again keeps
   own values) in `test/tubulars.test.js`; equalized tanks (one tank, levelled and mixed, carried to the next report, unequalized
   with each share, the checks) and the tank capacity on a receipt in `test/equalize.test.js`; consumption into a system shared over its tanks (stock, cost, volume and mass per tank,
   concentration, errors, undo), a receipt into the Reserve system and the DMR logos in `test/sysdist.test.js`; the DMR workbook checked cell by cell (header, volume balance, mud checks, products,

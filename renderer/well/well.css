@@ -481,6 +481,8 @@ select.cem-sel.yes { border-color: var(--ok); color: var(--ok); font-weight: 600
 .rt-bar .btn.sm { min-width: 30px; }
 .rt-col { display: inline-flex; align-items: center; gap: 4px; font-weight: bold; }
 .rt-col input[type=color] { width: 30px; height: 24px; padding: 0; border: none; background: none; }
+.rt-spell:not(.on) { opacity: .6; text-decoration: line-through; }
+.rt-spell.on { border-color: var(--accent); color: var(--accent); }
 .rt-box { padding: 8px 10px; font-family: Arial, sans-serif; font-size: 10pt; line-height: 1.35; outline: none; white-space: pre-wrap; overflow-wrap: anywhere; background: #fff; color: #111; }
 .rt-box:empty::before { content: attr(data-ph); color: #999; }
 .rt-grp { display: inline-flex; gap: 2px; align-items: center; padding-right: 6px; margin-right: 2px; border-right: 1px solid var(--line); }

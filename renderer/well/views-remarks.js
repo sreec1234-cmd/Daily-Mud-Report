@@ -1,5 +1,5 @@
 'use strict';
-/* global $, $$, esc, can, toast, secHead, RichText */
+/* global $, $$, esc, can, toast, secHead, RichText, Spell */
 // 17.0 User remarks and 18.0 Daily service charges (sections of the daily report). They are saved with the report
 // (src/stage2/dmr.js saveDmr) and go into GENERATE DMR: the fluid treatment remarks and the daily operational remarks
 // into the remarks boxes, the mud engineer service and daily services lines into the charges and the inventory page.
@@ -21,7 +21,7 @@ function rtEditor(k, html, ro, placeholder, rows) {
       <span class="rt-grp"><label class="rt-col" title="Font colour">A<input type="color" data-rtc="color" value="#C00000"></label>${btn('apply-color', 'Colour', 'Colour the selected text')}</span>
       <span class="rt-grp">${btn('insertUnorderedList', ICON.ul, 'Bullet list')}${btn('insertOrderedList', ICON.ol, 'Numbered list')}${btn('outdent', ICON.outdent, 'Decrease indent (Shift+Tab)')}${btn('indent', ICON.indent, 'Increase indent (Tab)')}</span>
       <span class="rt-grp">${btn('justifyLeft', ICON.left, 'Align left')}${btn('justifyCenter', ICON.center, 'Align centre')}${btn('justifyRight', ICON.right, 'Align right')}${btn('justifyFull', ICON.justify, 'Justify')}</span>
-      <span class="rt-grp">${btn('undo', '↶', 'Undo (Ctrl+Z)')}${btn('redo', '↷', 'Redo (Ctrl+Y)')}${btn('clear', 'Clear formatting', 'Plain text for the selection (lists and alignment stay)')}</span></div>`}
+      <span class="rt-grp">${btn('undo', '↶', 'Undo (Ctrl+Z)')}${btn('redo', '↷', 'Redo (Ctrl+Y)')}${btn('clear', 'Clear formatting', 'Plain text for the selection (lists and alignment stay)')}<button type="button" class="btn sm rt-spell" data-spell>ABC ✓</button></span></div>`}
     <div class="rt-box" style="min-height:${rows * 1.5}em" ${ro ? '' : 'contenteditable="true"'} data-ph="${esc(placeholder)}">${html || ''}</div></div>`;
 }
 
@@ -51,6 +51,7 @@ function remarksTab(body, dm, cb) {
       ${rtEditor('comments', dm.comments_html, ro, 'Rig activities, operations for the next 24 hours…', 10)}</div>
     <ul class="hint"><li>Select text, then choose a font, a size, bold / italic / underline / strikethrough, superscript / subscript or a colour. "Clear formatting" makes the selection plain.</li>
       <li>Bullets, numbering, indent (Tab / Shift+Tab) and alignment work on the paragraph the cursor is in. In the Excel DMR a list keeps its "•" / "1." and indents, and the box takes one alignment: the one of its paragraphs when they all have the same.</li>
+      <li>Spell check ("ABC ✓"): click in a box and the misspelled words are underlined in red. Right-click one for suggestions or to add it to the dictionary (your Windows dictionary, shared with other programs). Words all in capitals are not checked. The button switches it on and off everywhere.</li>
       <li>"Fill from report" adds the products added and fluid moved (13.0, 14.0) or the time breakdown (8.0) of this report.</li></ul>`;
   if (ro) return;
   // The text in a box changed: keep its clean HTML and its plain text.
@@ -103,6 +104,11 @@ function remarksTab(body, dm, cb) {
       else c.addEventListener('change', () => { if (c.value) run(cmd, c.value); c.value = ''; });
     });
   });
+  $$('[data-spell]', body).forEach((b) => {
+    b.addEventListener('mousedown', (e) => e.preventDefault());
+    b.onclick = () => Spell.set(!Spell.isOn(), $('.rt-box', b.closest('.rt')));
+  });
+  Spell.paint();
   $$('[data-fill]', body).forEach((b) => {
     b.onclick = () => {
       const k = b.dataset.fill;

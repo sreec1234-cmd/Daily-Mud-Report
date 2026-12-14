@@ -2,6 +2,7 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, Menu, screen } = require('electron');
 const path = require('path');
 const { MudDatabase } = require('./src/db');
+const Spell = require('./src/spell');
 
 let db;
 let win;
@@ -80,8 +81,10 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      spellcheck: true,
     },
   });
+  Spell.install({ win, ipcMain, Menu, dialog });
   win.once('ready-to-show', () => { if (fit.small) win.maximize(); win.show(); });
   // Full screen (F11) hides the title bar: Esc leaves it. Moved or resized off the screen: brought back.
   win.webContents.on('before-input-event', (e, input) => { if (input.type === 'keyDown' && input.key === 'Escape' && win.isFullScreen()) win.setFullScreen(false); });
