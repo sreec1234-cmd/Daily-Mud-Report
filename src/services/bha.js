@@ -9,7 +9,10 @@
 }(typeof self !== 'undefined' ? self : this, () => {
   // Component types, matched on the description in this order (the first match wins).
   const TYPES = [
+    ['Whipstock', /whip-?\s?stock/i],
     ['Bit', /(?<!near[\s-]?)\bbit\b(?!\s*(sub|stab))|\bpdc\b(?!\s*flex)|\btci\b|tricone|roller cone|\bcore head\b/i],
+    ['Mill', /\bmills?\b|\bmilling\b|watermelon/i],
+    ['UBHO sub', /\bubho\b|orient(ing|ation)? sub|mule-?\s?shoe sub/i],
     ['Under-reamer', /under-?reamer|hole opener|\breamer\b|\bur\b/i],
     ['RSS', /\brss\b|rotary[\s-]?steerable|power ?drive|autotrak|geo-?pilot|i-?cruise|\bxceed\b/i],
     ['Motor', /\bmotor\b|\bpdm\b|mud motor|positive displacement/i],
@@ -38,6 +41,7 @@
     return m ? m[0] : 'Other';
   };
   const PIPE = new Set(['Drill pipe']);
+  const CUTTERS = new Set(['Whipstock', 'Mill']);
   const blank = (v) => v === null || v === undefined || v === '' || (typeof v === 'number' && Number.isNaN(v));
   const num = (v) => (blank(v) ? null : Number(v));
 
@@ -106,7 +110,11 @@
     const typed = rows.map((r) => ({ ...r, component_type: classify(r.description, r.component_type) }));
     const bits = typed.map((r, i) => (r.component_type === 'Bit' ? i : -1)).filter((i) => i >= 0);
     let order = 'bottom-up';
-    if (!bits.length) general.push({ severity: 'warning', message: 'No bit found. The bit should be the bottom component of the BHA.' });
+    // A milling / sidetrack run has a mill or a whipstock at the bottom instead of a bit.
+    const cutter = (i) => typed[i] && CUTTERS.has(typed[i].component_type);
+    if (!bits.length && cutter(0)) order = 'bottom-up';
+    else if (!bits.length && typed.length > 1 && cutter(typed.length - 1)) order = 'top-down';
+    else if (!bits.length) general.push({ severity: 'warning', message: 'No bit found. The bit (or the mill / whipstock of a milling run) should be the bottom component of the BHA.' });
     else if (bits.length > 1) bits.slice(1).forEach((i) => add(i, 'error', 'sequence', 'A second bit: a BHA has one bit.'));
     if (bits.length) {
       if (bits[0] === typed.length - 1 && typed.length > 1) order = 'top-down';

@@ -9,7 +9,7 @@ const path = require('path');
 const initSqlJs = require('sql.js');
 const { migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, migrateV7, migrateV8, migrateV9, migrateV10, migrateV11, migrateV12, migrateV13, migrateV14, migrateV15, migrateV16, migrateV17, migrateV18, migrateV19, migrateV20, migrateV21, migrateV22, migrateV23, migrateV24, migrateV25, migrateV26, migrateV27, migrateV28, migrateV29, migrateV30, migrateV31 } = require('./stage1/core');
 
-const SCHEMA_VERSION = 37;
+const SCHEMA_VERSION = 38;
 // Whole mud received in 14.0 Fluid inventory is part of the daily cost.
 const { FLUID_COST_SQL } = require('./stage2/reportfluids');
 
@@ -663,6 +663,18 @@ class MudDatabase {
       } catch (err) {
         this.db.run('ROLLBACK');
         throw new Error(`Database upgrade to version 37 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 38) {
+      // Drill String Master: whipstocks, milling assemblies and UBHO subs.
+      this.db.run('BEGIN');
+      try {
+        require('./stage2/tubulars').migrateV38(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 38 failed, nothing was changed: ${err.message}`);
       }
       this._migrated = true;
     }

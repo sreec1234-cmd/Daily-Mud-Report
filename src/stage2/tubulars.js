@@ -207,15 +207,84 @@ function subRows() {
     out.push(toolRow('Sub', `${l}" saver sub`, od, id, 2, `${conn} box x pin`, ''));
     out.push(toolRow('Sub', `${l}" drill pipe filter sub`, od, id, 4, `${conn} box x pin`, 'Screen basket in the bore.'));
     out.push(toolRow('Sub', `${l}" pump-out sub`, od, id, 3, `${conn} box x pin`, ''));
-    out.push(toolRow('Sub', `${l}" orienting (UBHO) sub`, od, id, 3, `${conn} box x pin`, 'Universal bottom hole orienting sub.'));
+    out.push(toolRow('UBHO sub', `${l}" orienting (UBHO) sub`, od, id, 3, `${conn} box x pin`, 'Universal bottom hole orienting sub.'));
     out.push(toolRow('Shock sub', `${l}" shock sub (drilling)`, od, id, shock, `${conn} box x pin`, 'Absorbs axial vibration; placed above the bit or near-bit stabilizer.'));
   }
   return out;
 }
-const extraToolRows = () => [...stabilizerRows(), ...crossoverRows(), ...jarRows(), ...subRows()];
+// ---------- Whipstocks, mills and UBHO subs (version 38) ----------
+// Casing exits by casing size: [casing, weight range lb/ft, drift in (heaviest weight), whipstock OD in, window mill OD in,
+// connection, running bore in, whipstock length ft (ramp and anchor)]. The mill is under the drift of the heaviest weight.
+const WHIP_CASING = [
+  ['4-1/2', '11.6-13.5', 3.795, 3.625, 3.75, '2-3/8" REG', 1, 14],
+  ['5', '15-18', 4.151, 3.875, 4.125, '2-7/8" REG', 1, 15],
+  ['5-1/2', '17-20', 4.653, 4.5, 4.625, '2-7/8" REG', 1.25, 16],
+  ['7', '23-29', 6.059, 5.75, 6, '3-1/2" REG', 1.5, 20],
+  ['7-5/8', '29.7-33.7', 6.64, 6.25, 6.625, '3-1/2" REG', 1.5, 21],
+  ['9-5/8', '40-47', 8.525, 8, 8.5, '4-1/2" REG', 2, 24],
+  ['9-5/8', '53.5', 8.379, 7.875, 8.375, '4-1/2" REG', 2, 24],
+  ['10-3/4', '45.5-55.5', 9.604, 9, 9.5, '6-5/8" REG', 2.25, 25],
+  ['13-3/8', '68-72', 12.191, 11.5, 12.125, '6-5/8" REG', 2.5, 30],
+];
+// Open-hole sidetracks: [hole, whipstock OD in, connection, running bore in, length ft].
+const WHIP_OPEN = [['6-1/8', 5.5, '3-1/2" REG', 1.5, 18], ['8-1/2', 7.5, '4-1/2" REG', 2, 22], ['12-1/4', 11, '6-5/8" REG', 2.5, 28]];
+const WHIP_NOTE = 'ID is the bore of the running / setting tool; the whipstock body is solid.';
+function whipstockRows() {
+  const out = [];
+  for (const [c, wt, drift, wOd, mOd, conn, bore, len] of WHIP_CASING) {
+    const cs = `${c}" ${wt} lb/ft casing`;
+    const dr = `Drift ${fracIn(drift)} in.`;
+    out.push(toolRow('Whipstock', `${cs} one-trip whipstock with window milling assembly (hydraulic set)`, mOd, bore, len + 15, conn,
+      `Whipstock, hydraulic anchor and window / follow / watermelon mills run in one trip: set with pump pressure through the mills, then sheared off to mill the window. OD is the mill. ${dr}`));
+    out.push(toolRow('Whipstock', `${cs} hydraulic-set whipstock (permanent anchor)`, wOd, bore, len, conn, `Anchor set with pump pressure; left in the well. ${dr} ${WHIP_NOTE}`));
+    out.push(toolRow('Whipstock', `${cs} mechanical-set whipstock (bottom-trip anchor)`, wOd, bore, len, conn, `Set by weight on a bridge plug or packer below. ${dr} ${WHIP_NOTE}`));
+    out.push(toolRow('Whipstock', `${cs} retrievable whipstock (hydraulic anchor)`, wOd, bore, len + 2, conn, `Pulled after the sidetrack with the retrieving hook. ${dr} ${WHIP_NOTE}`));
+    out.push(toolRow('Whipstock', `${cs} whipstock with packer (hydraulic set, isolates below)`, wOd, bore, len + 5, conn, `Packer anchor seals the well below the window. ${dr} ${WHIP_NOTE}`));
+    out.push(toolRow('Whipstock', `${cs} whipstock retrieving hook`, wOd - 0.25, bore, 5, conn, 'Engages the retrieving slot of a retrievable whipstock.'));
+  }
+  for (const [hole, od, conn, bore, len] of WHIP_OPEN) {
+    out.push(toolRow('Whipstock', `${hole}" open-hole whipstock (cement / anchor supported)`, od, bore, len, conn, `Open-hole sidetrack. ${WHIP_NOTE}`));
+  }
+  return out;
+}
+// Mills by casing size (the window mill OD of WHIP_CASING), plus junk mills for open hole.
+const MILL_OPEN = [['6-1/8', 6.125, '3-1/2" REG', 1.5], ['8-1/2', 8.5, '4-1/2" REG', 2], ['12-1/4', 12.25, '6-5/8" REG', 2.5], ['17-1/2', 17.5, '7-5/8" REG', 3]];
+function millRows() {
+  const out = []; const seen = new Set();
+  for (const [c, wt, drift, , mOd, conn, bore] of WHIP_CASING) {
+    const m = fracIn(mOd); if (seen.has(m)) continue; seen.add(m);
+    const cs = `for ${c}" ${wt} lb/ft casing`;
+    const dr = `Drift ${fracIn(drift)} in.`;
+    out.push(toolRow('Mill', `${m}" window milling assembly (window + follow + watermelon mills) ${cs}`, mOd, bore, 15, conn, `Made-up assembly that cuts and dresses the casing window. ${dr}`));
+    out.push(toolRow('Mill', `${m}" lead (window / starting) mill ${cs}`, mOd, bore, 2.5, conn, `Starts the window off the whipstock ramp. ${dr}`));
+    out.push(toolRow('Mill', `${m}" follow mill ${cs}`, mOd, bore, 2.5, conn, `Lengthens the window behind the lead mill. ${dr}`));
+    out.push(toolRow('Mill', `${m}" watermelon (string) mill ${cs}`, mOd, bore, 4, conn, `Dresses the window and the rat hole to full gauge. ${dr}`));
+    out.push(toolRow('Mill', `${m}" taper mill ${cs}`, mOd, bore, 2.5, conn, `Opens collapsed or tight casing and dresses liner tops. ${dr}`));
+    out.push(toolRow('Mill', `${m}" junk mill (flat bottom) ${cs}`, mOd, bore, 2, conn, `Grinds junk, packers and bridge plugs. ${dr}`));
+    out.push(toolRow('Mill', `${m}" pilot mill ${cs}`, mOd, bore, 3, conn, `Mills casing, liner or washpipe from the top. ${dr}`));
+    out.push(toolRow('Mill', `${fracIn(mOd - 0.5)}" section mill (expandable) for ${c}" casing`, mOd - 0.5, bore, 10, conn, `Opens to cut a section of ${c} in casing; OD here is the closed body. ${dr}`));
+  }
+  for (const [hole, od, conn, bore] of MILL_OPEN) {
+    out.push(toolRow('Mill', `${hole}" junk mill (flat bottom), open hole`, od, bore, 2, conn, 'Grinds junk on bottom.'));
+    out.push(toolRow('Mill', `${hole}" watermelon (string) mill, open hole`, od, bore, 4, conn, 'Reams ledges and dresses the hole.'));
+  }
+  return out;
+}
+// UBHO subs, by body size (the steel UBHO sub is in subRows).
+function ubhoRows() {
+  const out = [];
+  for (const [l, od, id, conn] of BODY_SIZES) {
+    out.push(toolRow('UBHO sub', `${l}" non-magnetic UBHO sub`, od, id, 3, `${conn} box x pin`, 'Non-magnetic universal bottom hole orienting sub, for a magnetic survey tool close above.'));
+    out.push(toolRow('UBHO sub', `${l}" UBHO sub with float bore`, od, id, 3.5, `${conn} box x pin`, 'Orienting key sleeve and a bore for the float valve.'));
+  }
+  return out;
+}
+const millingToolRows = () => [...whipstockRows(), ...millRows(), ...ubhoRows()];
+const extraToolRows = () => [...stabilizerRows(), ...crossoverRows(), ...jarRows(), ...subRows(), ...millingToolRows()];
 // Groups of the "Add from the database" picker and the Drill String Master filter.
 const TOOL_GROUPS = [['Stabilizer', 'Stabilizers', ['Stabilizer']], ['Crossover', 'Crossovers', ['Crossover']], ['Jar', 'Drilling jars', ['Jar', 'Accelerator']],
-  ['Sub', 'Subs / shock subs', ['Sub', 'Shock sub', 'Float sub']]];
+  ['Sub', 'Subs / shock subs', ['Sub', 'Shock sub', 'Float sub']], ['Whipstock', 'Whipstocks', ['Whipstock']], ['Mill', 'Milling assemblies / mills', ['Mill']],
+  ['UBHO sub', 'UBHO subs', ['UBHO sub']]];
 
 function toolRows() {
   const seen = new Set();
@@ -290,6 +359,12 @@ function migrateV24(mdb) {
   loadDrillString(mdb, extraToolRows(), 'system');
 }
 const migrateV25 = migrateV24;
+// Version 38: whipstocks, milling assemblies and UBHO subs. The orienting (UBHO) subs loaded earlier as "Sub" get
+// their own type.
+function migrateV38(mdb) {
+  mdb.db.run("UPDATE drillstring_master SET component_type = 'UBHO sub' WHERE component_type = 'Sub' AND source = ? AND description LIKE '%orienting (UBHO) sub'", [TOOLS_SOURCE]);
+  loadDrillString(mdb, millingToolRows(), 'system');
+}
 
 const methods = {
   // Loads the tubular database again (casing into the Casing Master; drill pipe, HWDP and drill collars into the
@@ -317,4 +392,4 @@ const methods = {
 };
 const perms = { loadTubularDatabase: 'edit', loadDownholeTools: 'edit', tubularDatabaseInfo: 'read' };
 
-module.exports = { TOOL_GROUPS, extraToolRows, stabilizerRows, crossoverRows, jarRows, subRows, migrateV24, migrateV25, BODY_SIZES, methods, perms, V22_SQL, SI_UNITS_V22, migrateV22, categoryOf, frac, odText, tubularRows, casingRows, toolRows, TUBULAR_TYPES, TUBULAR_SOURCE, TOOLS_SOURCE };
+module.exports = { migrateV38, whipstockRows, millRows, ubhoRows, millingToolRows, TOOL_GROUPS, extraToolRows, stabilizerRows, crossoverRows, jarRows, subRows, migrateV24, migrateV25, BODY_SIZES, methods, perms, V22_SQL, SI_UNITS_V22, migrateV22, categoryOf, frac, odText, tubularRows, casingRows, toolRows, TUBULAR_TYPES, TUBULAR_SOURCE, TOOLS_SOURCE };

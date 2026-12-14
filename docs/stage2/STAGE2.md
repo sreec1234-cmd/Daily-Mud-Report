@@ -28,6 +28,20 @@ sections 2.1 to 2.9 and the drill string schematic. Database schema version **5*
   collar in 4-3/4" (ID 2-1/4", NC38), 6-3/4" (2-13/16", NC50), 8" (2-13/16", 6-5/8" REG) and 9-1/2" (3", 7-5/8" REG);
   weight of a steel tube of that OD and ID, typical lengths. These are typical values marked so in the notes: the
   vendor's data sheet replaces them.
+- Whipstocks, milling assemblies / mills and UBHO subs (database version 38, Build 81), each its own component type
+  and its own group in "Add from the database":
+  - Whipstock (57): for 4-1/2", 5", 5-1/2", 7", 7-5/8", 9-5/8" (40-47 and 53.5 lb/ft), 10-3/4" and 13-3/8" casing, the
+    one-trip whipstock with window milling assembly (hydraulic set; OD is the mill), hydraulic-set (permanent anchor),
+    mechanical-set (bottom-trip anchor), retrievable (hydraulic anchor) and whipstock with packer, and the retrieving
+    hook; open-hole whipstocks for 6-1/8", 8-1/2" and 12-1/4" hole. Whipstock OD and window mill OD under the drift of
+    the heaviest casing weight; ID is the running / setting tool bore (the body is solid and has no bore on the schematic).
+  - Mill (80): per casing size the window milling assembly (window + follow + watermelon mills), lead (window /
+    starting) mill, follow mill, watermelon (string) mill, taper mill, junk mill, pilot mill and expandable section mill;
+    junk and watermelon mills for 6-1/8", 8-1/2", 12-1/4" and 17-1/2" open hole.
+  - UBHO sub (60): orienting (UBHO) sub, non-magnetic UBHO sub and UBHO sub with float bore in the 20 sub body sizes.
+    The orienting (UBHO) subs loaded earlier as "Sub" become "UBHO sub" when the database is upgraded.
+  - A BHA with a mill or a whipstock at the bottom (a milling or sidetrack run) needs no bit: no "No bit found" warning.
+    The schematic draws the whipstock as a ramp and the mill with cutters.
 - Both are loaded when the database is upgraded to version 22. "Load tubular database" (Drill String Master and
   Casing Master) and "Load standard downhole tools" load them again: a row that is there keeps its values and only
   its empty fields are filled.
@@ -107,7 +121,7 @@ group also holds Active inventory (∑), a view of 13.0 and 14.0 together.
 | 2.0 Cased hole | "Add new casing" searches the Casing Master; top and shoe MD, liner | length = shoe − top; last shoe |
 | 3.0 Open hole | hole size (buttons from the drilling programme), section start (button: last shoe), end (button: report MD), washout % | length; volume = π/4 · D² · L × (1 + washout/100) |
 | 4.0 Bit | bit no., size, type, make, serial, IADC, nozzles | TFA = Σ n · π/4 · (size/32 in)² |
-| 5.0 BHA | BHA of the report (new, copy, open, import a tally from Excel, PDF or picture, with the import history), bit depth; a draft BHA is edited here: "Add from the database" (choose drill pipe, HWDP, drill collar or downhole tools, then only that group's Drill String Master entries are listed; tools can be narrowed to one type; joints / quantity; on top, under the drill pipe, or at the bottom) and typed lines; saved with the report | total string, BHA length, weight in air |
+| 5.0 BHA | BHA of the report (new, copy, open, import a tally from Excel, PDF or picture, with the import history), bit depth; a draft BHA is edited here: "Add from the database" (choose drill pipe, HWDP, drill collar, stabilizers, crossovers, jars, subs, whipstocks, milling assemblies / mills, UBHO subs or other downhole tools, then only that group's Drill String Master entries are listed; tools can be narrowed to one type; joints / quantity; on top, under the drill pipe, or at the bottom) and typed lines; saved with the report | total string, BHA length, weight in air |
 | 6.0 BHA visualization | schematic (below) | |
 | 9.0 Drilling parameters | WOB, RPM, ROP min/max, drilling hours, rotating, slack-off and pick-up weights | average ROP = drilled / drilling hours |
 | 8.0 Time distribution | hours (typed directly, no start and end time), activity, NPT; + Add row offers the hours left of the 24 | total must be 24 h; NPT and drilling hours |
@@ -558,7 +572,7 @@ Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well 
 
 ## Tests
 
-- `npm test`: 188 tests pass: the CaCO3 LGS correction in `test/caco3.test.js`; the master product list download and re-import in `test/productexport.test.js`; the right-click spelling menu in `test/spell.test.js`; the tubular database and downhole tools (loaded, conversions, loading again keeps
+- `npm test`: tests pass: whipstocks, mills and UBHO subs (loaded, upgrade from version 37, a milling BHA without a bit) in `test/build81.test.js`; the CaCO3 LGS correction in `test/caco3.test.js`; the master product list download and re-import in `test/productexport.test.js`; the right-click spelling menu in `test/spell.test.js`; the tubular database and downhole tools (loaded, conversions, loading again keeps
   own values) in `test/tubulars.test.js`; equalized tanks (one tank, levelled and mixed, carried to the next report, unequalized
   with each share, the checks) and the tank capacity on a receipt in `test/equalize.test.js`; consumption into a system shared over its tanks (stock, cost, volume and mass per tank,
   concentration, errors, undo), a receipt into the Reserve system and the DMR logos in `test/sysdist.test.js`; the DMR workbook checked cell by cell (header, volume balance, mud checks, products,
