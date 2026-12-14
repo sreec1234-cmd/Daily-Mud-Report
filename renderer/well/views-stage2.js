@@ -838,7 +838,7 @@ async function mountReportSections(host, o) {
         const p = await call('previousReportMud', o.id);
         if (!p) { toast('There is no earlier report of this well with mud properties.', true); return; }
         if ((hasVal(md) || hasVal(md.fluid2)) && !window.confirm(`Replace the mud properties on this report with those of report #${p.report_no} (${p.report_date})?\n\nThe values come in for you to review and change; nothing is saved until you save the report.`)) return;
-        const take = (dst, src) => { for (const k of ['fluid_type', 'salt_type', 'weighting', 'base_sg', 'lgs_sg', 'hgs_sg', 'rheo_model']) dst[k] = src[k]; dst.checks = src.checks.map((c) => ({ ...c })); dst.extra = (src.extra || []).map((x) => ({ ...x, values: [...(x.values || [])] })); if (!dst.checks.length) dst.checks.push({}); return dst; };
+        const take = (dst, src) => { for (const k of ['fluid_type', 'salt_type', 'weighting', 'base_sg', 'lgs_sg', 'hgs_sg', 'rheo_model', 'caco3_on', 'caco3_sg']) dst[k] = src[k]; dst.checks = src.checks.map((c) => ({ ...c })); dst.extra = (src.extra || []).map((x) => ({ ...x, values: [...(x.values || [])] })); if (!dst.checks.length) dst.checks.push({}); return dst; };
         take(md, p);
         if (p.fluid2) md.fluid2 = take({}, p.fluid2);
         markDirty(); mudCheck = MudCalc.evaluateAll(md, limits()); showCheck(); draw();
@@ -3262,6 +3262,13 @@ function mudRows(md) {
     { c: 'solids_sg', l: 'Average solids density', q: 'density', sg: true },
     { c: 'lgs_vol', l: 'Low gravity solids (LGS)', u: '%vol' }, { c: 'hgs_vol', l: 'High gravity solids (HGS)', u: '%vol' },
     { c: 'lgs_kgm3', l: 'Low gravity solids (LGS)', q: 'concentration' }, { c: 'hgs_kgm3', l: 'High gravity solids (HGS)', q: 'concentration' },
+    // Optional: LGS corrected for calcium carbonate (switched on beside the LGS SG).
+    ...(md.caco3_on ? [
+      [`LGS corrected for CaCO3 · CaCO3 SG ${md.caco3_sg ?? MudCalc.DEFAULTS.caco3_sg}`],
+      { k: 'caco3', l: 'CaCO3 concentration', q: 'concentration' },
+      { c: 'caco3_vol', l: 'CaCO3 = [CaCO3 ppb ÷ (CaCO3 SG × 350)] × 100', u: '%vol', d: 3 },
+      { c: 'lgs_corr_vol', l: 'Corrected operational LGS = LGS − CaCO3', u: '%vol', d: 2 },
+    ] : []),
   ];
 }
 
@@ -3311,6 +3318,8 @@ function mudTab(body, md, cb) {
       <div class="field"><label>LGS SG</label><input type="number" step="any" data-ms="lgs_sg" value="${esc(md.lgs_sg ?? '')}"></div>
       ${md.weighting === 'unweighted' ? '' : `<div class="field"><label>HGS SG</label><input type="number" step="any" data-ms="hgs_sg" value="${esc(md.hgs_sg ?? '')}"></div>`}
       <div class="field"><label>Rheological model for the report</label>${sel('rheo_model', Object.entries(MudCalc.MODELS), md.rheo_model)}</div>
+      <div class="field"><label title="Takes the calcium carbonate out of the low gravity solids of the solids analysis">LGS correction for CaCO3</label><label style="display:flex;gap:8px;align-items:center;font-weight:normal;min-height:36px;white-space:nowrap;cursor:pointer"><input type="checkbox" id="mudCaco3" style="width:auto;margin:0;flex:none" ${md.caco3_on ? 'checked' : ''}> Show corrected LGS</label></div>
+      ${md.caco3_on ? `<div class="field"><label>CaCO3 SG</label><input type="number" step="any" data-ms="caco3_sg" value="${esc(md.caco3_sg ?? MudCalc.DEFAULTS.caco3_sg)}"></div>` : ''}
     </div>
     <div class="spec-bar" id="mudSpec">${sp ? `<div class="field"><label>Specification: approved mud programme interval</label><select id="mudInt"><option value="">${sp.how === 'depth' ? '(by report MD) ' : ''}${esc(sp.interval && sp.how === 'depth' ? `${sp.interval.hole_section}${sp.interval.mud_system ? ` · ${sp.interval.mud_system}` : ''}` : '(none)')}</option>
         ${sp.intervals.map((it) => `<option value="${it.id}" ${sp.how === 'interval' && sp.interval && sp.interval.id === it.id ? 'selected' : ''}>${esc(it.hole_section)}${it.mud_system ? ` · ${esc(it.mud_system)}` : ''} (${esc(fmtQ(it.start_md_m, 'depth', 0))} to ${esc(fmtQ(it.end_md_m, 'depth', 0))})</option>`).join('')}</select></div>
@@ -3340,6 +3349,7 @@ function mudTab(body, md, cb) {
     <ul class="hint" style="line-height:1.6">
       <li>${S.clFactor ? `All chlorides are taken as ${esc(S.short)} (${S.clFactor} × Cl⁻, API RP ${md.fluid_type === 'WBM' ? '13B-1' : '13B-2'}); brine density from the API RP 13B-2 ${esc(S.short)} table.` : 'Sodium formate has no chloride titration: enter its %wt and the brine SG measured on the filtrate or the retort water.'}</li>
       <li>Corrected solids, average solids density and the LGS / HGS split come from a material balance of the mud weight, the retort and the brine (API RP 13B). They stay blank until the inputs they need are entered.</li>
+      <li>LGS correction for CaCO3 (optional, tick it above): the solids balance counts calcium carbonate as low gravity solids. With the CaCO3 concentration of each check, CaCO3 (%vol) = [CaCO3 ppb ÷ (CaCO3 SG × 350)] × 100 and the corrected operational LGS = LGS − CaCO3 (%vol). Shown in the DMR as "LGS corr. for CaCO3" when ticked; the option carries to the next report.</li>
       <li>Power law (API RP 13D): pipe n = 3.32 log(θ600/θ300), K = 5.11 θ600 / 1022ⁿ; annulus n = 0.657 log(θ100/θ3), K = 5.11 θ100 / 170.2ⁿ. Herschel-Bulkley: τy = 2θ3 − θ6, n = 3.32 log((θ600 − τy)/(θ300 − τy)), K = (θ300 − τy)/511ⁿ. Fit = RMS difference between the model and the dial readings.</li>
     </ul>`;
   const refresh = () => {
@@ -3376,10 +3386,16 @@ function mudTab(body, md, cb) {
       if (k === 'fluid_type' && (md.base_sg === null || md.base_sg === undefined)) md.base_sg = MudCalc.DEFAULTS.base_sg[md.fluid_type];
       // Water based mud: chlorides are taken as sodium chloride; the salt choice is not shown.
       if (k === 'fluid_type' && md.fluid_type === 'WBM') md.salt_type = 'NaCl';
-      cb.changed(el.tagName === 'SELECT');
-      if (el.tagName !== 'SELECT') refresh();
+      const redraw = el.tagName === 'SELECT' || k === 'caco3_sg';
+      cb.changed(redraw);
+      if (!redraw) refresh();
     };
   });
+  $('#mudCaco3').onchange = (e) => {
+    md.caco3_on = e.target.checked;
+    if (md.caco3_on && (md.caco3_sg === null || md.caco3_sg === undefined)) md.caco3_sg = MudCalc.DEFAULTS.caco3_sg;
+    cb.changed(true);
+  };
   $('#mudT').addEventListener('input', (e) => {
     const el = e.target;
     if (!el.dataset.mk) return;
@@ -3401,7 +3417,7 @@ function mudTab(body, md, cb) {
   $('#addMc').onclick = () => {
     if (md.checks.length >= MudCalc.MAX_CHECKS) return;
     const last = md.checks[md.checks.length - 1] || {};
-    md.checks.push({ source: last.source || null });
+    md.checks.push({ source: last.source || null, ...(md.caco3_on && last.caco3 !== undefined && last.caco3 !== null ? { caco3: last.caco3 } : {}) });
     cb.changed(true);
   };
   $('#mudChartSel').onchange = drawModels;

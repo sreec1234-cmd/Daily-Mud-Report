@@ -518,6 +518,12 @@ const methods = {
       };
     };
     checks.forEach((c, i) => { const r = rowsMud(c, calc[i] || {}, i); for (const [n, v] of Object.entries(r)) D[`${CHECK_COLS[i]}${n}`] = v; });
+    // Optional (10.0): the LGS corrected for calcium carbonate, on the free row of the layout (OBM 71, WBM 81).
+    if (mud.caco3_on) {
+      const row = W ? 81 : 71;
+      D[`A${row}`] = 'LGS corr. for CaCO3'; D[`L${row}`] = '%';
+      checks.forEach((c, i) => { D[`${CHECK_COLS[i]}${row}`] = f((calc[i] || {}).lgs_corr_vol, 1); });
+    }
     // Values outside the mud programme are marked.
     const marks = [];
     let offSpec = 0;

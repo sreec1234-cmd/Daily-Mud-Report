@@ -520,9 +520,20 @@ Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well 
   (`%APPDATA%\Microsoft\Spelling`), shared with other programs, and Electron cannot take a word out of it again. So the mud
   terms are offered in the menu and never added without asking. Do not press it in automated checks.
 
+## LGS corrected for CaCO3 (build 78)
+
+- 10.0 Mud properties, optional per fluid: tick "LGS correction for CaCO3" beside the LGS SG, set the CaCO3 SG (default 2.70)
+  and type the CaCO3 concentration of each check (concentration unit of the unit settings, ppb in oilfield units).
+- CaCO3 (%vol) = [CaCO3 ppb ÷ (CaCO3 SG × 350)] × 100; corrected operational LGS = reported LGS (solids analysis) − CaCO3 (%vol)
+  (`src/services/mudcalc.js`). Worked example: LGS 11 %, 30 ppb, SG 2.70 → 3.175 %vol, 7.83 %vol (`test/caco3.test.js`).
+- More CaCO3 than LGS is a warning and leaves the corrected LGS blank. The mud programme LGS specification still judges the reported LGS.
+- Schema v36: `report_mud.caco3_on`, `report_mud.caco3_sg`; the concentration is `caco3` in `checks_json`. The option and SG
+  carry to the next report; a new check takes the CaCO3 of the check before it.
+- DMR: when ticked, "LGS corr. for CaCO3" (%) on the free row of the mud checks (OBM row 71, WBM row 81).
+
 ## Tests
 
-- `npm test`: 183 tests pass: the right-click spelling menu in `test/spell.test.js`; the tubular database and downhole tools (loaded, conversions, loading again keeps
+- `npm test`: 187 tests pass: the CaCO3 LGS correction in `test/caco3.test.js`; the right-click spelling menu in `test/spell.test.js`; the tubular database and downhole tools (loaded, conversions, loading again keeps
   own values) in `test/tubulars.test.js`; equalized tanks (one tank, levelled and mixed, carried to the next report, unequalized
   with each share, the checks) and the tank capacity on a receipt in `test/equalize.test.js`; consumption into a system shared over its tanks (stock, cost, volume and mass per tank,
   concentration, errors, undo), a receipt into the Reserve system and the DMR logos in `test/sysdist.test.js`; the DMR workbook checked cell by cell (header, volume balance, mud checks, products,
