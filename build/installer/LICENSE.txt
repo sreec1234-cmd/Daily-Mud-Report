@@ -1,0 +1,34 @@
+DAILY MUD REPORT - SOFTWARE LICENCE AGREEMENT
+
+Please read this agreement before installing Daily Mud Report ("the Software"). By choosing "I accept the agreement"
+and installing the Software, you agree to these terms. If you do not agree, choose "I do not accept the agreement"
+and cancel the installation.
+
+1. Licence
+   The owner of the Software grants you a non-exclusive, non-transferable licence to install and use the Software
+   for the drilling fluids reporting work of your organisation, on the computers your organisation authorises.
+
+2. Restrictions
+   You may not sell, rent, lend, sub-license or distribute the Software, or remove its notices, without the written
+   permission of its owner. You may not reverse engineer the Software except where the law allows it.
+
+3. Your data
+   Your reports and settings are kept in the Documents\MudReport folder of your Windows account. They belong to you
+   and your organisation. Installing, updating or uninstalling the Software does not delete them. Keep your own
+   backups of this folder.
+
+4. Engineering results
+   The Software calculates volumes, concentrations, costs and hydraulics from the data you enter, using the methods
+   described in its documentation (for example API RP 13B and API RP 13D). The results support, and do not replace,
+   the judgement of a qualified engineer. Check the results before you act on them.
+
+5. No warranty
+   The Software is provided "as is", without warranty of any kind, express or implied, including fitness for a
+   particular purpose. To the extent the law allows, its owner is not liable for any loss arising from its use.
+
+6. Third-party components
+   The Software includes open-source components (Electron, Chromium, sql.js and others) under their own licences,
+   listed in the LICENSE and LICENSES.chromium.html files in the installation folder.
+
+7. Termination
+   This licence ends if you break its terms. You must then uninstall the Software.
