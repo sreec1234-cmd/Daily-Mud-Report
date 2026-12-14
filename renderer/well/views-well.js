@@ -7,6 +7,13 @@ const MODULE_VIEW = {
   pits: 's1-pits', pumps: 's1-pumps', solids: 's1-solids', formations: 's1-formations', units: 's1-units', currency: 's1-currency',
 };
 
+// One line on whether the setup can be validated and approved (at least st.approval_min % complete).
+function approvalLine(st) {
+  if (st.complete) return 'All mandatory checks pass. The setup can be approved.';
+  if (st.ready) return `${st.completion}% configured: the setup can be validated and approved (${st.approval_min}% needed). ${st.blocking_errors} item${st.blocking_errors === 1 ? '' : 's'} can still be completed later.`;
+  return esc(st.blocked_reasons.join(' '));
+}
+
 // ---------- configuration dashboard ----------
 s1view('s1-config', async () => {
   const h = await wellHeader('Well configuration', 'Well management', 's1-config',
@@ -18,7 +25,7 @@ s1view('s1-config', async () => {
     <div class="panel" style="display:flex;gap:18px;align-items:center;flex-wrap:wrap">
       <div class="ring" style="--p:${st.completion}"><span>${st.completion}%</span></div>
       <div style="flex:1;min-width:220px"><div style="font-weight:600;font-size:15px">Setup ${st.completion}% complete</div>
-        <div class="muted">${st.blocking_errors ? `${st.blocking_errors} mandatory checks still to pass before approval.` : 'All mandatory checks pass. The setup can be approved.'}</div>
+        <div class="muted">${approvalLine(st)}</div>
         <div style="margin-top:8px">${pill(st.setup_status || 'Draft')} ${st.approved_at ? `<span class="muted">Approved ${esc(st.approved_at.slice(0, 16).replace('T', ' '))}</span>` : ''}</div></div>
       <div class="kpis" style="flex:2;margin:0;min-width:420px">
         ${kpi('Not started', count('Not Started'))}${kpi('In progress', count('In Progress'))}${kpi('Validation required', count('Validation Required'))}${kpi('Completed', count('Completed'))}${kpi('Approved', count('Approved'))}

@@ -92,14 +92,22 @@ s1view('s1-validate', async () => {
   if (!h) return;
   const st = can('edit') ? await call('runWellValidation', S1.wellId) : await call('wellSetupStatus', S1.wellId);
   if (st.setup_status === 'Approved' && st.modules.every((m) => m.status === 'Approved' || m.not_applicable)) { completionScreen(h, st); return; }
+  const openList = (items) => `<ul class="issues-list" style="margin:6px 0 0">${items.map((m) => `<li class="error"><b>Step ${m.step} ${esc(m.label)}</b>${m.required ? ' (must be complete)' : ''} · ${m.completion}%: ${esc(m.items.slice(0, 4).join('; '))}${m.items.length > 4 ? `; and ${m.items.length - 4} more` : ''}</li>`).join('')}</ul>`;
+  const title = st.complete ? 'Ready for approval' : st.ready ? `${st.completion}% configured: ready for approval` : 'Not ready for approval yet';
+  const sub = st.complete ? 'All mandatory checks pass. An approver can now approve the well setup and save the Well Master.'
+    : st.ready ? `The well can be validated and approved from ${st.approval_min}% configured. The items below are still open and can be completed later; any change after approval sends the setup back for approval.`
+      : `Approval needs at least ${st.approval_min}% of the well configuration complete, with step 1 New well information complete. Warnings (!) do not count.`;
   h.body.innerHTML = `
     <div class="panel" style="display:flex;gap:18px;align-items:center;flex-wrap:wrap">
       <div class="ring" style="--p:${st.completion}"><span>${st.completion}%</span></div>
-      <div style="flex:1;min-width:260px"><div style="font-weight:600;font-size:15px">${st.ready ? 'Ready for approval' : `${st.blocking_errors} mandatory checks to pass`}</div>
-        <div class="muted">${st.ready ? 'All mandatory checks pass. An approver can now approve the well setup and save the Well Master.' : 'Fix the items marked ✕ below. Warnings (!) do not block approval.'}</div></div>
+      <div style="flex:1;min-width:260px"><div style="font-weight:600;font-size:15px">${title}</div>
+        <div class="muted">${sub}</div></div>
       <button class="btn" id="reval" ${can('edit') ? '' : 'disabled'}>Validate again</button>
-      ${can('approve') ? `<button class="btn primary" id="approve" ${st.ready ? '' : 'disabled'}>Approve and save Well Master</button>` : '<span class="hint">An approver must approve the setup.</span>'}
+      ${can('approve') ? `<button class="btn primary" id="approve" ${st.ready ? '' : `disabled title="${esc(st.blocked_reasons.join(' '))}"`}>Approve and save Well Master</button>` : '<span class="hint">An approver must approve the setup.</span>'}
     </div>
+    ${st.setup_status === 'Approved' ? `<div class="notice ok">The setup is approved${st.approved_at ? ` (${esc(st.approved_at.slice(0, 16).replace('T', ' '))})` : ''}. Completing the open items and approving again saves a new Well Master revision.</div>` : ''}
+    ${!st.ready ? `<div class="notice warn" id="blockMsg"><b>Approval is blocked.</b> ${st.blocked_reasons.map(esc).join(' ')}${st.open_items.length ? `<div style="margin-top:6px">What is missing:</div>${openList(st.open_items)}` : ''}</div>`
+      : !st.complete ? `<div class="notice info"><b>Still open (does not block approval):</b>${openList(st.open_items)}</div>` : ''}
     ${st.modules.map((m) => `<div class="panel"><div class="toolbar" style="margin-bottom:6px"><span class="num" style="font-weight:700;color:var(--accent)">${m.step}</span><b>${esc(m.label)}</b>${pill(m.status)}
       <span style="width:120px">${progress(m.completion)}</span><span class="muted">${m.completion}%</span><span class="spacer"></span><button class="btn sm" data-go="${m.code}">Open</button></div>
       ${m.not_applicable ? `<ul class="issues-list"><li class="ok">Not applicable: ${esc(m.na_reason || '')}</li></ul>` : `<ul class="issues-list">${(m.checks || []).map((c) => `<li class="${c.ok ? 'ok' : c.severity}">${esc(c.message)}</li>`).join('') || '<li class="ok">No checks.</li>'}</ul>`}</div>`).join('')}`;
@@ -107,6 +115,8 @@ s1view('s1-validate', async () => {
   $('#reval').onclick = () => go('s1-validate');
   if ($('#approve')) {
     $('#approve').onclick = async () => {
+      const intro = st.complete ? '' : `Approving at ${st.completion}% configured. ${st.blocking_errors} item${st.blocking_errors === 1 ? '' : 's'} in ${st.open_items.length} step${st.open_items.length === 1 ? '' : 's'} are still open (${st.open_items.map((m) => m.label).join(', ')}).`;
+      if (intro && !confirm(`${intro}\n\nApprove the well setup now? The open items can be completed later; the setup then needs approving again.`)) return;
       const v = await ask('Approve well setup', [{ k: 'note', label: 'Approval note (optional)', type: 'textarea' }], {}, 'Approve');
       if (!v) return;
       const res = await call('approveWellSetup', S1.wellId, v.note || '');
