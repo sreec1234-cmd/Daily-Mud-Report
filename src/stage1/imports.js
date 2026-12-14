@@ -43,6 +43,15 @@ const methods = {
     if (isImage && !spec.image) throw new Error(`${spec.title} cannot be imported from a picture. Use the Excel file or the template.`);
     if (isPdf && ((!spec.extract && spec.pdf !== true) || spec.pdf === false)) throw new Error(`${spec.title} can be imported from Excel only. Use the Excel template.`);
     const read = await engine.readDocument(file.name, file.bytes);
+    return this._openImportSession(module, wellId, file, read);
+  },
+
+  // A session on a document already read (importStart, or the whole-programme reader that offers one
+  // session per module from one file). With quiet, a module that finds nothing returns null instead of failing.
+  _openImportSession(module, wellId, file, read, { quiet = false } = {}) {
+    const spec = specOrThrow(module);
+    const isPdf = /\.pdf$/i.test(file.name);
+    const isImage = /\.(jpe?g|png)$/i.test(file.name);
     let sheets = read.sheets;
     if (!sheets.length) throw new Error('The workbook has no worksheets.');
     // Programme documents and master lists kept in their own layout: tables found in the file (casing programme,
@@ -52,6 +61,7 @@ const methods = {
     if (spec.extract) {
       try { extraction = spec.extract(read.doc, read.sheets); } catch (err) { extraction = { sheets: [], notes: [`The document could not be read automatically: ${err.message}`] }; }
       if (extraction && extraction.sheets.length) sheets = [...extraction.sheets, ...sheets];
+      else if (quiet) return null;
       else if (isImage) throw new Error(`No ${spec.title.toLowerCase()} table was recognised in this picture. ${extraction && extraction.notes.length ? extraction.notes.join(' ') : ''}`.trim());
       else if (isPdf) throw new Error(`No ${spec.title.toLowerCase()} tables were found in this PDF. ${extraction && extraction.notes.length ? extraction.notes.join(' ') : ''} Import the Excel version or the template instead.`.trim());
     }

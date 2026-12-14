@@ -24,7 +24,7 @@ async function downloadTemplate(module, wellId) {
   downloadBytes(bytes, `${module}-template.xlsx`);
 }
 
-function openImport(module, { wellId = null, title = 'Import from Excel', onDone = () => {}, options: extraOptions = {} } = {}) {
+function openImport(module, { wellId = null, title = 'Import from Excel', onDone = () => {}, options: extraOptions = {}, preloaded = null } = {}) {
   let session = null; // from importStart
   let setup = null; // sheet, headerRow, headers, mapping, units, top
   let edits = {};
@@ -191,7 +191,12 @@ function openImport(module, { wellId = null, title = 'Import from Excel', onDone
     toast(`Imported ${s.imported + s.updated} records`);
   }
 
-  step1();
+  // A file already read elsewhere (the programme document reader): start at the column mapping.
+  if (preloaded) {
+    session = preloaded;
+    setup = { sheet: preloaded.sheet, headerRow: preloaded.headerRow, headers: preloaded.headers, mapping: { ...preloaded.mapping }, units: { ...preloaded.units }, top: preloaded.top };
+    step2();
+  } else step1();
   return m;
 }
 

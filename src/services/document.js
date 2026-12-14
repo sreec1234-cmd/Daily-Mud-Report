@@ -281,12 +281,17 @@ function findTables(doc, spec) {
         const l = lines[j];
         const first = l.cells[0].text;
         if (spec.stop && spec.stop.test(first)) break;
-        if (l.y - lastY > gapLimit) break;
         const vals = {};
         for (const c of l.cells) {
           const n = assign(cols, c, pdf);
           const key = Object.keys(map).find((k) => map[k] === n);
           if (key) vals[key] = vals[key] ? `${vals[key]} ${c.text}` : c.text;
+        }
+        // A wide gap ends the table, unless the next line is plainly another row of it (a last row printed
+        // below a tall remark cell): it fills most of the columns and reads as a row.
+        if (l.y - lastY > gapLimit) {
+          const rowLike = pdf && !spec.single && l.y - lastY <= gapLimit * 4 && l.cells.length >= Math.max(3, Object.keys(map).length * 0.6) && spec.isRow(vals);
+          if (!rowLike) break;
         }
         // One record spread over several lines (a properties table with wrapped values).
         if (spec.single) {
@@ -340,4 +345,4 @@ function addParts(row, p) {
 // Plain text of the whole document, for headings and key/value searches.
 const docText = (doc) => doc.blocks.map((b) => b.lines.map((l) => l.cells.map((c) => c.text).join('  ')).join('\n')).join('\n');
 
-module.exports = { readPdf, blockToRows, sheetToBlock, findTables, parseSize, parseNum, parseRange, parseFraction, sizeLabel, unitIn, docText, clean };
+module.exports = { readPdf, blockToRows, sheetToBlock, findTables, numericCount, isNumericCell, parseSize, parseNum, parseRange, parseFraction, sizeLabel, unitIn, docText, clean };

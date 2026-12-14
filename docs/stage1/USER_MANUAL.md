@@ -121,6 +121,37 @@ Things to check before approving:
   version or type the data in.
 - Other modules (inventory, OBM, survey, engineers) import from Excel only (`.xlsx`, `.xlsm` or `.csv`).
 
+### Reading the whole programme at once
+
+**Read programme PDF** (Well configuration), **Fill from programme PDF** (the well form) and **New well from
+programme PDF** (Well Master) read one PDDP or drilling programme for everything the program can take from it, and
+show it all on one screen before anything is saved:
+
+- **Well details**: well name, rig, field, client, contractor, country, location (or the surface coordinates when the
+  document gives no location), well type (a well extension such as `ST2` is read as a sidetrack), planned TD (MD),
+  planned spud date, UWI / API and AFE / contract reference, read from the document's label and value grids. Each
+  shows where it was read from; a value the well already has is not ticked, and an identical one says **same**.
+  The values can be corrected in the boxes before importing.
+- **Hole sections**, **formation tops**, **mud programme** and **BHA**, each read as described above and shown as the
+  rows that will be imported, with their notes. **Check and correct…** opens the usual import steps for that part
+  (mapping, units, cell corrections). When the document has no mud programme, the mud system and the mud weight
+  window of each hole section (from the formation tops table) become the mud programme intervals, to be completed
+  when the mud programme is issued.
+- **Sidetracks and re-entries**: casing strings marked as existing ("existing old casing") above the window are not
+  hole sections. The first drilled section lists them in its remarks. An open hole line that gives a completion size
+  (4-1/2" screens) takes the hole size listed in the document that fits inside the casing above (6-1/8"), and the
+  completion size is kept in the remarks.
+- **Programme information**: every chapter of the document (objectives, directional and survey data, logs,
+  casing and cementing notes, formation hazards, offset wells, completion, other requirements, attachments) is kept
+  with the well, with its labelled values and its text. Open it from **Programme documents** on the Well
+  configuration page; the viewer can search the whole document.
+
+**Import selected** saves the ticked well details (creating the well when there is none), then imports each ticked
+part as a new draft revision with its own import history and undo. The original file is kept with the imports.
+
+What is not read: drawings and pictures (schematics, plots), scanned pages without text, and the files a programme
+only names as attachments (trajectory workbook, anti-collision report).
+
 ### Master lists kept in your own layout
 
 The inventory, OBM, survey and engineers imports also read the lists as you keep them, not only the template.

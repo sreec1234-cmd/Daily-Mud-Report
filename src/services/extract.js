@@ -32,6 +32,7 @@ const CASING_TABLE = {
     { key: 'md', re: /setting depth|set at|\bmd\b|depth/i, not: /tvd|toc|top|formation/i, required: true },
     { key: 'formation', re: /formation/i },
     { key: 'top', re: /casing top|liner top|hanger/i },
+    { key: 'remark', re: /remarks?$/i, not: /general/i },
   ],
   minCols: 2,
   isRow: (v) => D.parseSize(v.size) !== null && D.parseNum(firstToken(v.md)) !== null,
@@ -98,8 +99,10 @@ function formationTops(doc, depthFallback) {
     const mw = r.mw ? D.parseRange(r.mw) : null;
     // Several rows for one formation (mud weight changes at a casing point): keep the formation once, keep every weight.
     const prev = out.find((x) => x.name.toLowerCase() === name.toLowerCase() && Math.abs(x.md - md) < 0.01);
-    if (prev) { if (mw) prev.mw.push(mw); if (r.mud_type && !prev.mud_type) prev.mud_type = D.clean(r.mud_type); continue; }
-    out.push({ name, md, tvd: D.parseNum(firstToken(r.tvd)), mw: mw ? [mw] : [], mud_type: r.mud_type ? D.clean(r.mud_type) : null, lithology: lith, pore: r.pore || null });
+    // A word broken over two lines keeps its hyphen only ("non- damaging" → "non-damaging").
+    const mudType = r.mud_type ? D.clean(r.mud_type).replace(/([A-Za-z])-\s+(?=[a-z])/g, '$1-') : null;
+    if (prev) { if (mw) prev.mw.push(mw); if (mudType && !prev.mud_type) prev.mud_type = mudType; continue; }
+    out.push({ name, md, tvd: D.parseNum(firstToken(r.tvd)), mw: mw ? [mw] : [], mud_type: mudType, lithology: lith, pore: r.pore || null });
   }
   out.sort((a, b) => a.md - b.md);
   return { unit, mwUnit, rows: out, source: parts.map((t) => t.block).filter((v, i, a) => a.indexOf(v) === i) };
@@ -132,6 +135,8 @@ function casingProgramme(doc, depthFallback) {
     grade: r.grade ? firstToken(r.grade) : null,
     // Depths printed under the formation name (PDF layouts) are dropped; "30ft into Dammam" is kept.
     formation: r.formation ? D.clean(String(r.formation).replace(/(^|\s)\d{3,}(\.\d+)?(?=\s|$)/g, ' ').replace(/(^|\s)[-–]+(?=\s|$)/g, ' ')) || null : null,
+    // A string already in the well (sidetracks, re-entries): "Existing old casing".
+    existing: /\bexisting\b|\bold casing\b/i.test(r.remark || ''),
   }));
   // An "open hole" line in a casing table gives the size of the last hole, not a casing.
   for (const r of rows) if (/open ?hole/i.test(r.name || '')) { r.openHole = true; r.hole = r.hole || r.size; }
@@ -200,10 +205,14 @@ function extractPddpFrom(doc, { fallback, fallbackTops, label }) {
   } else if (casing && casing.rows.length) {
     const strings = casing.rows.filter((r) => !/tie ?back/i.test(r.name || '')).sort((a, b) => a.md - b.md);
     let from = 0;
+    let inside = null;
     for (const c of strings) {
       const to = conv(c.md, casing.unit);
-      if (to <= from) continue;
-      sections.push({ size: c.hole, from, to, casing: c.openHole ? null : c, openHole: c.openHole });
+      // A string set at the same depth as the one before (a sidetrack window in the existing casing): the next
+      // section starts inside it.
+      if (to <= from) { if (!c.openHole) inside = c; continue; }
+      sections.push({ size: c.hole, from, to, casing: c.openHole ? null : c, openHole: c.openHole, inside });
+      inside = null;
       from = to;
     }
     notes.push(`Hole sections from the casing setting depths (${casing.source}).`);
@@ -217,12 +226,35 @@ function extractPddpFrom(doc, { fallback, fallbackTops, label }) {
         || casing.rows.find((c) => !/tie ?back/i.test(c.name || '') && Math.abs(conv(c.md, casing.unit) - s.to) <= tol) || null;
     }
   }
-  // Hole size missing (casing table without a hole column): the smallest listed hole size larger than the casing.
   const listed = holes ? holes.rows.map((r) => r.size).sort((a, b) => a - b) : [];
+  // An open hole line gives the completion size (4-1/2" screens, slotted liner) more often than the bit:
+  // when the document lists a hole size that fits inside the casing above and is larger than that size,
+  // the open hole is that size.
+  sections.forEach((s, i) => {
+    if (!s.openHole) return;
+    const above = sections.slice(0, i).reverse().find((x) => x.casing && x.casing.size);
+    const fit = listed.filter((h) => h > (s.size || 0) + 0.5 && (!above || h < above.casing.size)).pop();
+    if (fit && fit !== s.size) {
+      if (s.size) s.completion = s.size;
+      s.size = fit;
+      s.inferred = `Open hole ${D.sizeLabel(fit)}: the hole size listed in the document that fits inside the ${above ? `${D.sizeLabel(above.casing.size)} casing` : 'casing above'}${s.completion ? ` (the casing table gives ${D.sizeLabel(s.completion)} for this open hole, read as the completion size)` : ''}`;
+    }
+  });
+  // Hole size missing (casing table without a hole column): the smallest listed hole size larger than the casing.
   for (const s of sections) {
     if (s.size || !s.casing) continue;
     const fit = listed.find((h) => h > s.casing.size + 0.5);
     if (fit) { s.size = fit; s.inferred = `Hole size ${D.sizeLabel(fit)} matched to the ${D.sizeLabel(s.casing.size)} casing from the hole sizes listed in the document`; }
+  }
+  // A sidetrack or re-entry lists the strings already in the well ("existing old casing") above the window: they
+  // are not drilled, so they are not hole sections. They are named in the remarks of the first drilled section.
+  const lead = [];
+  while (sections.length > 1 && sections[0].casing && sections[0].casing.existing && sections.slice(1).some((x) => !(x.casing && x.casing.existing))) lead.push(sections.shift());
+  if (lead.length) {
+    const first = sections[0];
+    first.existingAbove = [...lead.map((x) => x.casing), ...(first.inside && !lead.some((x) => x.casing === first.inside) ? [first.inside] : [])];
+    first.inside = null;
+    notes.push(`${first.existingAbove.length} existing casing strings (sidetrack or re-entry) are not hole sections; they are listed in the remarks of the first drilled section.`);
   }
   // Formations, mud weight and mud type per section from the formation tops.
   const mudTypes = mudTypeIntervals(doc, tops, unit);
@@ -242,9 +274,13 @@ function extractPddpFrom(doc, { fallback, fallbackTops, label }) {
     const types = uniq(inSec.map((f) => f.mud_type).filter(Boolean).map((t) => t.replace(/\s+/g, ' ')));
     const mt = types.length ? types.join(' / ') : (mudTypes.find((m) => s.from >= m.from - 0.01 && s.from < m.to) || {}).type || null;
     const c = s.casing;
-    const title = s.openHole ? 'open hole' : c && c.name && !/^casing$|^liner$/i.test(c.name) ? c.name : c && c.name ? `${D.sizeLabel(c.size)} ${c.name}` : '';
+    let title = s.openHole ? 'open hole' : c && c.name && !/^casing$|^liner$/i.test(c.name) ? c.name : c && c.name ? `${D.sizeLabel(c.size)} ${c.name}` : '';
+    if (c && c.existing) title = `existing ${D.sizeLabel(c.size)} ${c.name || 'casing'}`;
     const remarks = [];
-    if (c) remarks.push(`Casing ${D.sizeLabel(c.size)}${c.weight ? ` ${c.weight} ppf` : ''}${c.grade ? ` ${c.grade}` : ''} set at ${c.md} ${casing.unit}${c.formation ? ` in ${c.formation}` : ''}`);
+    if (c) remarks.push(`${c.existing ? 'Existing casing' : 'Casing'} ${D.sizeLabel(c.size)}${c.weight ? ` ${c.weight} ppf` : ''}${c.grade ? ` ${c.grade}` : ''} set at ${c.md} ${casing.unit}${c.formation ? ` in ${c.formation}` : ''}`);
+    if (s.existingAbove) remarks.push(`Drilled from ${s.from} ${unit}. Existing casing in the well: ${s.existingAbove.map((x) => `${D.sizeLabel(x.size)} ${x.name || 'casing'}${x.weight ? ` ${x.weight} ppf` : ''}${x.grade ? ` ${x.grade}` : ''} at ${x.md} ${casing.unit}`).join('; ')}`);
+    if (s.inside) remarks.push(`Starts at ${s.from} ${unit} inside the ${s.inside.existing ? 'existing ' : ''}${D.sizeLabel(s.inside.size)} ${s.inside.name || 'casing'}${s.inside.weight ? ` ${s.inside.weight} ppf` : ''}${s.inside.grade ? ` ${s.inside.grade}` : ''}`);
+    if (s.completion) remarks.push(`Completion ${D.sizeLabel(s.completion)}`);
     if (minMw !== null && maxMw !== null && minMw !== maxMw) remarks.push(`Mud weight ${minMw}-${maxMw} ${tops.mwUnit} over the section (formation tops)`);
     if (s.inferred) remarks.push(s.inferred);
     return {
@@ -256,7 +292,9 @@ function extractPddpFrom(doc, { fallback, fallbackTops, label }) {
       casing_size: c ? c.size : null,
       mud_system: mt,
       mud_weight: maxMw,
-      formations: inSec.map((f) => f.name).join('; ') || null,
+      mud_weight_min: minMw,
+      existing: !!(c && c.existing),
+      formations: inSec.filter((f) => !/^td\b|^td \(|^landing point|^total depth/i.test(f.name)).map((f) => f.name).join('; ') || null,
       remarks: remarks.join('. ') || null,
       _warning: s.inferred || null,
     };
@@ -634,8 +672,26 @@ function formationsForImport(doc) {
   return { sheets: [], notes: ['No formation tops table found.'] };
 }
 
+// A drilling programme without a mud programme still gives the mud system and the mud weight window of
+// each hole section (from its formation tops table): offered as the mud programme intervals, to be checked.
+function mudprogFromPddp(doc) {
+  const results = extractPddp(doc);
+  const x = results.find((r) => r.sections.some((s) => s.mud_system && s.mud_weight !== null));
+  if (!x) return null;
+  const intervals = x.sections.filter((s) => s.mud_system && s.mud_weight !== null).map((s) => {
+    const owr = (s.mud_system.match(/\b(\d{2})\s*[:/]\s*(\d{2})\b/) || []);
+    return {
+      hole_section: s.hole_section, mud_system: s.mud_system, start: s.start, end: s.td, depthUnit: x.unit, mwUnit: x.mwUnit,
+      mw_min: s.mud_weight_min ?? s.mud_weight, mw_max: s.mud_weight, owr: owr.length ? `${owr[1]}:${owr[2]}` : null,
+      guidelines: 'Mud system and mud weight window from the formation tops table of the drilling programme.',
+    };
+  });
+  return intervals.length ? { intervals, notes: [`No mud programme tables in the document: ${intervals.length} intervals made from the hole sections and the mud weights in the formation tops table. Add the other properties (PV, YP, fluid loss…) from the mud programme when it is issued.`] } : null;
+}
+
 function mudprogForImport(doc) {
-  const x = extractMudProgramme(doc);
+  let x = extractMudProgramme(doc);
+  if (!x || !x.intervals.length) x = mudprogFromPddp(doc);
   if (!x || !x.intervals.length) return { sheets: [], notes: ['No hole interval headings (for example 12¼" Hole Interval - OBM) found.'] };
   const notes = [...x.notes];
   if (x.intervals.some((r) => r.fvNote)) notes.push('Funnel viscosity is headed "qt/sec" in the document; the values are seconds per quart (s/qt) and are read as such.');

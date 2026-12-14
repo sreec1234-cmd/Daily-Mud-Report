@@ -539,6 +539,23 @@ Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well 
 - On the Master product list tab the search, category and status filters in use apply (file name ends `-filtered`);
   from the other tabs and from Product list every product is saved.
 
+## Programme document read at once (build 79)
+
+- "Read programme PDF" (Well configuration), "Fill from programme PDF" (well form), "New well from programme PDF" (Well Master).
+  `programmeDocRead(wellId|null, file)` reads the file once (`engine.readDocument`), opens one import session per part with
+  `_openImportSession(module, …, { quiet: true })` (pddp, formations, mudprog, bha) and previews each; `src/services/progdoc.js`
+  splits the document into numbered chapters (page furniture left out, list items such as "2. X-mas tree…" after chapter 8
+  are not chapters), reads label / value pairs outside table zones, and suggests Well Master fields.
+- `programmeDocApply(token, { well, keepInfo })` saves the ticked well fields (creates the well when there is none, then moves
+  the part sessions to it) and keeps the chapters in `well_programme_docs` (schema v37, part of the well file); the parts are
+  then committed with `importCommit` on their own tokens, so each has its own history and undo.
+- Extraction changes (`src/services/extract.js`, `document.js`): a table row printed far below a tall remark cell still
+  belongs to the table; casing strings marked existing above a sidetrack window are not hole sections (named in the first
+  drilled section's remarks); an open hole line giving a completion size takes the listed hole size that fits inside the
+  casing above; hyphens of words broken over lines are joined; when there is no mud programme table, the mud system and the
+  mud weight window per section become the mud programme intervals.
+- Tests: `test/progdoc.test.js` (a sidetrack PDDP made with `test/pdfmaker.js`).
+
 ## Tests
 
 - `npm test`: 188 tests pass: the CaCO3 LGS correction in `test/caco3.test.js`; the master product list download and re-import in `test/productexport.test.js`; the right-click spelling menu in `test/spell.test.js`; the tubular database and downhole tools (loaded, conversions, loading again keeps
