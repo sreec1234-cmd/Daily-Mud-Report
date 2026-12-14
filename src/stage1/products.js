@@ -42,6 +42,17 @@ const methods = {
       ORDER BY p.category, p.name`, [wellId, q, status || '', category || '']);
   },
 
+  // The master product list as an Excel file, in the import template's columns so it can be edited and imported
+  // again. The filter is the one on the Master product list tab; with none, every product is in the file.
+  async exportProductMaster({ search = '', status = '', category = '' } = {}) {
+    const rows = this.listProductMaster({ search, status, category }).map((p) => ({ ...p, status: p.status || 'Active' }));
+    const info = [];
+    if (String(search).trim()) info.push(['Search', String(search).trim()]);
+    if (category) info.push(['Category', category]);
+    if (status) info.push(['Status', status]);
+    return require('../services/importer').listWorkbook(importSpecs.inventory, rows, { title: 'Master product list', info });
+  },
+
   saveProductMaster(p) {
     if (isBlank(p.code) || isBlank(p.name)) throw new Error('Product code and name are required.');
     if (!isBlank(p.status) && !STATUSES.includes(p.status)) throw new Error(`Status must be one of ${STATUSES.join(', ')}.`);
@@ -193,7 +204,7 @@ const importSpecs = {
 };
 
 const perms = {
-  listProductCategories: 'read', listProductMaster: 'read', saveProductMaster: 'edit',
+  listProductCategories: 'read', listProductMaster: 'read', exportProductMaster: 'read', saveProductMaster: 'edit',
   listWellProducts: 'read', setWellProducts: 'edit', updateWellProduct: 'edit',
 };
 

@@ -1,6 +1,6 @@
 'use strict';
 /* global S1, s1view, can, $, $$, esc, blank, toast, call, go, state, wellHeader, pill, tag, dv, dn, cv, uu, ul, uh, opt, kpi, issuesList,
-   fields, readFields, openModal, ask, dataTable, openImport, downloadTemplate, importHistoryHtml, bindImportHistory, revisionPage,
+   fields, readFields, openModal, ask, dataTable, openImport, downloadTemplate, downloadBytes, importHistoryHtml, bindImportHistory, revisionPage,
    xyPlot, formationColumn, lithLegend, programmeSchematic, Units */
 // Steps 2 to 6 and 10: master inventory, OBM formulations, PDDP, approved mud programme, planned survey, formations.
 
@@ -56,10 +56,16 @@ s1view('s1-inventory', async (opt0 = {}) => {
   h.body.innerHTML = `
     <div class="kpis">${kpi('Products in master list', masterTotal)}${kpi('Assigned to this well', wellProducts.filter((p) => p.status === 'Active').length)}${kpi('Categories', cats.length)}</div>
     <div class="toolbar"><div class="tabs" style="margin:0;border:0"><button data-tab="well" class="${tab === 'well' ? 'on' : ''}">Products for this well</button><button data-tab="master" class="${tab === 'master' ? 'on' : ''}">Master product list</button><button data-tab="hist" class="${tab === 'hist' ? 'on' : ''}">Import history</button></div>
-      <span class="spacer"></span><button class="btn" id="tpl">Download template</button>${can('edit') ? '<button class="btn" id="imp">Import from Excel</button><button class="btn primary" id="newP">+ New product</button>' : ''}</div>
+      <span class="spacer"></span><button class="btn" id="dlMaster" title="${tab === 'master' && (filter.search || filter.category || filter.status) ? 'Saves the products that match the search and filters below' : 'Saves every product in the master list'}">Download master list</button><button class="btn" id="tpl">Download template</button>${can('edit') ? '<button class="btn" id="imp">Import from Excel</button><button class="btn primary" id="newP">+ New product</button>' : ''}</div>
     <div id="tabBody" class="panel" style="padding:0"></div>`;
   $$('[data-tab]').forEach((b) => { b.onclick = () => reopen({ tab: b.dataset.tab }); });
   $('#tpl').onclick = () => downloadTemplate('inventory', S1.wellId);
+  $('#dlMaster').onclick = async () => {
+    const f = tab === 'master' ? filter : {};
+    const bytes = await call('exportProductMaster', f);
+    const filtered = !!(f.search || f.category || f.status);
+    downloadBytes(bytes, `master-product-list${filtered ? '-filtered' : ''}-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  };
   if ($('#imp')) $('#imp').onclick = () => openImport('inventory', { wellId: S1.wellId, title: 'Import master inventory', onDone: () => reopen() });
   if ($('#newP')) $('#newP').onclick = () => productDialog({}, cats, () => reopen({ tab: 'master' }));
   const body = $('#tabBody');
