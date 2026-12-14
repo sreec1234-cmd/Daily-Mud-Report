@@ -42,7 +42,7 @@
   const MODELS = { bingham: 'Bingham plastic', powerlaw: 'Power law', hb: 'Herschel-Bulkley' };
   const SPEEDS = [600, 300, 200, 100, 6, 3];
   const MAX_CHECKS = 6;
-  const DEFAULTS = { lgs_sg: 2.6, hgs_sg: 4.1, base_sg: { OBM: 0.81, WBM: 0.81, SBM: null } };
+  const DEFAULTS = { lgs_sg: 2.6, hgs_sg: 4.1, caco3_sg: 2.7, base_sg: { OBM: 0.81, WBM: 0.81, SBM: null } };
 
   const num = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
   const has = (...v) => v.every((x) => x !== null);
@@ -115,7 +115,7 @@
     return out;
   }
 
-  // Everything calculated for one check. opts: { fluid, salt, base_sg, lgs_sg, hgs_sg, weighted }.
+  // Everything calculated for one check. opts: { fluid, salt, base_sg, lgs_sg, hgs_sg, weighted, caco3, caco3_sg }.
   // A non-weighted mud (weighted: false) has no weighting material: all corrected solids are low gravity solids.
   function calcCheck(c, opts = {}) {
     const fluid = FLUIDS[opts.fluid] ? opts.fluid : 'OBM';
@@ -215,6 +215,22 @@
     }
     if (oil !== null && oil > 0 && baseSg === null) warnings.push(`Enter the ${FLUIDS[fluid].base.toLowerCase()} SG to work out the solids split.`);
 
+    // Optional (opts.caco3: true): LGS corrected for calcium carbonate, which the solids balance counts as low gravity
+    // solids. CaCO3 vol% = [CaCO3 ppb ÷ (CaCO3 SG × 350)] × 100; corrected operational LGS = reported LGS − CaCO3 vol%.
+    r.caco3_vol = null; r.lgs_corr_vol = null;
+    if (opts.caco3) {
+      const ppb = num(c.caco3) === null ? null : c.caco3 / PPB; const sg = num(opts.caco3_sg);
+      if (ppb !== null && ppb < 0) errors.push('CaCO3 concentration cannot be negative.');
+      else if (ppb !== null && (sg === null || sg <= 0)) warnings.push('Enter the CaCO3 SG to correct the LGS for calcium carbonate.');
+      else if (ppb !== null) {
+        r.caco3_vol = ppb / (sg * 350) * 100;
+        if (r.lgs_vol !== null) {
+          r.lgs_corr_vol = r.lgs_vol - r.caco3_vol;
+          if (r.lgs_corr_vol < -0.05) { warnings.push(`CaCO3 (${round(r.caco3_vol, 2)} %vol) is more than the LGS (${round(r.lgs_vol, 2)} %vol): check the CaCO3 concentration and the solids analysis.`); r.lgs_corr_vol = null; } else if (r.lgs_corr_vol < 0) r.lgs_corr_vol = 0;
+        }
+      }
+    }
+
     // Oil based: excess lime from the whole-mud alkalinity (1.295 lb/bbl per mL POM).
     r.lime = fluid !== 'WBM' && num(c.pom) !== null ? 1.295 * PPB * c.pom : null;
     if (num(c.pom) !== null && c.pom < 0) errors.push('Whole mud alkalinity cannot be negative.');
@@ -286,7 +302,7 @@
     const errors = []; const warnings = []; const calc = [];
     const checks = (m && m.checks) || [];
     if (checks.length > MAX_CHECKS) errors.push({ section: '2.10', message: `At most ${MAX_CHECKS} mud checks per report.` });
-    const opts = { fluid: m.fluid_type, salt: m.fluid_type === 'WBM' ? 'NaCl' : m.salt_type, base_sg: m.base_sg, lgs_sg: m.lgs_sg, hgs_sg: m.hgs_sg, weighted: m.weighting !== 'unweighted' };
+    const opts = { fluid: m.fluid_type, salt: m.fluid_type === 'WBM' ? 'NaCl' : m.salt_type, base_sg: m.base_sg, lgs_sg: m.lgs_sg, hgs_sg: m.hgs_sg, weighted: m.weighting !== 'unweighted', caco3: !!m.caco3_on, caco3_sg: m.caco3_sg };
     if (m.weighting !== 'unweighted' && num(m.lgs_sg) !== null && num(m.hgs_sg) !== null && Number(m.hgs_sg) <= Number(m.lgs_sg)) errors.push({ section: '2.10', message: 'HGS SG must be more than LGS SG.' });
     checks.forEach((c, i) => {
       const x = calcCheck(c, opts);
