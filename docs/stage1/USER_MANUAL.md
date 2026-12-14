@@ -2,8 +2,8 @@
 
 Stage 1 sets up everything a well needs before the first daily mud report: the well itself,
 the products, the mud formulations, the programmes, the rig equipment, units and currency.
-When every step passes its checks, an approver approves the setup and the well is ready for
-daily mud reporting.
+When the configuration is at least 80% complete (with step 1 complete), an approver approves the
+setup and the well is ready for daily mud reporting.
 
 ## Signing in
 
@@ -249,8 +249,21 @@ keep their values. When only the opposite pair is entered, its inverse is used.
 
 ## Validation and approval
 
-**Validate and approve** runs every check and lists them per step: ✕ must be fixed, ! is a warning that does
-not block approval. When no mandatory check fails, an approver presses **Approve and save Well Master**.
+**Validate and approve** runs every check and lists them per step: ✕ is a mandatory check, ! is a warning that
+does not count. The setup % is the average of the twelve steps, each step's % being its share of mandatory
+checks that pass (a step marked not applicable counts as 100%).
+
+An approver can press **Approve and save Well Master** once:
+
+- the setup is **at least 80% complete**, and
+- step 1 **New well information** is complete (well name, Well ID, rig, client, contractor, field, location,
+  country, well type, onshore/offshore, planned spud date, planned TD, well status and engineer).
+
+Below that the button is disabled and a yellow **Approval is blocked** box says why and lists, step by step,
+what is missing. From 80% the open items are listed in a blue **Still open** box; approving asks for a
+confirmation naming them, and the approval (with its % and the open items) is recorded in the audit log.
+Completing an open item later sends the setup back to **Validation required**, to be approved again.
+
 The program saves a snapshot of the full configuration as a numbered configuration revision and shows:
 
 > **WELL SETUP COMPLETED SUCCESSFULLY**

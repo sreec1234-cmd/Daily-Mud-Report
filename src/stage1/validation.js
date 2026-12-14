@@ -12,6 +12,10 @@ const MANDATORY_WELL_FIELDS = [
 ];
 // Modules that may be marked "not applicable" (with a reason), e.g. a water-based well has no OBM formulation.
 const MAY_BE_NA = ['obm', 'survey'];
+// The well setup can be validated and approved once the configuration is at least this complete (%).
+const APPROVAL_MIN_COMPLETION = 80;
+// Steps that must be fully complete whatever the overall %: the well's identity (name, Well ID, rig, client...).
+const ALWAYS_REQUIRED = ['well'];
 
 const blank = (v) => v === undefined || v === null || v === '';
 
@@ -176,7 +180,19 @@ const methods = {
     });
     const completion = Math.round(modules.reduce((a, m) => a + m.completion, 0) / modules.length);
     const blocking = modules.reduce((a, m) => a + m.errors, 0);
-    return { well_id: wellId, setup_status: w.setup_status, approved_at: w.setup_approved_at, completion, blocking_errors: blocking, ready: blocking === 0, modules };
+    // Everything still open, step by step, so the screens can say exactly what is missing.
+    const open_items = modules.filter((m) => m.errors).map((m) => ({
+      code: m.code, label: m.label, step: m.step, completion: m.completion, required: ALWAYS_REQUIRED.includes(m.code),
+      items: m.issues.filter((i) => i.severity === 'error').map((i) => i.message),
+    }));
+    const requiredOpen = open_items.filter((m) => m.required);
+    const reasons = [];
+    if (completion < APPROVAL_MIN_COMPLETION) reasons.push(`The configuration is ${completion}% complete; at least ${APPROVAL_MIN_COMPLETION}% is needed.`);
+    for (const m of requiredOpen) reasons.push(`Step ${m.step} ${m.label} must be complete (${m.items.length} item${m.items.length === 1 ? '' : 's'} missing).`);
+    return {
+      well_id: wellId, setup_status: w.setup_status, approved_at: w.setup_approved_at, completion, blocking_errors: blocking,
+      complete: blocking === 0, ready: reasons.length === 0, approval_min: APPROVAL_MIN_COMPLETION, blocked_reasons: reasons, open_items, modules,
+    };
   },
 
   // Executes validation and records the result per module.
@@ -222,22 +238,32 @@ const methods = {
     });
   },
 
-  // Final approval: only when every mandatory check passes. Saves a full snapshot of the well master.
+  // Final approval: once the configuration is at least APPROVAL_MIN_COMPLETION % complete and every
+  // ALWAYS_REQUIRED step is complete. Saves a full snapshot of the well master.
   approveWellSetup(wellId, note = '') {
     return this._tx(() => {
       const res = this.runWellValidation(wellId);
-      if (!res.ready) throw new Error(`Well setup cannot be approved: ${res.blocking_errors} mandatory checks are not passed.`);
+      if (!res.ready) {
+        const miss = res.open_items.slice(0, 6).map((m) => `Step ${m.step} ${m.label}: ${m.items.slice(0, 2).join('; ')}${m.items.length > 2 ? '; …' : ''}`);
+        throw new Error(`Well setup cannot be approved yet. ${res.blocked_reasons.join(' ')}${miss.length ? ` Still missing: ${miss.join(' | ')}` : ''}`);
+      }
       const snapshot = this.wellMaster(wellId);
       const rev = (this._scalar('SELECT MAX(revision_no) FROM config_revisions WHERE well_id = ?', [wellId]) || 0) + 1;
       this._run('INSERT INTO config_revisions(well_id, revision_no, snapshot, note, created_by) VALUES (?,?,?,?,?)', [wellId, rev, JSON.stringify(snapshot), note || null, this._user()]);
       const at = nowIso();
       this._run('UPDATE wells SET setup_status = ?, setup_approved_at = ?, setup_approved_by = ? WHERE id = ?', ['Approved', at, this._user(), wellId]);
-      this._audit({ well_id: wellId, module: 'validation', action: 'approve-setup', details: { config_revision: rev } });
+      const openCount = res.open_items.reduce((a, m) => a + m.items.length, 0);
+      this._audit({ well_id: wellId, module: 'validation', action: 'approve-setup', details: {
+        config_revision: rev, completion: res.completion, open_items: res.open_items.map((m) => ({ step: m.step, label: m.label, items: m.items })),
+      } });
       return {
         ...this.wellSetupStatus(wellId),
         config_revision: rev,
+        approved_completion: res.completion,
         message: 'WELL SETUP COMPLETED SUCCESSFULLY',
-        detail: 'All mandatory well configurations have been validated and saved. The Well Master Database is now ready for Daily Mud Reporting.',
+        detail: openCount
+          ? `The well setup was approved at ${res.completion}% configured and saved. The Well Master Database is ready for Daily Mud Reporting. ${openCount} item${openCount === 1 ? '' : 's'} in ${res.open_items.length} step${res.open_items.length === 1 ? '' : 's'} (${res.open_items.map((m) => m.label).join(', ')}) can still be completed; the setup then needs approving again.`
+          : 'All mandatory well configurations have been validated and saved. The Well Master Database is now ready for Daily Mud Reporting.',
       };
     });
   },
@@ -245,4 +271,4 @@ const methods = {
 
 const perms = { wellSetupStatus: 'read', runWellValidation: 'edit', setModuleNotApplicable: 'approve', approveWellSetup: 'approve' };
 
-module.exports = { methods, perms, MANDATORY_WELL_FIELDS };
+module.exports = { methods, perms, MANDATORY_WELL_FIELDS, APPROVAL_MIN_COMPLETION, ALWAYS_REQUIRED };
