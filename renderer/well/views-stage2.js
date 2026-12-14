@@ -102,7 +102,7 @@ s1view('s2-drillstring', (o) => masterScreen({
     : cat === 'Tubular' ? 'Sizes, weights, ID, capacity and displacement from the tubular database.' : ''),
   empty: (cat) => (cat === 'Downhole tool' ? 'No downhole tools. Load the standard downhole tools, import your list, or add tools by hand.'
     : cat === 'Tubular' ? 'No tubulars. Load the tubular database, import your list, or add pipe by hand.' : 'No components yet. Import your drill string list or add components by hand.'),
-  extraButtons: '<button class="btn" id="tubdb" title="Drill pipe, HWDP and drill collars from the tubular database (and the casing into the Casing Master)">Load tubular database</button><button class="btn" id="dhtools" title="Motor, MWD, LWD, RSS, jar, accelerator, stabilizers, reamers, subs, NMDC, pony collar, under-reamer in 4-3/4, 6-3/4, 8 and 9-1/2 in">Load standard downhole tools</button>',
+  extraButtons: '<button class="btn" id="tubdb" title="Drill pipe, HWDP and drill collars from the tubular database (and the casing into the Casing Master)">Load tubular database</button><button class="btn" id="dhtools" title="Motor, MWD, LWD, RSS, jar, accelerator, stabilizers, reamers, subs, UBHO subs, NMDC, pony collar, under-reamer, whipstocks and mills">Load standard downhole tools</button>',
   bindExtra: (reopen) => {
     if ($('#tubdb')) $('#tubdb').onclick = () => loadTubulars(reopen);
     if ($('#dhtools')) $('#dhtools').onclick = async () => {
@@ -131,11 +131,11 @@ const COMP_COLS = [
 ];
 // "Add from the database": choose the group (drill pipe, HWDP, drill collar, downhole tools); the list then shows only
 // the Drill String Master entries of that group (downhole tools can be narrowed to one tool type).
-// Stabilizers, crossovers, drilling jars (and accelerators) and subs (with shock and float subs) have groups of their
-// own; "Other downhole tools" are the rest (motor, MWD, LWD, RSS, reamers, NMDC, pony collars …).
+// Stabilizers, crossovers, drilling jars (and accelerators), subs (with shock and float subs), whipstocks, milling
+// assemblies / mills and UBHO subs have groups of their own; "Other downhole tools" are the rest (motor, MWD, LWD, RSS, reamers, NMDC, pony collars …).
 const DB_GROUPS = [['Drill pipe', 'Drill pipe'], ['HWDP', 'HWDP'], ['Drill collar', 'Drill collar'], ['Stabilizer', 'Stabilizers'], ['Crossover', 'Crossovers'], ['Jar', 'Drilling jars'],
-  ['Sub', 'Subs / shock subs'], ['tools', 'Other downhole tools']];
-const GROUP_TYPES = { Stabilizer: ['Stabilizer'], Crossover: ['Crossover'], Jar: ['Jar', 'Accelerator'], Sub: ['Sub', 'Shock sub', 'Float sub'] };
+  ['Sub', 'Subs / shock subs'], ['Whipstock', 'Whipstocks'], ['Mill', 'Milling assemblies / mills'], ['UBHO sub', 'UBHO subs'], ['tools', 'Other downhole tools']];
+const GROUP_TYPES = { Stabilizer: ['Stabilizer'], Crossover: ['Crossover'], Jar: ['Jar', 'Accelerator'], Sub: ['Sub', 'Shock sub', 'Float sub'], Whipstock: ['Whipstock'], Mill: ['Mill'], 'UBHO sub': ['UBHO sub'] };
 const OWN_GROUP = new Set(['Drill pipe', 'HWDP', 'Drill collar', ...Object.values(GROUP_TYPES).flat()]);
 const inGroup = (m, g) => (g === 'tools' ? !OWN_GROUP.has(m.component_type) : GROUP_TYPES[g] ? GROUP_TYPES[g].includes(m.component_type) : m.component_type === g);
 function addFromDbHtml(master, p) {

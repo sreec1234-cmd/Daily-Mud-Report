@@ -19,7 +19,7 @@ const SCHEMATIC_VIEWS = [
 const TYPE_COLORS = {
   Bit: '#b8860b', 'Under-reamer': '#8d6e63', RSS: '#5e35b1', Motor: '#3949ab', MWD: '#00897b', LWD: '#00acc1', Stabilizer: '#6d4c41',
   Jar: '#c62828', Accelerator: '#ad1457', 'Shock sub': '#8e24aa', 'Float sub': '#78909c', Crossover: '#90a4ae', 'Non-mag drill collar': '#7cb342',
-  'Pony drill collar': '#558b2f', 'Drill collar': '#2e7d32', HWDP: '#455a64', 'Drill pipe': '#607d8b', Sub: '#9e9e9e', Other: '#bdbdbd',
+  'Pony drill collar': '#558b2f', 'Drill collar': '#2e7d32', HWDP: '#455a64', 'Drill pipe': '#607d8b', Sub: '#9e9e9e', Whipstock: '#6a1b9a', Mill: '#ef6c00', 'UBHO sub': '#26a69a', Other: '#bdbdbd',
 };
 
 function fmtQ(v, q, d) {
@@ -127,6 +127,14 @@ function bhaSchematicSvg(string, { view = 'full', title = '', holeSizeMm = null,
       const bw = od; const neck = Math.max(minW, od * 0.55);
       g.push(`<path d="M${cx - neck / 2} ${y0} L${cx + neck / 2} ${y0} L${cx + neck / 2} ${y0 + h * 0.3} L${cx + bw / 2} ${y0 + h * 0.45} L${cx + bw / 2} ${y0 + h * 0.75} L${cx + bw * 0.25} ${y0 + h} L${cx - bw * 0.25} ${y0 + h} L${cx - bw / 2} ${y0 + h * 0.75} L${cx - bw / 2} ${y0 + h * 0.45} L${cx - neck / 2} ${y0 + h * 0.3} Z" fill="${fill}" stroke="${ink}" stroke-width="1"/>`);
       if (!tech) for (let k = -2; k <= 2; k++) g.push(`<circle cx="${cx + k * bw / 6}" cy="${y0 + h * 0.86}" r="${Math.max(1.5, Math.min(4, h / 12))}" fill="#4e342e"/>`);
+    } else if (t === 'Whipstock') {
+      // The ramp: full OD at the bottom, tapering to the face at the top.
+      g.push(`<path d="M${x0} ${y0 + h} L${x0 + od} ${y0 + h} L${x0 + od} ${y0} L${x0 + od * 0.75} ${y0} Z" fill="${fill}" stroke="${ink}"/>`);
+      g.push(`<rect x="${x0}" y="${y0 + h * 0.8}" width="${od}" height="${h * 0.2}" fill="${tech ? '#fff' : '#4a148c'}" stroke="${ink}"/>`);
+    } else if (t === 'Mill') {
+      g.push(`<rect x="${x0}" y="${y0}" width="${od}" height="${h}" fill="${fill}" stroke="${ink}"/>`);
+      const tH = Math.min(6, h / 4); const n = 6;
+      g.push(`<path d="${Array.from({ length: n }, (_, k) => `M${x0 + (k * od) / n} ${y0 + h} L${x0 + ((k + 0.5) * od) / n} ${y0 + h - tH} L${x0 + ((k + 1) * od) / n} ${y0 + h}`).join(' ')}" fill="none" stroke="${tech ? '#111' : '#3e2723'}" stroke-width="1.2"/>`);
     } else if (t === 'Stabilizer' || t === 'Under-reamer') {
       const body = Math.max(minW, (Number(r.id_mm) ? Number(r.od_mm) * 0.7 : Number(r.od_mm) * 0.7) * widthScale);
       g.push(`<rect x="${cx - body / 2}" y="${y0}" width="${body}" height="${h}" fill="${fill}" stroke="${ink}"/>`);
@@ -144,7 +152,7 @@ function bhaSchematicSvg(string, { view = 'full', title = '', holeSizeMm = null,
       if (t === 'MWD' || t === 'LWD') g.push(`<line x1="${x0}" y1="${y0 + h * 0.3}" x2="${x0 + od}" y2="${y0 + h * 0.3}" stroke="${tech ? '#111' : '#e0f2f1'}"/><line x1="${x0}" y1="${y0 + h * 0.7}" x2="${x0 + od}" y2="${y0 + h * 0.7}" stroke="${tech ? '#111' : '#e0f2f1'}"/>`);
     }
     // Bore: the inner diameter as a light band (white in the technical drawing).
-    if (idw > 2 && t !== 'Bit') g.push(`<rect x="${cx - idw / 2}" y="${y0}" width="${idw}" height="${h}" fill="${tech ? '#fff' : 'rgba(255,255,255,0.35)'}" stroke="${tech ? '#111' : 'none'}" stroke-width="0.6"/>`);
+    if (idw > 2 && t !== 'Bit' && t !== 'Whipstock') g.push(`<rect x="${cx - idw / 2}" y="${y0}" width="${idw}" height="${h}" fill="${tech ? '#fff' : 'rgba(255,255,255,0.35)'}" stroke="${tech ? '#111' : 'none'}" stroke-width="0.6"/>`);
     if (sel) g.push(`<rect x="${x0 - 6}" y="${y0 - 1}" width="${od + 12}" height="${h + 2}" fill="none" stroke="#ff6f00" stroke-width="2.5"/>`);
     // Dimension lines: OD (and ID) arrows on the drawing.
     if ((view === 'dimension' || tech) && h >= 30) {
