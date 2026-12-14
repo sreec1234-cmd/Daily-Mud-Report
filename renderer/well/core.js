@@ -147,8 +147,9 @@ async function wellHeader(title, crumb, viewName, extra = '') {
   S1.wells = await call('listWellMasters', {});
   if (!S1.wells.length) {
     main.innerHTML = `<div class="page-head"><div><div class="crumb">Well management</div><h1>${esc(title)}</h1></div></div>
-      <div class="panel empty">No wells yet. Create the well first, then configure it here.<br><br><button class="btn primary" id="toNew">+ Create new well</button></div>`;
+      <div class="panel empty">No wells yet. Create the well first, then configure it here.<br><br><button class="btn primary" id="toNew">+ Create new well</button>${can('edit') && window.openProgrammeDoc ? ' <button class="btn" id="toNewPd">▤ New well from programme PDF</button>' : ''}</div>`;
     $('#toNew').onclick = () => go('s1-new');
+    if ($('#toNewPd')) $('#toNewPd').onclick = () => window.openProgrammeDoc(null);
     return null;
   }
   if (!S1.wells.some((w) => w.id === S1.wellId)) setWell(S1.wells[0].id);

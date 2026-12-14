@@ -34,6 +34,7 @@ const WELL_TABLES = [
   ['config_revisions', 'well_id', 'wells'], ['well_config_status', 'well_id', 'wells'], ['well_logos', 'well_id', 'wells'],
   ['well_currencies', 'well_id', 'wells'], ['well_currency_config', 'well_id', 'wells'],
   ['well_products', 'well_id', 'wells'], ['well_formulations', 'well_id', 'wells'], ['product_conc_config', 'well_id', 'wells'],
+  ['well_programme_docs', 'well_id', 'wells'],
   ['reports', 'well_id', 'wells'],
   ...['mud_checks', 'volumes', 'product_usage', 'report_bit', 'report_casing', 'report_dmr', 'report_fluid', 'report_fluid_tx', 'report_hydraulics',
     'report_inventory', 'report_inventory_tx', 'report_mud', 'report_openhole', 'report_pumps', 'report_s2', 'report_solids', 'report_time', 'report_well_fluids']

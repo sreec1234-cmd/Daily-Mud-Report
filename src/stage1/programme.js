@@ -101,7 +101,9 @@ const importSpecs = {
       for (const r of records) {
         if (r.hole_size_mm === null && r.hole_section) {
           const s = sizeFromLabel(r.hole_section);
-          if (s) { r.hole_size_mm = Units.toCanonical(s, 'hole_size', 'in'); r._warnings.push({ message: `Hole size ${s}" taken from the hole section name` }); }
+          // The size in the name is the casing's ("existing 18-5/8\" casing"), not the hole's.
+          const isCasing = s && r.casing_size_mm !== null && r.casing_size_mm !== undefined && Math.abs(Units.toCanonical(s, 'hole_size', 'in') - r.casing_size_mm) < 0.01;
+          if (s && !isCasing) { r.hole_size_mm = Units.toCanonical(s, 'hole_size', 'in'); r._warnings.push({ message: `Hole size ${s}" taken from the hole section name` }); }
         }
       }
       const ok = records.filter((r) => !r._errors.length);

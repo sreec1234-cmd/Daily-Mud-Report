@@ -1,5 +1,5 @@
 'use strict';
-/* global S1, s1view, can, $, $$, esc, toast, call, go, main, state, loadUnits, dv, pill, kpi, progress, fields, readFields, openModal, ask, setWell, wellHeader, dataTable, uh */
+/* global S1, s1view, openProgrammeDoc, programmeDocsPanel, can, $, $$, esc, toast, call, go, main, state, loadUnits, dv, pill, kpi, progress, fields, readFields, openModal, ask, setWell, wellHeader, dataTable, uh */
 // Well configuration dashboard, New Well / edit form and Well Master list.
 
 const MODULE_VIEW = {
@@ -10,7 +10,7 @@ const MODULE_VIEW = {
 // ---------- configuration dashboard ----------
 s1view('s1-config', async () => {
   const h = await wellHeader('Well configuration', 'Well management', 's1-config',
-    '<button class="btn" id="runVal">Run validation</button> <button class="btn primary" id="toVal">Validate and approve</button>');
+    `${can('edit') ? '<button class="btn" id="readPd" title="Fill the well details, hole sections, formation tops and mud programme from the PDDP">Read programme PDF</button> ' : ''}<button class="btn" id="runVal">Run validation</button> <button class="btn primary" id="toVal">Validate and approve</button>`);
   if (!h) return;
   const st = await call('wellSetupStatus', S1.wellId);
   const count = (s) => st.modules.filter((m) => m.status === s).length;
@@ -31,7 +31,9 @@ s1view('s1-config', async () => {
         <div class="issues">${m.not_applicable ? `Not applicable: ${esc(m.na_reason || '')}` : m.errors ? `${m.errors} to fix${m.warnings ? `, ${m.warnings} warnings` : ''}: ${esc(m.issues[0].message)}` : m.warnings ? `${m.warnings} warnings` : m.status === 'Not Started' ? 'No data yet' : 'All checks pass'}</div>
       </div>`).join('')}</div>`;
   $$('[data-mod]', h.body).forEach((c) => { c.onclick = () => go(MODULE_VIEW[c.dataset.mod]); });
-  h.body.insertAdjacentHTML('beforeend', '<div class="panel" id="decPanel"></div><div class="panel" id="logoPanel"></div>');
+  h.body.insertAdjacentHTML('beforeend', '<div class="panel" id="pdPanel"></div><div class="panel" id="decPanel"></div><div class="panel" id="logoPanel"></div>');
+  programmeDocsPanel($('#pdPanel', h.body), S1.wellId);
+  if ($('#readPd')) $('#readPd').onclick = () => openProgrammeDoc(S1.wellId);
   decPanel($('#decPanel', h.body), S1.wellId);
   logoPanel($('#logoPanel', h.body), S1.wellId);
   $('#toVal').onclick = () => go('s1-validate');
@@ -151,13 +153,14 @@ async function wellForm(id) {
   const ro = !can('edit') || (w && w.archived_at);
   main.innerHTML = `<div class="page-head"><div><div class="crumb">Well management · Step 1</div><h1>${id ? esc(w.name) : 'Create new well'}</h1>
       ${id ? `<div class="muted">Well ID <b>${esc(w.well_code)}</b> · ${pill(w.setup_status || 'Draft')}${w.archived_at ? ' · archived' : ''}</div>` : '<div class="muted">The Well ID is assigned automatically when you save.</div>'}</div>
-      <span class="spacer"></span>${id ? '<button class="btn" id="toCfg">Well configuration</button>' : ''}</div>
+      <span class="spacer"></span>${ro ? '' : `<button class="btn" id="fromPd" title="Fill this form and the well's programmes from the PDDP">Fill from programme PDF</button> `}${id ? '<button class="btn" id="toCfg">Well configuration</button>' : ''}</div>
     ${w.legacy_units ? `<div class="notice info">This well was created before Stage 1. Its daily reports keep their original units (${esc(Object.entries(w.legacy_units).map(([k, v]) => `${k}: ${v}`).join(', '))}).</div>` : ''}
     <div class="panel"><div class="formrow" id="wf">${fields(wellFormFields(lk), w)}</div>${datalists(lk)}</div>
     <div class="toolbar"><span class="spacer"></span><span class="muted" id="unitNote">Depths are entered in the well's unit system.</span>
       ${ro ? '' : `<button class="btn primary" id="saveW">${id ? 'Save changes' : 'Create well'}</button>`}</div>`;
   if (ro) $$('#wf [data-k]').forEach((el) => { el.disabled = true; });
   if (id) $('#toCfg').onclick = () => go('s1-config');
+  if ($('#fromPd')) $('#fromPd').onclick = () => openProgrammeDoc(id || null);
   // Changing the unit system converts the depth field on screen so the entered value keeps its meaning.
   const unitSel = $('#wf [data-k="unit_profile_id"]');
   unitSel.onchange = async () => {
@@ -188,7 +191,7 @@ s1view('s1-master', async (opts = {}) => {
   const rows = await call('listWellMasters', { search, includeArchived: archived });
   await loadUnits(null);
   main.innerHTML = `<div class="page-head"><div><div class="crumb">Well management</div><h1>Well Master</h1><div class="muted">Every well, its setup status and configuration history.</div></div>${WELL_FILE_NOTES}
-      <span class="spacer"></span>${can('edit') ? '<button class="btn" id="wfImp" title="Add the well of a .dmrwell file, to check its reports">⤒ Import well file</button>' : ''} ${can('edit') ? '<button class="btn primary" id="newW">+ Create new well</button>' : ''}</div>
+      <span class="spacer"></span>${can('edit') ? '<button class="btn" id="wfImp" title="Add the well of a .dmrwell file, to check its reports">⤒ Import well file</button>' : ''} ${can('edit') ? '<button class="btn" id="newPd" title="Create the well from its PDDP: well details, hole sections, formation tops and mud programme">▤ New well from programme PDF</button> <button class="btn primary" id="newW">+ Create new well</button>' : ''}</div>
     <div class="toolbar"><input id="q" placeholder="Search by name, Well ID, rig, client or field" style="max-width:360px" value="${esc(search)}">
       <label style="display:flex;gap:6px;align-items:center;margin:0;font-size:12px"><input type="checkbox" id="arch" style="width:auto" ${archived ? 'checked' : ''}> Show archived</label></div>
     <div class="panel" style="padding:0">${dataTable([
@@ -205,6 +208,7 @@ s1view('s1-master', async (opts = {}) => {
     tools: (r) => `<button class="btn sm" data-wf="${r.id}" title="Everything of this well in one file: a backup, or to open on another computer">⤓ Well file</button> <button class="btn sm" data-hist="${r.id}">History</button>${can('edit') && !r.archived_at ? ` <button class="btn sm" data-dup="${r.id}">Duplicate</button>` : ''}${can('approve') ? (r.archived_at ? ` <button class="btn sm" data-res="${r.id}">Restore</button>` : ` <button class="btn sm danger" data-arc="${r.id}">Archive</button>`) : ''}`,
   })}</div>`;
   if ($('#newW')) $('#newW').onclick = () => go('s1-new');
+  if ($('#newPd')) $('#newPd').onclick = () => openProgrammeDoc(null);
   if ($('#wfImp')) $('#wfImp').onclick = () => importWellFile();
   $$('[data-wf]').forEach((b) => { b.onclick = () => downloadWellFile(b.dataset.wf, b); });
   let t;
