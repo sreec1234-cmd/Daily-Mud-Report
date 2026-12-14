@@ -284,11 +284,48 @@ function summarize(records) {
 }
 
 // ---------- writing ----------
+// Column headings as the import template has them: a quantity column names its unit in brackets.
+const headerLabels = (spec, displayUnits = {}) => spec.fields.map((f) => (f.quantity ? `${f.label} (${Units.label(f.unit || displayUnits[f.quantity] || Units.QUANTITIES[f.quantity].canonical)})` : f.label));
+
+// A list kept in the app, written with the import template's headings so the file can be edited and imported again.
+// Values are written as stored; only a quantity column without a fixed unit is converted to its display unit.
+async function listWorkbook(spec, rows, { displayUnits = {}, title = spec.title, info = [] } = {}) {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Daily Mud Report';
+  const ws = wb.addWorksheet(spec.sheetName || 'Data');
+  const headers = headerLabels(spec, displayUnits);
+  ws.addRow(headers);
+  ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+  ws.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F6B5C' } };
+  const value = (f, v) => {
+    if (blank(v)) return null;
+    if (f.quantity && !f.unit && displayUnits[f.quantity]) return Units.fromCanonical(Number(v), f.quantity, displayUnits[f.quantity]);
+    if (f.type === 'number') { const n = Number(v); return Number.isFinite(n) ? n : v; }
+    return v;
+  };
+  for (const r of rows) ws.addRow(spec.fields.map((f) => value(f, r[f.key])));
+  spec.fields.forEach((f, i) => {
+    const longest = rows.reduce((m, r) => Math.max(m, blank(r[f.key]) ? 0 : String(r[f.key]).length), headers[i].length);
+    ws.getColumn(i + 1).width = Math.max(10, Math.min(50, longest + 2));
+  });
+  ws.views = [{ state: 'frozen', ySplit: 1 }];
+  ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: headers.length } };
+  const about = wb.addWorksheet('About');
+  about.addRow([title]).font = { bold: true, size: 14 };
+  about.addRow(['Exported', new Date().toLocaleString('en-GB')]);
+  about.addRow(['Rows', rows.length]);
+  for (const line of info) about.addRow(line);
+  about.addRow([]);
+  about.addRow(['The first sheet has the same columns as the import template, so it can be edited and imported again.']);
+  about.getColumn(1).width = 22; about.getColumn(2).width = 40;
+  return new Uint8Array(await wb.xlsx.writeBuffer());
+}
+
 async function templateWorkbook(spec, displayUnits = {}) {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Daily Mud Report';
   const ws = wb.addWorksheet(spec.sheetName || 'Data');
-  const headers = spec.fields.map((f) => (f.quantity ? `${f.label} (${Units.label(f.unit || displayUnits[f.quantity] || Units.QUANTITIES[f.quantity].canonical)})` : f.label));
+  const headers = headerLabels(spec, displayUnits);
   ws.addRow(headers);
   ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
   ws.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F6B5C' } };
@@ -331,4 +368,4 @@ async function errorReportWorkbook({ title, fields, rejected, summary }) {
   return new Uint8Array(await wb.xlsx.writeBuffer());
 }
 
-module.exports = { readWorkbook, readDocument, detectHeaderRow, autoMap, autoUnits, buildRecords, markDuplicates, summarize, templateWorkbook, errorReportWorkbook, cellValue, parseNumber, toDate, norm };
+module.exports = { readWorkbook, readDocument, detectHeaderRow, autoMap, autoUnits, buildRecords, markDuplicates, summarize, templateWorkbook, listWorkbook, errorReportWorkbook, cellValue, parseNumber, toDate, norm };

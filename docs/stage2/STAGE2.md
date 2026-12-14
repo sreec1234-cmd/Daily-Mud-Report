@@ -531,9 +531,17 @@ Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well 
   carry to the next report; a new check takes the CaCO3 of the check before it.
 - DMR: when ticked, "LGS corr. for CaCO3" (%) on the free row of the mud checks (OBM row 71, WBM row 81).
 
+## Master product list download (build 78)
+
+- "Download master list" on Master inventory (Well management · Step 2) and on Product list. `exportProductMaster(filter)`
+  (read permission) writes an .xlsx with the import template's columns (`listWorkbook` in `src/services/importer.js`), so the
+  file can be edited and imported back; an About sheet gives the date, row count and any filter.
+- On the Master product list tab the search, category and status filters in use apply (file name ends `-filtered`);
+  from the other tabs and from Product list every product is saved.
+
 ## Tests
 
-- `npm test`: 187 tests pass: the CaCO3 LGS correction in `test/caco3.test.js`; the right-click spelling menu in `test/spell.test.js`; the tubular database and downhole tools (loaded, conversions, loading again keeps
+- `npm test`: 188 tests pass: the CaCO3 LGS correction in `test/caco3.test.js`; the master product list download and re-import in `test/productexport.test.js`; the right-click spelling menu in `test/spell.test.js`; the tubular database and downhole tools (loaded, conversions, loading again keeps
   own values) in `test/tubulars.test.js`; equalized tanks (one tank, levelled and mixed, carried to the next report, unequalized
   with each share, the checks) and the tank capacity on a receipt in `test/equalize.test.js`; consumption into a system shared over its tanks (stock, cost, volume and mass per tank,
   concentration, errors, undo), a receipt into the Reserve system and the DMR logos in `test/sysdist.test.js`; the DMR workbook checked cell by cell (header, volume balance, mud checks, products,
