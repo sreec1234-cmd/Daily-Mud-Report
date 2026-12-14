@@ -1,5 +1,5 @@
 'use strict';
-/* global api, S1, can, ask, loginScreen */
+/* global api, S1, can, ask, loginScreen, downloadBytes */
 
 // ---------- helpers ----------
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -612,6 +612,7 @@ async function viewProducts() {
     <h1>Master product list</h1>
     <div class="sub">Products and prices used in every well's daily report. Edit a row and press Save on that row. Products already used on a report are hidden (made inactive) instead of deleted, so old reports stay correct.</div>
     <div class="toolbar"><div style="width:260px"><input id="q" placeholder="Search products…"></div><span class="spacer"></span>
+      <button class="btn" id="dlP" title="Saves every product to an Excel file with the import template's columns">Download master list</button>
       <button class="btn primary" id="addP">+ New product</button></div>
     <div class="panel" style="padding:0"><table class="edit" id="pt">
       <thead><tr><th>Code</th><th>Name</th><th>Category</th><th>Unit</th><th>Unit size</th><th class="num">Price (${esc(state.settings.currency)})</th><th class="num">SG</th><th>Supplier</th><th>Active</th><th></th></tr></thead>
@@ -632,6 +633,7 @@ async function viewProducts() {
       <td style="width:50px;text-align:center"><input data-f="active" type="checkbox" style="width:auto" ${p.active === 0 ? '' : 'checked'}></td>
       <td style="white-space:nowrap"><button class="btn" data-save>Save</button> <button class="x" data-del data-noask title="Delete">×</button></td></tr>`;
   }
+  $('#dlP').onclick = async () => downloadBytes(await call('exportProductMaster', {}), `master-product-list-${new Date().toISOString().slice(0, 10)}.xlsx`);
   const tbody = $('#pt tbody');
   tbody.addEventListener('click', async (e) => {
     const tr = e.target.closest('tr');
