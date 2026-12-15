@@ -36,7 +36,7 @@ CREATE TABLE report_dmr (
 const V27_SQL = 'ALTER TABLE report_dmr ADD COLUMN treatment_html TEXT; ALTER TABLE report_dmr ADD COLUMN comments_html TEXT;';
 
 // ---------- units and text ----------
-const FT = 0.3048; const IN = 25.4; const BBL = 0.158987294928; const PPG = 119.826427; const LB100 = 0.4788026;
+const FT = 0.3048; const IN = 25.4; const BBL = 0.158987294928; const BBL_M3 = BBL; const PPG = 119.826427; const LB100 = 0.4788026;
 const PSI = 6.894757293; const PPB = 2.853010174; const GPM = 0.003785411784; const HP = 0.745699872; const LBF = 224.808943;
 const ft = (m) => (num(m) === null ? null : m / FT);
 const inch = (mm) => (num(mm) === null ? null : mm / IN);
@@ -98,6 +98,8 @@ function noZero(v) {
 
 // ---------- layout ----------
 const TEMPLATES = { WBM: 'dmr-wbm.xlsx', OBM: 'dmr-obm.xlsx' };
+// The sheet of the second fluid of 10.0 (Build 82).
+const PAGE2 = 'DMR Fluid 2';
 const formatFor = (fluidType) => (String(fluidType || '').toUpperCase() === 'WBM' ? 'WBM' : 'OBM');
 const CHECK_COLS = ['P', 'U', 'Z'];
 const PUMP_COLS = ['L', 'R', 'X', 'AD'];
@@ -153,11 +155,15 @@ const methods = {
       AND (r.report_date < ? OR (r.report_date = ? AND r.report_no < ?)) ORDER BY r.report_date DESC, r.report_no DESC LIMIT 1`,
     [report.well_id, report.report_date, report.report_date, report.report_no]);
     const prev = prevRow ? this._dmrRow(prevRow.report_id) : null;
-    const mud = this._get('SELECT fluid_type FROM report_mud WHERE report_id = ?', [reportId]);
+    const mud = this._get('SELECT fluid_type, fluid2_json FROM report_mud WHERE report_id = ?', [reportId]);
     const fluidType = (mud && mud.fluid_type) || report.mud_type || null;
+    let f2 = null;
+    try { f2 = mud && mud.fluid2_json ? JSON.parse(mud.fluid2_json) : null; } catch (e) { f2 = null; }
     return {
       report: { id: report.id, report_no: report.report_no, report_date: report.report_date, well_name: well ? well.name : null },
       fluid_type: fluidType, format: formatFor(fluidType), saved: !!saved, carried: !saved && !!prev,
+      // The second fluid of 10.0 (Build 82: printed on the DMR).
+      fluid2: f2 && (f2.checks || []).length ? { fluid_type: f2.fluid_type, checks: f2.checks.length, format: formatFor(f2.fluid_type) } : null,
       project_id: saved ? saved.project_id : (prev && prev.project_id) || (well && well.contract_ref) || null,
       treatment: saved ? saved.treatment : null, comments: saved ? saved.comments : null,
       treatment_html: saved ? saved.treatment_html || null : null, comments_html: saved ? saved.comments_html || null : null,
@@ -304,6 +310,30 @@ const methods = {
       }
       if (isA(k) && num(l.adj)) { if (l.adj > 0) fromRes += l.adj; else toRes += -l.adj; }
     }
+    // Build 82: whole mud received today into a tank outside the active system (a reserve pit, a storage tank) and moved
+    // into the active system the same day is booked as received whole mud, not as fluid from the reserve, so the whole
+    // volume received and used shows as Whole Fluid Addition.
+    let wholeVia = 0; const viaByFluid = {};
+    for (const l of locs) {
+      const k = String(l.key);
+      if (isA(k) || !(num(l.whole_mud) > 0)) continue;
+      let toAct = 0;
+      for (const t of tx) if (t.tx_type === 'transfer' && String(t.from_loc) === k && isA(t.to_loc)) toAct += num(t.volume_m3) || 0;
+      if (num(l.fill) < 0) toAct += -l.fill;
+      const v = Math.min(num(l.whole_mud), toAct, fromRes - wholeVia);
+      if (!(v > 0)) continue;
+      wholeVia += v;
+      // The fluid it was: the whole mud of the fluid master received into that tank today, pro rata.
+      const rec = [];
+      for (const t of fl.tx || []) {
+        if (t.tx_type !== 'receipt' || !t.fluid_id) continue;
+        const parts = Array.isArray(t.dist) && t.dist.length ? t.dist : [{ to_loc: t.to_loc, volume_m3: t.volume_m3 }];
+        for (const d of parts) if (String(d.to_loc) === k) rec.push({ fluid_id: t.fluid_id, volume_m3: num(d.volume_m3) || 0 });
+      }
+      const tot = sum(rec.map((t) => t.volume_m3));
+      for (const t of rec) if (tot > 0) viaByFluid[t.fluid_id] = (viaByFluid[t.fluid_id] || 0) + v * t.volume_m3 / tot;
+    }
+    fromRes -= wholeVia;
     const losses = {};
     for (const t of tx) if (t.tx_type === 'loss' && isA(t.from_loc)) losses[t.sub_type] = (losses[t.sub_type] || 0) + (num(t.volume_m3) || 0);
     const lossRows = {};
@@ -311,7 +341,7 @@ const methods = {
     for (const [row, types] of LOSS_ROWS) { lossRows[row] = sum(types.map((t) => losses[t])); lossTotal += lossRows[row]; }
     lossRows[32] = sum(Object.entries(losses).filter(([k]) => !LOSS_ROWS.some(([, ts]) => ts.includes(k))).map(([, v]) => v));
     lossTotal += lossRows[32];
-    const add = { product: S(act, 'product'), weight: S(act, 'weight'), base: S(act, 'base_fluid'), water: S(act, 'water'), whole: S(act, 'whole_mud') + S(act, 'built') };
+    const add = { product: S(act, 'product'), weight: S(act, 'weight'), base: S(act, 'base_fluid'), water: S(act, 'water'), whole: S(act, 'whole_mud') + S(act, 'built') + wholeVia };
     // Mixing (13.0) is done in the active system, as MUDPRO books it: what a mix of the Active system puts into a
     // reserve tank is built in the active system and transferred to the reserve.
     const viaActive = new Map();
@@ -338,7 +368,7 @@ const methods = {
     const built = (ls) => S(ls, 'whole_mud') + S(ls, 'built') + S(ls, 'base_fluid') + S(ls, 'water') + S(ls, 'product') + S(ls, 'weight');
     const lossOf = (ls) => { const keys = new Set(ls.map((l) => String(l.key))); return sum(tx.filter((t) => t.tx_type === 'loss' && keys.has(String(t.from_loc))).map((t) => t.volume_m3)); };
     return {
-      start, final, received: fromRes, ...add, additions: fromRes + add.product + add.weight + add.base + add.water + add.whole,
+      start, final, received: fromRes, ...add, whole_via_reserve: wholeVia, via_by_fluid: viaByFluid, additions: fromRes + add.product + add.weight + add.base + add.water + add.whole,
       to_reserve: toRes, returned: sent, out: toRes + sent, loss_rows: lossRows, losses: lossTotal, subsurface, surface: lossTotal - subsurface,
       built_active: built(act) + mixedOut, built_reserve: built(res) - mixedOut, lost_active: lossOf(act), lost_reserve: lossOf(res),
       returned_active: sent, returned_reserve: S(res, 'sent_out'),
@@ -349,12 +379,13 @@ const methods = {
   // Sum of the volume figures over reports (the interval or the whole well).
   _dmrVolumeCum(reports, current, currentId) {
     const keys = ['received', 'product', 'weight', 'base', 'water', 'whole', 'additions', 'to_reserve', 'returned', 'out', 'losses', 'subsurface', 'surface'];
-    const out = Object.fromEntries(keys.map((k) => [k, 0])); out.loss_rows = {};
+    const out = Object.fromEntries(keys.map((k) => [k, 0])); out.loss_rows = {}; out.via_by_fluid = {}; out.via_before = {};
     for (const r of reports) {
       let v;
       if (r.id === currentId) v = current;
       else { try { v = this._dmrVolumes(r.id); } catch (e) { continue; } }
       for (const k of keys) out[k] += v[k] || 0;
+      for (const [fid, x] of Object.entries(v.via_by_fluid || {})) { out.via_by_fluid[fid] = (out.via_by_fluid[fid] || 0) + x; if (r.id !== currentId) out.via_before[fid] = (out.via_before[fid] || 0) + x; }
       for (const [row, x] of Object.entries(v.loss_rows)) out.loss_rows[row] = (out.loss_rows[row] || 0) + x;
     }
     return out;
@@ -378,13 +409,20 @@ const methods = {
   },
 
   // Everything the two sheets show, in oilfield text. { format, cells: { DMR: {ref: text}, Inventory: {...} }, warnings }
-  _dmrData(reportId, { format = null } = {}) {
+  // fluid2 (Build 82): how the second fluid of 10.0 is printed: 'page' (a DMR page of its own, in the layout of its
+  // fluid type), 'columns' (in the check columns left free on this page) or 'none'. which: 2 fills the page of the
+  // second fluid (its checks, plan and fluid name; the rest is the same report).
+  _dmrData(reportId, { format = null, fluid2 = 'page', which = 1 } = {}) {
     const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
     if (!report) throw new Error('Report not found.');
     const warnings = [];
     const s2r = this.getReportS2(reportId);
-    const mud = this.getReportMud(reportId);
-    const fmt = format === 'WBM' || format === 'OBM' ? format : formatFor(mud.fluid_type || report.mud_type);
+    const mudAll = this.getReportMud(reportId);
+    const f2 = mudAll.fluid2 && (mudAll.fluid2.checks || []).length && !mudAll.fluid2.carried ? mudAll.fluid2 : null;
+    const page2 = which === 2 && !!f2;
+    const mud = page2 ? { ...f2, spec: mudAll.spec2, check: { calc: (mudAll.check.fluid2 && mudAll.check.fluid2.calc) || [] } } : mudAll;
+    const fmt = !page2 && (format === 'WBM' || format === 'OBM') ? format : formatFor(mud.fluid_type || report.mud_type);
+    const mode = ['page', 'columns', 'none'].includes(fluid2) ? fluid2 : 'page';
     const hdr = this._recapHeader(report.well_id, { report });
     const dmr = this.getDmr(reportId);
     const cur = this._recapCurrency(report.well_id) || '';
@@ -402,8 +440,10 @@ const methods = {
     const mixType = ((flu.mixes || []).find((m) => m.mud_type) || {}).mud_type || null;
     // A mud system conversion on this report (14.0 → Mud conversion): the new system is the fluid of the day.
     const conv = flu.check && flu.check.conv && (flu.check.conv.empty.length || flu.check.conv.fill.length) ? flu.check.conv : null;
-    const fluidName = (conv && (conv.fluid_label || conv.to)) || (mud.spec && mud.spec.interval && mud.spec.interval.mud_system) || mixType || hdr.fluid_system || mud.fluid_type || '';
-    const checkName = mixType || fluidName;
+    const f2Name = (fl) => (fl ? (mudAll.spec2 && mudAll.spec2.interval && mudAll.spec2.interval.mud_system) || (MudCalc.FLUIDS[fl.fluid_type] || {}).label || fl.fluid_type || 'Fluid 2' : '');
+    const fluidName = page2 ? f2Name(f2)
+      : (conv && (conv.fluid_label || conv.to)) || (mud.spec && mud.spec.interval && mud.spec.interval.mud_system) || mixType || hdr.fluid_system || mud.fluid_type || '';
+    const checkName = page2 ? fluidName : mixType || fluidName;
     const head = {
       project: dmr.project_id, date: mdy(report.report_date), no: String(report.report_no ?? ''), well: hdr.well_name, rig: hdr.rig_name, field: hdr.field,
       location: hdr.location, operator: hdr.operator, contractor: hdr.contractor, formation: hdr.formation, md: f(ft(hdr.md_m), 1),
@@ -483,18 +523,36 @@ const methods = {
     // Mud checks, with the plan from the mud programme.
     const checks = (mud.checks || []).slice(0, 3);
     if ((mud.checks || []).length > 3) warnings.push(`The report has ${mud.checks.length} mud checks; the DMR shows the first 3.`);
-    // The DMR layout holds the checks of one fluid type: a second fluid (10.0) is not printed.
-    if (mud.fluid2 && (mud.fluid2.checks || []).length) warnings.push(`The second fluid of 10.0 (${mud.fluid2.fluid_type}, ${mud.fluid2.checks.length} check${mud.fluid2.checks.length > 1 ? 's' : ''}) is not printed: the DMR has the mud check columns of one fluid type (${mud.fluid_type}).`);
+    // The second fluid of 10.0 (Build 82): on a DMR page of its own, in the free check columns of this page, or not printed.
+    const n2 = f2 ? f2.checks.length : 0;
+    const s2s = n2 > 1 ? 's' : '';
+    let cols2 = [];
+    if (f2 && !page2) {
+      const f2Fmt = formatFor(f2.fluid_type);
+      if (mode === 'page') warnings.push(`The second fluid of 10.0 (${f2.fluid_type}, ${n2} check${s2s}) is printed on its own page, "DMR Fluid 2", in the ${f2Fmt} layout.`);
+      else if (mode === 'none') warnings.push(`The second fluid of 10.0 (${f2.fluid_type}, ${n2} check${s2s}) is not printed (Second fluid: not printed).`);
+      else {
+        const freeCols = CHECK_COLS.length - checks.length;
+        cols2 = f2.checks.slice(0, Math.max(0, freeCols)).map((c, j) => ({ c, j, col: CHECK_COLS[checks.length + j] }));
+        if (!cols2.length) warnings.push(`The second fluid of 10.0 (${f2.fluid_type}) is not printed: the 3 check columns hold the checks of Fluid 1. Choose "On its own DMR page".`);
+        else if (n2 > cols2.length) warnings.push(`The second fluid of 10.0 has ${n2} checks; ${cols2.length} fit in the free check column${cols2.length > 1 ? 's' : ''} (the first ${cols2.length}).`);
+        if (cols2.length && f2Fmt !== fmt) warnings.push(`The second fluid (${f2.fluid_type}) is printed in the ${fmt} rows of this page: its properties with no ${fmt} row are left out. "On its own DMR page" prints them all.`);
+      }
+    }
     const calc = (mud.check && mud.check.calc) || [];
+    const calc2 = (mudAll.check && mudAll.check.fluid2 && mudAll.check.fluid2.calc) || [];
     const lim = (mud.spec && mud.spec.limits) || {};
-    const extra = (re) => (mud.extra || []).find((x) => re.test(String(x.name || '')));
-    const ex = { fine: extra(/fine\s*lcm/i), coarse: extra(/coarse\s*lcm/i), aw: extra(/water\s*activity|^aw$/i), k: extra(/^k\+|potassium/i), mu: extra(/make[\s-]*up.*(cl|chloride)/i) };
+    const extrasOf = (fl) => {
+      const extra = (re) => ((fl && fl.extra) || []).find((x) => re.test(String(x.name || '')));
+      return { fine: extra(/fine\s*lcm/i), coarse: extra(/coarse\s*lcm/i), aw: extra(/water\s*activity|^aw$/i), k: extra(/^k\+|potassium/i), mu: extra(/make[\s-]*up.*(cl|chloride)/i) };
+    };
     const exv = (e, i, dp = 2) => (e && e.values ? f(e.values[i], dp) : '');
     const W = fmt === 'WBM';
-    const rowsMud = (c, x, i) => {
+    const rowsMud = (c, x, i, fl = mud, name = checkName) => {
+      const ex = extrasOf(fl);
       const fw = num(c.water) !== null ? c.water / 100 : null;
       const base = {
-        36: checkName, 37: c.source || '', 38: c.time || '', 39: f(degF(c.flowline_temp), 1), 40: f(ft(c.depth), 1), 41: f(ppg(c.mw), 2), 42: f(c.fv, 1),
+        36: name, 37: c.source || '', 38: c.time || '', 39: f(degF(c.flowline_temp), 1), 40: f(ft(c.depth), 1), 41: f(ppg(c.mw), 2), 42: f(c.fv, 1),
         43: f(degF(c.rheo_temp), 1), 44: f(x.pv, 1), 45: f(lb100(x.yp), 1), 46: pair(c.r600, c.r300, 0), 47: pair(c.r200, c.r100, 0), 48: pair(c.r6, c.r3, 0),
         49: [c.gel10s, c.gel10m, c.gel30m].some((v) => num(v) !== null) ? [c.gel10s, c.gel10m, c.gel30m].map((v) => f(lb100(v), 1) || '-').join('/') : '',
       };
@@ -514,15 +572,22 @@ const methods = {
         63: f(x.salt_wt, 1), 64: f0(x.salt_mgl), 65: num(x.brine_sg) !== null ? f(x.brine_sg * 8.345404, 2) : '', 66: f(x.brine_vol, 1), 67: f0(c.es),
         68: exv(ex.aw, i, 2), 69: exv(ex.fine, i), 70: exv(ex.coarse, i),
         73: num(x.brine_sg) !== null ? f(x.brine_sg * 8.345404, 2) : '', 74: f(x.brine_vol, 1), 75: f(x.lgs_vol, 1), 76: f(lbbbl(x.lgs_kgm3), 2), 77: f(x.hgs_vol, 1),
-        78: f(lbbbl(x.hgs_kgm3), 2), 79: f(x.solids_sg, 2), 80: f(mud.base_sg, 2), 81: f(mud.lgs_sg, 2),
+        78: f(lbbbl(x.hgs_kgm3), 2), 79: f(x.solids_sg, 2), 80: f(fl.base_sg, 2), 81: f(fl.lgs_sg, 2),
       };
     };
     checks.forEach((c, i) => { const r = rowsMud(c, calc[i] || {}, i); for (const [n, v] of Object.entries(r)) D[`${CHECK_COLS[i]}${n}`] = v; });
+    const name2 = f2 ? `${f2Name(f2)} (Fluid 2)` : '';
+    cols2.forEach(({ c, j, col }) => { const r = rowsMud(c, calc2[j] || {}, j, f2, name2); for (const [n, v] of Object.entries(r)) D[`${col}${n}`] = v; D[`${col}35`] = j ? `Fluid 2 #${j + 1}` : 'Fluid 2'; });
     // Optional (10.0): the LGS corrected for calcium carbonate, on the free row of the layout (OBM 71, WBM 81).
     if (mud.caco3_on) {
       const row = W ? 81 : 71;
       D[`A${row}`] = 'LGS corr. for CaCO3'; D[`L${row}`] = '%';
       checks.forEach((c, i) => { D[`${CHECK_COLS[i]}${row}`] = f((calc[i] || {}).lgs_corr_vol, 1); });
+    }
+    if (f2 && f2.caco3_on && cols2.length) {
+      const row = W ? 81 : 71;
+      D[`A${row}`] = 'LGS corr. for CaCO3'; D[`L${row}`] = '%';
+      cols2.forEach(({ j, col }) => { D[`${col}${row}`] = f((calc2[j] || {}).lgs_corr_vol, 1); });
     }
     // Values outside the mud programme are marked.
     const marks = [];
@@ -532,6 +597,14 @@ const methods = {
       for (const [k, v] of Object.entries(st)) {
         const row = SPEC_ROWS[fmt][k];
         if (row && v.status !== 'ok') { marks.push(`${CHECK_COLS[i]}${row}`); offSpec++; }
+      }
+    });
+    // Fluid 2 in the free columns: against its own specification.
+    cols2.forEach(({ c, j, col }) => {
+      const st = MudCalc.specStatus(c, calc2[j] || {}, (mudAll.spec2 && mudAll.spec2.limits) || null);
+      for (const [k, v] of Object.entries(st)) {
+        const row = SPEC_ROWS[fmt][k];
+        if (row && v.status !== 'ok') { marks.push(`${col}${row}`); offSpec++; }
       }
     });
     if (offSpec) warnings.push(`${offSpec} mud value(s) outside the mud programme are shown in red.`);
@@ -727,10 +800,28 @@ const methods = {
     const moved = (p) => { const s = stock.get(p.product_id) || {}; return [s.closing ?? p.opening, s.receipt, s.consumption, s.transfer_out].some((v) => Math.abs(num(v) || 0) > 1e-9); };
     const usedToday = (p) => Math.abs(num((stock.get(p.product_id) || {}).consumption) || 0) > 1e-9;
     const busy = [...catalog.filter(usedToday).sort(byName), ...catalog.filter((p) => !usedToday(p) && moved(p)).sort(byName)];
-    if (busy.length > 50) warnings.push(`${busy.length} products have stock or movements; the inventory page lists 50.`);
     // The rows left are filled with the other products of the well, by name, as MUDPRO lists its product list.
     const listed = [...busy, ...catalog.filter((p) => !busy.includes(p)).sort(byName)];
-    listed.slice(0, 50).forEach((p, i) => {
+    // Build 82: the whole mud of the fluid master (OBM, WBM… received as mud) first, as received, sent back and used
+    // (moved into the active system), in its price unit (bbl, else m3), to date as well.
+    const wm = ((vol.check && vol.check.stock) || []).filter((x) => [x.opening, x.received, x.used, x.backload, x.lost, x.closing].some((v) => Math.abs(num(v) || 0) > 1e-9));
+    wm.slice(0, 50).forEach((x, i) => {
+      const n = 14 + i; const cb = x.cum_before || { received: 0, used: 0, backload: 0 };
+      // Whole mud moved into the active system from the tank it was received in (booked as used on the DMR).
+      const viaT = num((vol.via_by_fluid || {})[x.id]) || 0; const viaB = num(cw.via_before[x.id]) || 0;
+      const pu = num(x.price_unit_m3) > 0 ? x.price_unit_m3 : BBL_M3;
+      const q = (m3) => f((num(m3) || 0) / pu, 2);
+      const unitBbl = bbl(pu);
+      Object.assign(I, {
+        [`A${n}`]: x.label || x.name || 'Whole mud', [`F${n}`]: Math.abs(unitBbl - 1) < 1e-6 ? '1.00 bbl' : Math.abs(pu - 1) < 1e-9 ? '1.00 m3' : `${f(unitBbl, 2)} bbl`, [`I${n}`]: fc(x.unit_price),
+        [`K${n}`]: q(x.opening - viaB), [`M${n}`]: q(x.received), [`O${n}`]: q(cb.received + (x.received || 0)), [`Q${n}`]: q(x.backload), [`S${n}`]: q(cb.backload + (x.backload || 0)),
+        [`U${n}`]: q(x.used + viaT), [`W${n}`]: q(cb.used + (x.used || 0) + viaB + viaT), [`Y${n}`]: q(x.closing - viaB - viaT), [`AA${n}`]: num(x.cost) ? fc(x.cost) : '',
+      });
+    });
+    const off = Math.min(50, wm.length);
+    if (busy.length + off > 50) warnings.push(`${busy.length + off} products and whole muds have stock or movements; the inventory page lists 50.`);
+    listed.slice(0, 50 - off).forEach((p, i0) => {
+      const i = i0 + off;
       const n = 14 + i; const s = stock.get(p.product_id) || {};
       const used = num(s.consumption) || 0;
       const k = conc.get(p.product_id) || {};
@@ -770,35 +861,32 @@ const methods = {
     for (const t of s2r.time || []) { const k = t.category || t.description || 'Other'; tb.set(k, (tb.get(k) || 0) + (num(t.hours) || 0)); }
     [...tb].slice(0, 18).forEach(([k, h], i) => { I[`AA${75 + i}`] = k; I[`AE${75 + i}`] = f(h, 2); });
 
-    return { format: fmt, cells: { DMR: D, Inventory: I }, rich, marks: { DMR: [...new Set(marks)] }, warnings, report, header: hdr };
+    return { format: fmt, cells: { DMR: D, Inventory: I }, rich, marks: { DMR: [...new Set(marks)] }, warnings, report, header: hdr, fluid2: f2 ? { fluid_type: f2.fluid_type, checks: n2, format: formatFor(f2.fluid_type), mode } : null };
   },
 
   // The DMR as an Excel workbook: { bytes, filename, format, warnings }.
-  generateDmr(reportId, { format = null } = {}) {
-    const r = this._dmrBuild(reportId, { format });
-    this._audit({ well_id: r.well_id, module: 'dmr', action: 'generate-dmr', entity: 'reports', entity_id: reportId, details: { format: r.format, warnings: r.warnings.length } });
-    return { bytes: r.bytes, filename: r.filename, format: r.format, warnings: r.warnings };
+  generateDmr(reportId, { format = null, fluid2 = 'page' } = {}) {
+    const r = this._dmrBuild(reportId, { format, fluid2 });
+    this._audit({ well_id: r.well_id, module: 'dmr', action: 'generate-dmr', entity: 'reports', entity_id: reportId, details: { format: r.format, fluid2: r.fluid2 ? `${r.fluid2.fluid_type} ${r.fluid2.mode}` : null, warnings: r.warnings.length } });
+    return { bytes: r.bytes, filename: r.filename, format: r.format, fluid2: r.fluid2, warnings: r.warnings };
   },
 
   // The DMR drawn as HTML, page by page (the DMR and the inventory page), before it is saved: { pages: [{ name, html,
   // width, height }], filename, format, warnings }. The same workbook GENERATE DMR saves.
-  previewDmr(reportId, { format = null } = {}) {
-    const r = this._dmrBuild(reportId, { format });
+  previewDmr(reportId, { format = null, fluid2 = 'page' } = {}) {
+    const r = this._dmrBuild(reportId, { format, fluid2 });
     const buf = Buffer.from(r.bytes);
-    const pages = ['DMR', 'Inventory'].map((name) => ({ name: name === 'DMR' ? 'Daily report' : 'Inventory', ...sheetHtml(buf, name) }));
-    return { pages, filename: r.filename, format: r.format, warnings: r.warnings };
+    const sheets = [['DMR', r.fluid2 && r.fluid2.page ? `Daily report · Fluid 1 (${r.format})` : 'Daily report'], ...(r.fluid2 && r.fluid2.page ? [[PAGE2, `Daily report · Fluid 2 (${r.fluid2.format})`]] : []), ['Inventory', 'Inventory']];
+    const pages = sheets.map(([sheet, name]) => ({ name, ...sheetHtml(buf, sheet) }));
+    return { pages, filename: r.filename, format: r.format, fluid2: r.fluid2, warnings: r.warnings };
   },
 
-  _dmrBuild(reportId, { format = null } = {}) {
-    const data = this._dmrData(reportId, { format });
-    const file = path.join(__dirname, 'dmr-templates', TEMPLATES[data.format]);
-    const wb = new Workbook(fs.readFileSync(file));
-    for (const [sheet, cells] of Object.entries(data.cells)) {
-      const sh = wb.sheet(sheet);
-      for (const [ref, v] of Object.entries(cells)) sh.set(ref, noZero(v === null || v === undefined ? '' : String(v)));
-    }
+  // The remarks with their formatting and the values outside the programme in red (new styles of wb). sheetAs: the
+  // sheet of wb that takes the DMR data (the page of the second fluid).
+  _dmrStyle(wb, data, sheetAs = null) {
+    const nm = (sheet) => (sheetAs && sheet === 'DMR' ? sheetAs : sheet);
     for (const [sheet, cells] of Object.entries(data.rich || {})) {
-      const sh = wb.sheet(sheet);
+      const sh = wb.sheet(nm(sheet));
       for (const [ref, runs] of Object.entries(cells)) {
         const st = sh.style(ref);
         sh.setRich(ref, runs, wb.fontOf(st));
@@ -807,9 +895,20 @@ const methods = {
       }
     }
     for (const [sheet, refs] of Object.entries(data.marks || {})) {
-      const sh = wb.sheet(sheet);
+      const sh = wb.sheet(nm(sheet));
       for (const ref of refs) { const st = sh.style(ref); if (st !== null) sh.setStyle(ref, wb.styleVariant(st, { color: 'FFC00000', bold: true })); }
     }
+  },
+
+  // Fills a template with the data of _dmrData (logos included).
+  _dmrFill(data) {
+    const file = path.join(__dirname, 'dmr-templates', TEMPLATES[data.format]);
+    const wb = new Workbook(fs.readFileSync(file));
+    for (const [sheet, cells] of Object.entries(data.cells)) {
+      const sh = wb.sheet(sheet);
+      for (const [ref, v] of Object.entries(cells)) sh.set(ref, noZero(v === null || v === undefined ? '' : String(v)));
+    }
+    this._dmrStyle(wb, data);
     // Logos of the well (Well configuration): the company logo on the left of the header, the customer logo on the right
     // in place of the template's picture.
     const company = this._wellLogo(data.report.well_id, 'company');
@@ -820,11 +919,30 @@ const methods = {
       company && { sheet: 'Inventory', range: 'A1:H6', image: company, name: 'Company logo', replace: true },
       customer && { sheet: 'Inventory', range: 'X1:AF6', image: customer, name: 'Customer logo', replace: true },
     ]);
+    return wb;
+  },
+
+  _dmrBuild(reportId, { format = null, fluid2 = 'page' } = {}) {
+    const data = this._dmrData(reportId, { format, fluid2 });
+    const wb = this._dmrFill(data);
+    const warnings = [...data.warnings];
+    let f2 = data.fluid2 ? { ...data.fluid2, page: false } : null;
+    // Build 82: the second fluid of 10.0 on a DMR page of its own, in the layout of its fluid type, after the DMR.
+    if (f2 && f2.mode === 'page') {
+      const d2 = this._dmrData(reportId, { which: 2 });
+      // Same styles.xml in both templates: the page is filled there, copied here, then styled with the styles of this workbook.
+      const wb2 = this._dmrFill({ ...d2, cells: { DMR: d2.cells.DMR }, rich: {}, marks: {} });
+      wb2.sheet('DMR').set('A35', `Fluid Property · Fluid 2 (${d2.format})`);
+      wb.addSheetFrom(wb2, 'DMR', PAGE2, { after: 'DMR' });
+      this._dmrStyle(wb, { rich: { DMR: (d2.rich || {}).DMR || {} }, marks: { DMR: (d2.marks || {}).DMR || [] } }, PAGE2);
+      for (const w of d2.warnings) if (/mud check|mud value|outside the mud programme/i.test(w) && !warnings.includes(w)) warnings.push(`Fluid 2 page: ${w}`);
+      f2 = { ...f2, page: true, sheet: PAGE2 };
+    }
     const safe = (s) => String(s || '').replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim();
     const h = data.header;
     const filename = `${[safe(h.well_name), safe(h.rig_name), data.report.report_date].filter(Boolean).join('_')}.xlsx`;
     const bytes = new Uint8Array(wb.toBuffer());
-    return { bytes, filename, format: data.format, warnings: data.warnings, well_id: data.report.well_id };
+    return { bytes, filename, format: data.format, fluid2: f2, warnings, well_id: data.report.well_id };
   },
 };
 

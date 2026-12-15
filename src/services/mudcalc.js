@@ -319,13 +319,13 @@
   }
 
   // The mud properties of a report: the fluid of the report (checked against the mud programme) and, when the report
-  // has one, a second fluid (for example WBM beside OBM) with its own fluid type and checks, not compared with the
-  // programme. Its messages say "Fluid 2". → { errors, warnings, calc, fluid2: { calc } | null }.
-  function evaluateAll(m, limits = null) {
+  // has one, a second fluid (for example WBM beside OBM) with its own fluid type and checks, compared with the
+  // programme interval given for it (limits2, Build 82). Its messages say "Fluid 2". → { errors, warnings, calc, fluid2: { calc } | null }.
+  function evaluateAll(m, limits = null, limits2 = null) {
     const r = evaluate(m, limits);
     const f2 = m && m.fluid2;
     if (!f2) return { ...r, fluid2: null };
-    const r2 = evaluate(f2, null);
+    const r2 = evaluate(f2, limits2);
     const tag = `Fluid 2 (${(FLUIDS[f2.fluid_type] || {}).label || f2.fluid_type || 'second fluid'})`;
     const lower = (s) => s.charAt(0).toLowerCase() + s.slice(1);
     return {

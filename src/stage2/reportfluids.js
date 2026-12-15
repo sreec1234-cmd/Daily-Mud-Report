@@ -396,7 +396,7 @@ function evaluateFluids(locs, tx, o = {}) {
     const closing = (f.opening || 0) + g.received - g.used - g.backload - g.lost;
     if (closing < -EPS) warnings.push({ section: SECTION, message: `${f.label}: fluid stock would be ${+closing.toFixed(2)} m³; more is used or sent out than was received.` });
     return { id: f.id, label: f.label, code: f.code, name: f.name, mw_kgm3: f.mw_kgm3, unit_price: f.unit_price, unit_size: f.unit_size, currency: f.currency, price_unit_m3: f.price_unit_m3,
-      opening: f.opening || 0, ...g, closing, value: f.unit_price !== null && f.price_unit_m3 > 0 ? closing / f.price_unit_m3 * f.unit_price : null };
+      opening: f.opening || 0, ...g, closing, cum_before: f.cum_before || null, value: f.unit_price !== null && f.price_unit_m3 > 0 ? closing / f.price_unit_m3 * f.unit_price : null };
   });
   Object.assign(totals, {
     opening_m3: sumOf('opening_m3', all), closing_m3: sumOf('closing_m3', all),
@@ -530,13 +530,21 @@ const methods = {
     const { timeline } = this._roleTimeline(report.well_id);
     const rolesOf = new Map(timeline.map((x) => [x.report_id, x.after]));
     const open = new Map();
-    for (const t of earlier) { if (!t.fluid_id) continue; const ro = rolesOf.get(t.report_id) || {}; const d = stockMoves(t, (k) => (k === HOLE ? HOLE : ro[k] || 'reserve')); open.set(t.fluid_id, (open.get(t.fluid_id) || 0) + d.received - d.used - d.backload - d.lost); }
+    // Received, used, sent back and lost on the earlier reports (the inventory page of the DMR shows them to date).
+    const cumB = new Map();
+    for (const t of earlier) {
+      if (!t.fluid_id) continue;
+      const ro = rolesOf.get(t.report_id) || {}; const d = stockMoves(t, (k) => (k === HOLE ? HOLE : ro[k] || 'reserve'));
+      open.set(t.fluid_id, (open.get(t.fluid_id) || 0) + d.received - d.used - d.backload - d.lost);
+      const g = cumB.get(t.fluid_id) || { received: 0, used: 0, backload: 0, lost: 0 };
+      g.received += d.received; g.used += d.used; g.backload += d.backload; g.lost += d.lost; cumB.set(t.fluid_id, g);
+    }
     const ids = new Set(fluids.map((f) => f.id));
     for (const t of [...earlier, ...data.tx]) {
       // Fluids of earlier lines that are no longer assigned to the well stay in the stock.
       if (t.fluid_id && !ids.has(Number(t.fluid_id))) { ids.add(Number(t.fluid_id)); fluids.push({ id: Number(t.fluid_id), code: '', name: t.fluid_label || `Fluid ${t.fluid_id}`, label: t.fluid_label || `Fluid ${t.fluid_id}`, unit_price: num(t.unit_price), price_unit_m3: num(t.price_unit_m3), mw_kgm3: null, removed: true }); }
     }
-    for (const f of fluids) f.opening = open.get(f.id) || 0;
+    for (const f of fluids) { f.opening = open.get(f.id) || 0; f.cum_before = cumB.get(f.id) || { received: 0, used: 0, backload: 0, lost: 0 }; }
     // Equalized tanks in force on this report: their pits are equalized again at the end of the day (equalize.js).
     const EQ = data.equal !== undefined ? this._equalChecks(report, data.equal, locs) : { errors: [], warnings: [], E: this._equalAt(report) };
     const groups = EQ.E.after.map((g) => ({ ...g, keys: g.pits.map(String).filter((k) => locs.some((l) => l.key === k)) })).filter((g) => g.keys.length >= 2);

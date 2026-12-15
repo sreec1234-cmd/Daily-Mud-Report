@@ -53,8 +53,9 @@ test('OBM report: header, volume balance, mud checks, products and costs', async
   const start = n(D('M24')); const adds = n(D('M31')); const outs = n(D('M34')); const loss = n(D('AB33')); const fin = n(D('AB34'));
   assert.ok(Math.abs(start + adds - outs - loss - fin) <= 0.011, 'balance closes');
   assert.equal(D('AB34'), D('AU27'), 'final active volume = total circulating volume');
-  // Interval: report 1 took 30 bbl from reserve, 10 base oil, 5 water; 4 + 5 to reserve; 3 backloaded; reserve losses left out.
-  assert.equal(D('P25'), '30.00'); assert.equal(D('P28'), '10.00'); assert.equal(D('P29'), '5.00'); assert.equal(D('P32'), '9.00'); assert.equal(D('P33'), '3.00');
+  // Interval: report 1 took 30 bbl of the OBM received into the reserve that day (Build 82: booked as whole mud, so
+  // 40 + 30 bbl of whole mud and nothing from reserve), 10 base oil, 5 water; 4 + 5 to reserve; 3 backloaded; reserve losses left out.
+  assert.equal(D('P25'), ''); assert.equal(D('P30'), '70.00'); assert.equal(D('P28'), '10.00'); assert.equal(D('P29'), '5.00'); assert.equal(D('P32'), '9.00'); assert.equal(D('P33'), '3.00');
   assert.equal(D('AF24'), '6.00'); assert.equal(D('AF29'), '8.00'); assert.equal(D('AF27'), '1.00'); assert.equal(D('AF28'), '', 'zero shown blank'); assert.equal(D('AF33'), '21.50');
   assert.equal(D('AU31'), '6.50/1.00');
   assert.equal(n(D('AU34')).toFixed(2), (n(D('AU27')) + n(D('AU29'))).toFixed(2));
@@ -97,11 +98,11 @@ test('OBM report: header, volume balance, mud checks, products and costs', async
   assert.equal(D('AT105'), (Math.PI / 4 * (8.5 * 0.0254) ** 2 * 100 / BBL).toFixed(2));
 
   // Inventory page.
-  const rows = Object.fromEntries([14, 15, 16].map((r) => [I(`A${r}`), r]));
+  const rows = Object.fromEntries([14, 15, 16, 17].map((r) => [I(`A${r}`), r]));
   const bar = rows.Barite; const emu = rows.Emulsifier;
   assert.equal(I(`K${bar}`), '300.00'); assert.equal(I(`O${bar}`), '400.00'); assert.equal(I(`U${bar}`), '60.00'); assert.equal(I(`W${bar}`), '160.00'); assert.equal(I(`Y${bar}`), '240.00'); assert.equal(I(`AA${bar}`), '750.00');
   assert.equal(I(`Q${emu}`), '1.00'); assert.equal(I(`S${emu}`), '1.00'); assert.equal(I(`Y${emu}`), '7.00');
-  assert.equal(I('G67'), '40.00'); assert.equal(I('J72'), '30.00'); assert.equal(I('X67'), '5.00'); assert.equal(I('AA72'), '8.00'); assert.equal(I('AA73'), '21.50');
+  assert.equal(I('G67'), '40.00'); assert.equal(I('J67'), '70.00'); assert.equal(I('J72'), ''); assert.equal(I('X67'), '5.00'); assert.equal(I('AA72'), '8.00'); assert.equal(I('AA73'), '21.50');
   assert.equal(I('A76'), 'SCE package'); assert.equal(I('A87'), 'Mud Supervisor-1'); assert.equal(I('I87'), '2.00'); assert.equal(I('K87'), '300.00');
   assert.equal(I('M77'), 'Active 1'); assert.equal(I('M91'), 'Reserve 1');
   assert.equal(I('AA75'), 'Drilling'); assert.equal(I('AE75'), '18.00');
@@ -182,7 +183,11 @@ test('the inventory page lists the products used first, then the rest of the wel
   db.setWellProducts(wellId, [idle]);
   db.savePit(wellId, { pit_code: 'P9', name: 'Empty reserve', pit_type: 'Reserve', shape: 'Rectangular', length_m: 2, width_m: 2, height_m: 2 });
   const { I, D } = open(db.generateDmr(r2).bytes);
-  const names = Array.from({ length: 50 }, (_, i) => I(`A${14 + i}`)).filter(Boolean);
+  // Build 82: the whole mud of the fluid master first, as received and used (100 + 40 bbl received, 30 + 40 bbl used).
+  assert.equal(I('A14'), 'SYN-OBM-11 · OBM MW-11.0'); assert.equal(I('F14'), '1.00 bbl');
+  assert.equal(I('M14'), '40.00'); assert.equal(I('O14'), '140.00'); assert.equal(I('U14'), '40.00'); assert.equal(I('W14'), '70.00');
+  assert.equal(I('K14'), '70.00'); assert.equal(I('Y14'), '70.00', 'nothing left in stock today: opening = closing');
+  const names = Array.from({ length: 49 }, (_, i) => I(`A${15 + i}`)).filter(Boolean);
   // Products used today first, then the other products of the well (an idle product too, with no cost), by name.
   const used = names.filter((n) => n !== 'Idle product');
   assert.deepEqual(names.slice(0, used.length), used); assert.deepEqual([...used].sort(), ['Barite', 'Emulsifier', 'Lime']);

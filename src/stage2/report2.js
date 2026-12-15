@@ -199,7 +199,9 @@ const methods = {
       holeSizes: prog ? prog.rows.filter((r) => num(r.hole_size_mm) !== null).map((r) => ({ label: r.hole_section, hole_size_mm: r.hole_size_mm, start_md_m: r.start_md_m, td_md_m: r.td_md_m, casing_size_mm: r.casing_size_mm })) : [],
       reps: this._all('SELECT DISTINCT operator_rep AS o, contractor_rep AS c FROM report_s2 rs JOIN reports r ON r.id = rs.report_id WHERE r.well_id = ?', [wellId]),
       bhas: this.listBhas({ wellId }),
-      activities: ACTIVITIES,
+      // 1.0 Current activity: the list, then the activities the user added on the reports (Build 82).
+      activities: [...ACTIVITIES, ...this._all(`SELECT DISTINCT TRIM(activity) AS a FROM report_s2 WHERE activity IS NOT NULL AND TRIM(activity) <> ''`)
+        .map((x) => x.a).filter((x) => !ACTIVITIES.some((y) => y.toLowerCase() === x.toLowerCase())).sort((a, b) => a.localeCompare(b))],
       // The list of activities and those typed on the time distribution of this well.
       timeCategories: [...ACTIVITIES, ...this._all(`SELECT DISTINCT t.category FROM report_time t JOIN reports r ON r.id = t.report_id WHERE r.well_id = ? AND t.category IS NOT NULL AND TRIM(t.category) <> ''`, [wellId])
         .map((x) => x.category.trim()).filter((x) => !ACTIVITIES.includes(x)).sort((a, b) => a.localeCompare(b))],
