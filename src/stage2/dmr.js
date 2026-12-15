@@ -291,7 +291,10 @@ const methods = {
     const S = (ls, k) => sum(ls.map((l) => l[k]));
     const start = sum(locs.filter((l) => before.get(String(l.key)) === 'active').map((l) => l.opening_m3));
     const final = S(act, 'closing_m3');
-    const tx = [...(fl.tx || []).filter((t) => !isSys(t)), ...(c.sys_tx || [])];
+    // Build 84: the lines of a mud conversion (left out of the 14.0 list) count too: the old mud dumped or sent back
+    // from the hole and the active pits is booked as such, not as a transfer to the reserve.
+    const convTx = this._all('SELECT * FROM report_fluid_tx WHERE report_id = ? ORDER BY seq', [reportId]).filter((t) => CONV.isConv(t));
+    const tx = [...(fl.tx || []).filter((t) => !isSys(t)), ...(c.sys_tx || []), ...convTx.filter((t) => t.tx_type === 'loss')];
     // Moves between the active system and the rest (reserve pits, other locations).
     let fromRes = 0; let toRes = 0;
     for (const t of tx) {
@@ -334,6 +337,14 @@ const methods = {
       for (const t of rec) if (tot > 0) viaByFluid[t.fluid_id] = (viaByFluid[t.fluid_id] || 0) + v * t.volume_m3 / tot;
     }
     fromRes -= wholeVia;
+    // Build 84: the new mud a conversion puts straight into a reserve pit is booked, as MUDPRO does, as whole mud built in
+    // the active system and transferred to the reserve, so Whole Fluid Addition shows all the whole mud received.
+    let convRes = 0;
+    for (const t of convTx) {
+      if (t.tx_type !== 'receipt' || /h$/.test(String(t.grp || ''))) continue;
+      const parts = (() => { try { const d = typeof t.dist === 'string' ? JSON.parse(t.dist) : t.dist; return Array.isArray(d) && d.length ? d : null; } catch (e) { return null; } })() || [{ to_loc: t.to_loc, volume_m3: t.volume_m3 }];
+      for (const d of parts) if (d.to_loc !== null && d.to_loc !== undefined && sys.get(String(d.to_loc)) === 'reserve') convRes += num(d.volume_m3) || 0;
+    }
     const losses = {};
     for (const t of tx) if (t.tx_type === 'loss' && isA(t.from_loc)) losses[t.sub_type] = (losses[t.sub_type] || 0) + (num(t.volume_m3) || 0);
     const lossRows = {};
@@ -341,7 +352,8 @@ const methods = {
     for (const [row, types] of LOSS_ROWS) { lossRows[row] = sum(types.map((t) => losses[t])); lossTotal += lossRows[row]; }
     lossRows[32] = sum(Object.entries(losses).filter(([k]) => !LOSS_ROWS.some(([, ts]) => ts.includes(k))).map(([, v]) => v));
     lossTotal += lossRows[32];
-    const add = { product: S(act, 'product'), weight: S(act, 'weight'), base: S(act, 'base_fluid'), water: S(act, 'water'), whole: S(act, 'whole_mud') + S(act, 'built') + wholeVia };
+    const add = { product: S(act, 'product'), weight: S(act, 'weight'), base: S(act, 'base_fluid'), water: S(act, 'water'), whole: S(act, 'whole_mud') + S(act, 'built') + wholeVia + convRes };
+    toRes += convRes;
     // Mixing (13.0) is done in the active system, as MUDPRO books it: what a mix of the Active system puts into a
     // reserve tank is built in the active system and transferred to the reserve.
     const viaActive = new Map();
@@ -645,21 +657,18 @@ const methods = {
       const cum = cumUsed.get(u.product_id) || 0;
       return { name: p.name || `Product ${u.product_id}`, size: size(p), used: u.qty, cum, price: u.price, cost: u.price !== null ? u.qty * u.price : null };
     }).sort(byName);
-    const fluidStock = new Map(((vol.check.stock) || []).map((s) => [s.id, s]));
-    const recv = new Map();
-    for (const t of vol.fluids.tx || []) {
-      if (t.tx_type !== 'receipt' || !t.fluid_id || !(num(t.price_unit_m3) > 0) || num(t.unit_price) === null) continue;
-      const k = `${t.fluid_id}|${t.unit_price}|${t.price_unit_m3}`;
-      if (!recv.has(k)) recv.set(k, { fluid_id: t.fluid_id, label: t.fluid_label, pu: t.price_unit_m3, price: t.unit_price, vol: 0 });
-      recv.get(k).vol += num(t.volume_m3) || 0;
-    }
-    for (const r of recv.values()) {
-      const cumM3 = this._scalar(`SELECT COALESCE(SUM(t.volume_m3), 0) FROM report_fluid_tx t JOIN reports r ON r.id = t.report_id WHERE r.well_id = ? AND t.tx_type = 'receipt' AND t.fluid_id = ?
-        AND (r.report_date < ? OR (r.report_date = ? AND r.report_no <= ?))`, [report.well_id, r.fluid_id, report.report_date, report.report_date, report.report_no]) || 0;
-      const unitBbl = bbl(r.pu);
-      const sz = Math.abs(unitBbl - 1) < 1e-6 ? '1.00 bbl' : Math.abs(r.pu - 1) < 1e-9 ? '1.00 m3' : `${f(unitBbl, 2)} bbl`;
-      void fluidStock;
-      pu.push({ name: r.label || 'Whole mud', size: sz, used: r.vol / r.pu, cum: cumM3 / r.pu, price: r.price, cost: r.vol / r.pu * r.price });
+    // Build 84: the whole muds of the fluid master used today (moved into the active system, the hole included, or
+    // received by a mud conversion), as on the inventory page, in their price unit (bbl, else m3), after the products.
+    for (const x of (vol.check.stock || [])) {
+      const viaT = num((vol.via_by_fluid || {})[x.id]) || 0; const viaB = num(cw.via_before[x.id]) || 0;
+      const cb = x.cum_before || { used: 0 };
+      const usedM3 = (num(x.used) || 0) + viaT;
+      if (!(Math.abs(usedM3) > 1e-9)) continue;
+      const pu1 = num(x.price_unit_m3) > 0 ? x.price_unit_m3 : BBL_M3;
+      const unitBbl = bbl(pu1);
+      const sz = Math.abs(unitBbl - 1) < 1e-6 ? '1.00 bbl' : Math.abs(pu1 - 1) < 1e-9 ? '1.00 m3' : `${f(unitBbl, 2)} bbl`;
+      const price = num(x.unit_price);
+      pu.push({ name: x.label || x.name || 'Whole mud', size: sz, used: usedM3 / pu1, cum: ((num(cb.used) || 0) + usedM3 + viaB) / pu1, price, cost: price !== null ? usedM3 / pu1 * price : null });
     }
     if (pu.length > 15) warnings.push(`${pu.length} products were used; the DMR lists 15 (all are on the inventory page).`);
     pu.slice(0, 15).forEach((p, i) => {

@@ -69,11 +69,12 @@ test('OBM report: header, volume balance, mud checks, products and costs', async
   assert.equal(D('P64'), String(Math.round(1.565 * 38000))); assert.match(D('A63'), /^CaCl2 Wt\./); assert.match(D('A64'), /^CaCl2/);
   assert.equal(D('P80'), '0.81'); assert.equal(D('P81'), '2.60');
 
-  // Product usage: barite, lime, then the whole mud received (40 bbl at 50).
+  // Product usage: barite, lime, then the whole mud used (40 bbl at 50; Build 84: used to date 30 + 40 bbl, as on the
+  // inventory page).
   const pu = [37, 38, 39].map((r) => [D(`AJ${r}`), D(`AY${r}`), D(`BC${r}`), D(`BH${r}`), D(`BN${r}`)]);
   assert.deepEqual(pu[0], ['Barite', '60.00', '160.00', '12.50', '750.00']);
   assert.deepEqual(pu[1], ['Lime', '5.00', '15.00', '4.00', '20.00']);
-  assert.deepEqual(pu[2].slice(1), ['40.00', '140.00', '50.00', '2000.00']);
+  assert.deepEqual(pu[2].slice(1), ['40.00', '70.00', '50.00', '2000.00']);
   assert.equal(D('BH36'), 'Unit Cost (USD)');
   assert.equal(D('AJ53'), 'Added barite.'); assert.equal(D('AJ73'), 'Drilled ahead.');
 

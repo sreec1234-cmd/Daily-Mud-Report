@@ -68,3 +68,20 @@ test('two DMRs on one day: 7A for the WBM, 7B for the OBM', async () => {
   // One DMR (Fluid 2 not on a page of its own): the plain number.
   assert.equal(new Workbook(Buffer.from(db.generateDmr(r1, { fluid2: 'columns' }).bytes)).sheet('DMR').text('BB2'), '7');
 });
+
+test('Build 84: the DMR books the conversion as all the whole mud received, the old mud dumped, and lists it under Product Usage', async () => {
+  const { db, r1 } = await setup();
+  const out = db.generateDmr(r1, { format: 'OBM' });
+  const wb = new Workbook(Buffer.from(out.bytes)); const D = (r) => wb.sheet('DMR').text(r, wb.sst) ?? '';
+  const b = (m3) => (m3 / 0.158987294928).toFixed(2);
+  // Whole Fluid Addition: the 30 m3 of the active pits and the 10 m3 put into the reserve (built, then to the reserve).
+  assert.equal(D('M30'), b(40)); assert.equal(D('M32'), b(10));
+  // The old mud of the active system is dumped (30.2 m3), not sent to the reserve; the balance closes.
+  assert.equal(D('AB28'), b(30.2)); assert.equal(D('AB34'), b(30));
+  assert.ok(!out.warnings.some((w) => /balance is out/.test(w)), out.warnings.join('; '));
+  // Product Usage: the products, then the whole mud used today, with its cost.
+  const rows = [37, 38, 39].map((r) => [D(`AJ${r}`), D(`AY${r}`), D(`BC${r}`), D(`BN${r}`)]);
+  assert.equal(rows[0][0], 'Soda Ash');
+  assert.match(rows[1][0], /OBM 70\/30/); assert.equal(rows[1][1], b(40)); assert.equal(rows[1][2], b(40));
+  assert.ok(Math.abs(Number(rows[1][3].replace(/,/g, '')) - 40 / 0.158987294928 * 30) < 0.01, rows[1][3]);
+});
