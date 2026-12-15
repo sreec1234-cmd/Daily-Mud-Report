@@ -180,7 +180,9 @@
       // A mud conversion (14.0, lines 'conv:…') comes after the other lines of the day: the old mud is taken out (with
       // the products in it) before the new mud is put in, so a full conversion leaves none of the old products (Build 83).
       const isConvLine = (t) => String(t.grp || '').startsWith('conv:');
-      const rank = (t) => (String(t.grp || '').startsWith('eq:') ? 6 : isConvLine(t) ? (t.tx_type === 'receipt' ? 5 : 4) : t.tx_type === 'receipt' ? 0 : t.tx_type === 'transfer' ? 1 : t.tx_type === 'adjustment' ? 3 : 2);
+      // Build 87: the new fluid of the conversion received on other lines of the day comes after the conversion too.
+      const newIds = new Set((d.tx || []).filter((t) => isConvLine(t) && t.tx_type === 'receipt' && t.fluid_id).map((t) => Number(t.fluid_id)));
+      const rank = (t) => (String(t.grp || '').startsWith('eq:') ? 6 : isConvLine(t) ? (t.tx_type === 'receipt' ? 5 : 4) : t.tx_type === 'receipt' ? (newIds.has(Number(t.fluid_id)) ? 5 : 0) : t.tx_type === 'transfer' ? 1 : t.tx_type === 'adjustment' ? 3 : 2);
       const of = (r) => (d.tx || []).filter((t) => rank(t) === r);
       of(0).forEach(one);
       const pend = of(1);

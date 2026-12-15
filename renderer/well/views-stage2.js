@@ -2267,7 +2267,9 @@ function convPanel(el, fl, cb) {
       <div class="checks"><table class="edit cv-lines"><thead><tr><th>Hole / pits</th><th>${uh('Volume', 'volume')}</th><th></th><th></th></tr></thead>
         <tbody>${v.fill.map((r, i) => lineRow('fill', r, i)).join('') || `<tr><td colspan="4" class="empty">No ${esc(v.to)} put in yet.</td></tr>`}</tbody></table></div>
       ${ro ? '' : `<div class="toolbar" style="margin-top:6px"><button class="btn sm primary" type="button" id="cvAddF">+ Add hole / pits</button><button class="btn sm" type="button" id="cvSameF" title="One line each for the hole, the Active pits and the Reserve pits, with the volume taken out of them">Replace what was taken out</button></div>`}
-      ${table(['residual_m3', 'new_m3', 'after_m3'], [uh(`${esc(v.from)} remaining`, 'volume'), uh(`New ${esc(v.to)}`, 'volume'), uh('Closing', 'volume')])}
+      ${Math.abs((S.totals || {}).later_m3 || 0) > 1e-6 || (S.rows || []).some((r) => Math.abs(r.later_m3 || 0) > 1e-6)
+    ? table(['residual_m3', 'new_m3', 'later_m3', 'after_m3'], [uh(`${esc(v.from)} remaining`, 'volume'), uh(`New ${esc(v.to)}`, 'volume'), uh('Other lines after it', 'volume'), uh('Closing', 'volume')])
+    : table(['residual_m3', 'new_m3', 'after_m3'], [uh(`${esc(v.from)} remaining`, 'volume'), uh(`New ${esc(v.to)}`, 'volume'), uh('Closing', 'volume')])}
       ${step(6, 'Update mud properties', `10.0 Mud properties of this report: <b>${esc(cb.mud ? cb.mud.type() || '–' : '–')}</b>`, st[6])}
       <div class="toolbar cv-box">${st[6] ? `<span>✓ The ${esc(v.to)} property records are active in 10.0 (the ${esc(v.from)} checks of the day are kept as the second fluid).</span>`
         : ro ? '' : `<button class="btn sm primary" type="button" id="cvMud">Activate ${esc(v.to)} mud properties in 10.0</button><span class="muted small">The ${esc(v.from)} checks of the day move to the second fluid of 10.0; enter the ${esc(v.to)} checks as Fluid 1.</span>`}</div>

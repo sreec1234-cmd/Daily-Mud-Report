@@ -317,7 +317,39 @@ function evaluateFluids(locs, tx, o = {}) {
       const pits = locs.filter((l) => l.kind === 'pit' && l.system === sysFill && l.status !== 'Out of service');
       const before = (l) => { const x = sums.get(l.key); return l.opening_m3 + x.base_fluid + x.water + x.built + x.product + x.weight + x.whole_mud + x.transfer_in - x.transfer_out_int - x.loss - x.sent_out + x.adj; };
       if (pits.length) {
-        const sp = splitFill(fill, pits, hole.fill_dist, hole.fill_tol);
+        // Build 87: the new fluid a mud conversion put into tanks for the hole is taken from those tanks by the hole fill;
+        // the rest of the fill (the hole made before the conversion, old mud) as typed, else, when nothing is typed, from
+        // the tanks in proportion to the old mud each holds (its volume without the conversion lines).
+        let dist = hole.fill_dist;
+        if (hole.conv_day && fill > EPS) {
+          const keys = new Set(pits.map((l) => l.key));
+          const convH = new Map(); const convNet = new Map(); let H = 0;
+          // The new fluid of the conversion: received on other lines of the day too, after the conversion (not old mud).
+          const newIds = new Set(tx.filter((t) => CONV.isConv(t) && t.tx_type === 'receipt' && t.fluid_id).map((t) => Number(t.fluid_id)));
+          for (const t of tx) {
+            if (!CONV.isConv(t) && !(t.tx_type === 'receipt' && newIds.has(Number(t.fluid_id)))) continue;
+            const v = num(t.volume_m3) || 0;
+            if (t.tx_type === 'receipt' && keys.has(String(t.to_loc))) {
+              convNet.set(String(t.to_loc), (convNet.get(String(t.to_loc)) || 0) + v);
+              if (CONV.isConv(t) && /h$/.test(String(t.grp))) { convH.set(String(t.to_loc), (convH.get(String(t.to_loc)) || 0) + v); H += v; }
+            } else if (keys.has(String(t.from_loc))) convNet.set(String(t.from_loc), (convNet.get(String(t.from_loc)) || 0) - v);
+          }
+          const typed = (Array.isArray(dist) ? dist : []).filter((d) => d && keys.has(String(d.loc)) && num(d.volume_m3) > 0);
+          const T = typed.reduce((a, d) => a + num(d.volume_m3), 0);
+          const tl = Math.max(1e-6, num(hole.fill_tol) || 0);
+          const hParts = (k) => [...convH].map(([loc, v]) => ({ loc, volume_m3: v * k }));
+          const merge = (xs) => { const m = new Map(); for (const d of xs) m.set(String(d.loc), (m.get(String(d.loc)) || 0) + d.volume_m3); return [...m].map(([loc, volume_m3]) => ({ loc, volume_m3 })); };
+          if (!(T > 0)) {
+            if (H >= fill - 1e-9) dist = hParts(H > 0 ? fill / H : 0);
+            else {
+              const rest = fill - H;
+              const w = pits.map((l) => { const x = sums.get(l.key); return Math.max(0, l.opening_m3 + x.base_fluid + x.water + x.built + x.product + x.weight + x.whole_mud + x.transfer_in - x.transfer_out_int - x.loss - x.sent_out + x.adj - (convNet.get(l.key) || 0)); });
+              const W = w.reduce((a, v) => a + v, 0);
+              dist = merge([...hParts(1), ...pits.map((l, k) => ({ loc: l.key, volume_m3: rest * (W > 0 ? w[k] / W : 1 / pits.length) }))]);
+            }
+          } else if (H > 0 && Math.abs(T + H - fill) <= tl) dist = merge([...typed.map((d) => ({ loc: String(d.loc), volume_m3: num(d.volume_m3) })), ...hParts(1)]);
+        }
+        const sp = splitFill(fill, pits, dist, hole.fill_tol);
         fillLoc = hole.fill_loc; fillTanks = pits.map((l) => ({ key: l.key, before_m3: before(l) }));
         fillParts = sp.parts.map((p) => ({ ...p, before_m3: before(byKey.get(p.key)) }));
         for (const p of sp.parts) sums.get(p.key).fill -= p.volume_m3;
@@ -556,7 +588,10 @@ const methods = {
     // Half of the last volume digit shown for the well, in m³: the hole fill typed for the tanks matches within it.
     let fillTol = 1e-6;
     try { const wu = this.wellUnits(report.well_id); const u = wu.units.volume; const d = wu.decimals && wu.decimals.volume !== null && wu.decimals.volume !== undefined ? wu.decimals.volume : (Units.DECIMALS[Units.resolveUnit('volume', u)] ?? 2); fillTol = Units.toCanonical(0.5 * 10 ** -d, 'volume', u) || 1e-6; } catch (e) { fillTol = 1e-6; }
-    const opts = { products, measured, hole: { calc, fill_loc: fillLoc, fill_dist: fillDist, fill_tol: fillTol }, fluids, round_m3: fillTol };
+    // Build 87: on the day of a mud conversion (and for the report worked out without it, which gives the volumes before
+    // it), a hole fill from a system with no volume typed for its tanks is taken from them by the program.
+    const convDay = !!data.conv_base || !!(data.conv && ((data.conv.empty || []).length || (data.conv.fill || []).length));
+    const opts = { products, measured, hole: { calc, fill_loc: fillLoc, fill_dist: fillDist, fill_tol: fillTol, conv_day: convDay }, fluids, round_m3: fillTol };
     let res = evaluateFluids(locs, data.tx, opts);
     // Losses from the Active or the Reserve system: split over its tanks by their volume before the loss.
     const sysTx = splitSysLosses(res.locations, data.tx);
@@ -577,7 +612,7 @@ const methods = {
     }
     // The volume of one receipt or transfer is not checked against the capacity: mud may leave the tank the same day
     // (a loss, the hole, another transfer). What counts is the closing volume of the tank, checked above.
-    res.fill_loc = fillLoc; res.fill_dist = fillDist;
+    res.fill_loc = fillLoc; res.fill_dist = fillDist; res.conv_day = convDay;
     for (const g of groupsOf(data.tx)) {
       if (g.total === null) continue;
       const diff = g.total - g.sum;
@@ -622,7 +657,7 @@ const methods = {
       res.conv.fluid_label = C.fluid_label;
       res.conv.dmr_text = CONV.convText(res.conv, (m3) => `${(m3 / BBL).toFixed(1)} bbl`);
       for (const m of [...C.errors, ...res.conv.errors]) res.errors.push({ section: SECTION, message: m });
-      for (const m of res.conv.warnings) res.warnings.push({ section: SECTION, message: m });
+      for (const m of [...(C.warnings || []), ...res.conv.warnings]) res.warnings.push({ section: SECTION, message: m });
     }
     return res;
   },
@@ -784,15 +819,17 @@ const methods = {
     // Mud conversion (WBM → OBM / SBM): its lines from the volumes before it (the report without the conversion).
     if (x.conv === undefined) { const sv = this._get('SELECT conv_json FROM report_fluid WHERE report_id = ?', [report.id]); x.conv = sv ? CONV.parseConv(sv.conv_json) : null; }
     if (x.conv && (x.conv.empty.length || x.conv.fill.length)) {
-      const base = this._fluidEval(report, { ...x, conv: null });
+      // The new fluid received on other lines of the day comes after the conversion: not in the volumes before it.
+      const isNew = (t) => t.tx_type === 'receipt' && x.conv.fluid_id && Number(t.fluid_id) === Number(x.conv.fluid_id);
+      const base = this._fluidEval(report, { ...x, tx: x.tx.filter((t) => !isNew(t)), conv: null, conv_base: true });
       const before = new Map(base.locations.map((l) => [l.key, l.closing_m3]));
       const f = x.conv.fluid_id ? cat.get(x.conv.fluid_id) : null;
-      const { lines, errors } = CONV.convLines(x.conv, base.locations, before, { auto: !!base.totals.hole_auto, fillLoc: base.fill_loc, fluidLabel: f ? f.label : null });
+      const { lines, errors, warnings: convWarn = [] } = CONV.convLines(x.conv, base.locations, before, { auto: !!base.totals.hole_auto, fillLoc: base.fill_loc, fluidLabel: f ? f.label : null });
       const tx = lines.map((t) => cleanTx({ ...t, ui_ix: null }));
       for (const t of tx) { const g = t.fluid_id ? cat.get(t.fluid_id) : null; if (g && t.tx_type === 'receipt') { t.fluid_label = g.label; t.unit_price = g.unit_price; t.price_unit_m3 = g.price_unit_m3; } }
       x.tx.push(...tx);
-      x.conv_ctx = { locs: base.locations, before, lines: tx, errors, fluid_label: f ? f.label : null };
-    } else if (x.conv) x.conv_ctx = { locs: null, before: null, lines: [], errors: [], fluid_label: null };
+      x.conv_ctx = { locs: base.locations, before, lines: tx, errors, warnings: convWarn, fluid_label: f ? f.label : null };
+    } else if (x.conv) x.conv_ctx = { locs: null, before: null, lines: [], errors: [], warnings: [], fluid_label: null };
     return x;
   },
 
@@ -823,7 +860,8 @@ const methods = {
       const holeJson = res.hole && res.hole.ok ? JSON.stringify({ ...res.hole, intervals: undefined }) : null;
       const roles = Object.fromEntries((res.role_changes || []).map((x) => [x.key, x.to]));
       const fl = t.fill_loc || res.fill_loc;
-      const fillJ = SYS_LOC[fl] ? JSON.stringify({ dist: res.fill_dist || null, parts: (t.fill_parts || []).map((p) => ({ key: p.key, volume_m3: p.volume_m3 })) }) : null;
+      // Build 87: on a conversion day a fill left to the program is saved as nothing typed ([]), not as the parts it booked.
+      const fillJ = SYS_LOC[fl] ? JSON.stringify({ dist: res.fill_dist || (res.conv_day ? [] : null), parts: (t.fill_parts || []).map((p) => ({ key: p.key, volume_m3: p.volume_m3 })) }) : null;
       this._run(`INSERT INTO report_fluid(report_id, include_treatment, measured, fill_loc, hole_m3, hole_fill_m3, hole_json, roles_json, equal_json, fill_json, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'), ?)
         ON CONFLICT(report_id) DO UPDATE SET include_treatment = excluded.include_treatment, measured = excluded.measured, fill_loc = excluded.fill_loc, hole_m3 = excluded.hole_m3,
           hole_fill_m3 = excluded.hole_fill_m3, hole_json = excluded.hole_json, fill_json = excluded.fill_json, roles_json = excluded.roles_json, equal_json = excluded.equal_json, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,

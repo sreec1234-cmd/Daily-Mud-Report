@@ -77,12 +77,14 @@ test('WBM → OBM: old mud out of the Active and Reserve pits, new OBM in, recon
 
 test('same-day conversion: WBM left in a tank, too much taken out, the hole, and removing the conversion', async () => {
   const { db, A1, R1, r1 } = await setup();
-  // Some WBM left in Active 1: a warning; more taken out of Reserve 1 than it holds: an error.
+  // Some WBM left in Active 1: a warning; more taken out of Reserve 1 than it holds: what it holds is taken out.
   const v = db.validateReportFluids(r1, { tx: [], conv: { from: 'WBM', to: 'SBM', empty: [{ loc: String(A1), volume_m3: 25, action: 'dump' }, { loc: String(R1), volume_m3: 60, action: 'storage' }], fill: [] } });
   const c = v.conv;
   near(c.rows.find((r) => r.key === String(A1)).residual_m3, 5);
   assert.ok(v.warnings.some((w) => /of WBM is left/.test(w.message)), JSON.stringify(v.warnings));
-  assert.ok(v.errors.some((e) => /more than the 50\.00 m³/.test(e.message)), JSON.stringify(v.errors));
+  // Build 87: no more than it holds is taken out (a warning names it), so the tank is not booked below zero.
+  assert.ok(v.warnings.some((w) => /60 m³ typed but only 50 m³ of WBM is in it/.test(w.message)), JSON.stringify(v.warnings));
+  near(c.rows.find((r) => r.key === String(R1)).stored_m3, 50); near(c.rows.find((r) => r.key === String(R1)).residual_m3, 0);
   // A line without a place or a volume.
   const b = db.validateReportFluids(r1, { tx: [], conv: { from: 'WBM', to: 'OBM', empty: [{ loc: null, volume_m3: 3 }], fill: [{ loc: 'active', volume_m3: null }] } });
   assert.ok(b.errors.some((e) => /step 3 line 1: choose/.test(e.message)));
