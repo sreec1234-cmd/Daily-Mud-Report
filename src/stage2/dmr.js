@@ -876,7 +876,10 @@ const methods = {
   previewDmr(reportId, { format = null, fluid2 = 'page' } = {}) {
     const r = this._dmrBuild(reportId, { format, fluid2 });
     const buf = Buffer.from(r.bytes);
-    const sheets = [['DMR', r.fluid2 && r.fluid2.page ? `Daily report · Fluid 1 (${r.format})` : 'Daily report'], ...(r.fluid2 && r.fluid2.page ? [[PAGE2, `Daily report · Fluid 2 (${r.fluid2.format})`]] : []), ['Inventory', 'Inventory']];
+    const F = r.fluid2 && r.fluid2.page ? r.fluid2 : null;
+    const p1 = ['DMR', F ? `DMR ${F.no1} · Fluid 1 (${r.format})` : 'Daily report'];
+    const p2 = F ? [PAGE2, `DMR ${F.no2} · Fluid 2 (${F.format})`] : null;
+    const sheets = [...(F ? (F.first ? [p2, p1] : [p1, p2]) : [p1]), ['Inventory', 'Inventory']];
     const pages = sheets.map(([sheet, name]) => ({ name, ...sheetHtml(buf, sheet) }));
     return { pages, filename: r.filename, format: r.format, fluid2: r.fluid2, warnings: r.warnings };
   },
@@ -924,19 +927,30 @@ const methods = {
 
   _dmrBuild(reportId, { format = null, fluid2 = 'page' } = {}) {
     const data = this._dmrData(reportId, { format, fluid2 });
-    const wb = this._dmrFill(data);
     const warnings = [...data.warnings];
     let f2 = data.fluid2 ? { ...data.fluid2, page: false } : null;
-    // Build 82: the second fluid of 10.0 on a DMR page of its own, in the layout of its fluid type, after the DMR.
-    if (f2 && f2.mode === 'page') {
-      const d2 = this._dmrData(reportId, { which: 2 });
+    const d2 = f2 && f2.mode === 'page' ? this._dmrData(reportId, { which: 2 }) : null;
+    // Build 83: two DMRs on the same day are numbered 7A and 7B: the WBM one is A, the OBM / SBM one B (the same layout:
+    // Fluid 1 is A). The A page comes first.
+    let L1 = ''; let L2 = '';
+    if (d2) {
+      const fluid1A = !(data.format !== 'WBM' && d2.format === 'WBM');
+      L1 = fluid1A ? 'A' : 'B'; L2 = fluid1A ? 'B' : 'A';
+      const no = String(data.report.report_no ?? '');
+      data.cells.DMR.BB2 = `${no}${L1}`; data.cells.DMR.BL7 = `${no}${L1}`;
+      d2.cells.DMR.BB2 = `${no}${L2}`; d2.cells.DMR.BL7 = `${no}${L2}`;
+    }
+    const wb = this._dmrFill(data);
+    // Build 82: the second fluid of 10.0 on a DMR page of its own, in the layout of its fluid type.
+    if (d2) {
       // Same styles.xml in both templates: the page is filled there, copied here, then styled with the styles of this workbook.
       const wb2 = this._dmrFill({ ...d2, cells: { DMR: d2.cells.DMR }, rich: {}, marks: {} });
       wb2.sheet('DMR').set('A35', `Fluid Property · Fluid 2 (${d2.format})`);
-      wb.addSheetFrom(wb2, 'DMR', PAGE2, { after: 'DMR' });
+      const first = L2 === 'A';
+      wb.addSheetFrom(wb2, 'DMR', PAGE2, first ? { before: 'DMR' } : { after: 'DMR' });
       this._dmrStyle(wb, { rich: { DMR: (d2.rich || {}).DMR || {} }, marks: { DMR: (d2.marks || {}).DMR || [] } }, PAGE2);
       for (const w of d2.warnings) if (/mud check|mud value|outside the mud programme/i.test(w) && !warnings.includes(w)) warnings.push(`Fluid 2 page: ${w}`);
-      f2 = { ...f2, page: true, sheet: PAGE2 };
+      f2 = { ...f2, page: true, sheet: PAGE2, first, no1: `${data.report.report_no}${L1}`, no2: `${data.report.report_no}${L2}` };
     }
     const safe = (s) => String(s || '').replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim();
     const h = data.header;

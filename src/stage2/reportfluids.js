@@ -140,7 +140,9 @@ function stockMoves(t, sysOf) {
   const out = { received: 0, used: 0, backload: 0, lost: 0 };
   if (!t.fluid_id || v === null || isSysLoc(t.from_loc)) return out;
   const inSys = (k) => k && sysOf(k) !== 'reserve';
-  if (t.tx_type === 'receipt') { out.received = v; if (inSys(t.to_loc)) out.used = v; }
+  // Build 83: whole mud received in a mud conversion (14.0, step 5) fills the hole, the active and the reserve pits in
+  // place of the old system: all of it is used.
+  if (t.tx_type === 'receipt') { out.received = v; if (inSys(t.to_loc) || CONV.isConv(t)) out.used = v; }
   if (t.tx_type === 'transfer' && t.from_loc && t.to_loc) {
     if (!inSys(t.from_loc) && inSys(t.to_loc)) out.used = v;
     if (inSys(t.from_loc) && !inSys(t.to_loc)) out.used = -v;

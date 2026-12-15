@@ -53,9 +53,13 @@ test('both fluids in one DMR: Fluid 2 on a page of its own in the layout of its 
   assert.ok(!out.warnings.some((w) => /is not printed/.test(w)));
   const { wb, T } = open(out.bytes);
   const wbXml = wb.entries.find((e) => e.name === 'xl/workbook.xml').data.toString('utf8');
-  assert.deepEqual([...wbXml.matchAll(/<sheet name="([^"]+)"/g)].map((x) => x[1]), ['DMR', 'DMR Fluid 2', 'Inventory', 'Info', 'Version History']);
-  assert.match(wbXml, /<definedName name="_xlnm.Print_Area" localSheetId="1">'DMR Fluid 2'!\$A\$1:\$BS\$118<\/definedName>/);
-  assert.match(wbXml, /localSheetId="2">Inventory!/);
+  // Build 83: DMR 2A is the WBM one (Fluid 2 here) and comes first, DMR 2B the OBM one.
+  assert.deepEqual([...wbXml.matchAll(/<sheet name="([^"]+)"/g)].map((x) => x[1]), ['DMR Fluid 2', 'DMR', 'Inventory', 'Info', 'Version History']);
+  assert.match(wbXml, /<definedName name="_xlnm.Print_Area" localSheetId="0">'DMR Fluid 2'!\$A\$1:\$BS\$118<\/definedName>/);
+  assert.match(wbXml, /localSheetId="1">DMR!/); assert.match(wbXml, /localSheetId="2">Inventory!/);
+  assert.equal(T('DMR Fluid 2', 'BB2'), '2A'); assert.equal(T('DMR Fluid 2', 'BL7'), '2A'); assert.equal(T('DMR', 'BB2'), '2B'); assert.equal(T('DMR', 'BL7'), '2B');
+  const sel = (sheet) => /tabSelected="1"/.test(wb.entries.find((e) => e.name === wb.sheetFiles[sheet]).data.toString('utf8'));
+  assert.equal(sel('DMR Fluid 2'), true); assert.equal(sel('DMR'), false, 'one selected sheet');
   // Page 1: the OBM checks; page 2: the WBM checks in the WBM rows (pH on row 60), the plan of its interval, red out of spec.
   assert.equal(T('DMR', 'P41'), '11.20');
   assert.equal(T('DMR Fluid 2', 'P41'), '9.20'); assert.equal(T('DMR Fluid 2', 'U41'), '9.80'); assert.equal(T('DMR Fluid 2', 'P60'), '9.50');
@@ -72,8 +76,8 @@ test('both fluids in one DMR: Fluid 2 on a page of its own in the layout of its 
   await x.xlsx.load(Buffer.from(out.bytes));
   assert.equal(x.getWorksheet('DMR Fluid 2').getCell('P41').value, '9.20');
   const p = db.previewDmr(r2);
-  assert.deepEqual(p.pages.map((pg) => pg.name), ['Daily report · Fluid 1 (OBM)', 'Daily report · Fluid 2 (WBM)', 'Inventory']);
-  assert.match(p.pages[1].html, /9\.80/);
+  assert.deepEqual(p.pages.map((pg) => pg.name), ['DMR 2A · Fluid 2 (WBM)', 'DMR 2B · Fluid 1 (OBM)', 'Inventory']);
+  assert.match(p.pages[0].html, /9\.80/);
   assert.ok(sheetHtml(Buffer.from(out.bytes), 'DMR Fluid 2').width > 100);
 });
 

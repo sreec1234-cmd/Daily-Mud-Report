@@ -94,16 +94,16 @@ test('undo of one tank part of a split consumption takes only that part off', as
 });
 
 test('a whole mud receipt into the Reserve system, split over two tanks, carries its products into both', async () => {
-  const { db, wellId, r2, R1, formulation } = await buildDmrWell({ fluid: 'OBM' });
+  const { db, wellId, r2, R1, formulation, bar: barId } = await buildDmrWell({ fluid: 'OBM' });
   const R2 = db.savePit(wellId, { pit_code: 'P4', name: 'Reserve 2', pit_type: 'Reserve', shape: 'Rectangular', length_m: 4, width_m: 2, height_m: 2, initial_volume_m3: 0 });
   const d = db.getReportFluids(r2);
-  const tx = d.tx.map((t) => (t.tx_type === 'receipt' ? { ...t, system: 'reserve', volume_m3: 30 * BBL, dist: [{ to_loc: String(R1), volume_m3: 10 * BBL }, { to_loc: String(R2), volume_m3: 20 * BBL }] } : t));
+  const tx = d.tx.map((t) => (t.tx_type === 'receipt' ? { ...t, system: 'reserve', volume_m3: 30 * BBL, dist: [{ to_loc: String(R1), volume_m3: 10 * BBL }, { to_loc: String(R2), volume_m3: 20 * BBL }], conc: [{ product_id: barId, kgm3: 200 }] } : t));
   db.saveReportFluids(r2, { ...d, tx });
   const fl = db.getReportFluids(r2);
   near(fl.check.locations.find((l) => l.key === String(R2)).closing_m3, 20 * BBL);
   const rc = fl.tx.find((t) => t.tx_type === 'receipt');
   assert.equal(rc.dist.length, 2); near(rc.volume_m3, 30 * BBL);
-  // Barite of the formulation (200 kg/m3) into Reserve 2 with its 20 bbl.
+  // Barite typed on the receipt (200 kg/m3) into Reserve 2 with its 20 bbl.
   const c = db.concentrationReport(r2);
   const bar = c.products.find((p) => p.name === 'Barite');
   near(c.locations.find((l) => l.key === String(R2)).mass[bar.product_id], 200 * 20 * BBL, 1e-9);

@@ -98,7 +98,7 @@ test('volume balance check: all checks pass on a balanced day, a measured differ
   assert.ok(off.includes('receipts')); assert.ok(off.includes('measured')); assert.ok(off.includes('lines'));
 });
 
-test('whole mud received with product concentrations typed on the receipt: 15.0 uses them instead of the formulation', async () => {
+test('whole mud received with product concentrations typed on the receipt: 15.0 uses them; none typed brings no product (Build 83)', async () => {
   const { db, wellId, bar, reserve, r1 } = await setup();
   const f = db.saveObmFormulation({ formulation_code: 'SYN-OBM', name: 'OBM', owr: '80/20', mud_weight_kgm3: 1300, fluid_class: 'Whole Mud', unit_size: '1 /bbl', unit_price: 10,
     components: [{ product_name: 'Barite', concentration_kgm3: 300 }] });
@@ -106,9 +106,9 @@ test('whole mud received with product concentrations typed on the receipt: 15.0 
   const g = db.getReportFluids(r1);
   assert.deepEqual(g.formulations[f.revision_id].map((x) => [x.product_id, x.kgm3]), [[bar, 300]], 'formulation offered to start from');
   const rc = { tx_type: 'receipt', sub_type: 'Whole mud from mud plant', fluid_id: f.revision_id, volume_m3: 10, dist: [{ to_loc: String(reserve), volume_m3: 10 }] };
-  // Formulation: 300 kg/m3 of barite.
+  // None typed: no product (the formulation is only offered to start from).
   const c0 = db.concentrationReport(r1, { inventoryTx: [], fluidData: { tx: [rc] } });
-  near(c0.products.find((p) => p.product_id === bar).received_kg, 3000, 1e-6);
+  assert.ok(!(c0.products.find((p) => p.product_id === bar) || {}).received_kg);
   // Typed: 250 kg/m3 of barite.
   db.saveReportFluids(r1, { tx: [{ ...rc, conc: [{ product_id: bar, kgm3: 250 }] }] });
   const back = db.getReportFluids(r1);

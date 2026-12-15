@@ -5,8 +5,8 @@
 // concentration. Every other pit is a pool of its own. Each pool holds a mass of each product M (kg); volumes are
 // kept per location. For one report, in this order:
 //   1. Products consumed into a pit (13.0): mass from the pack size (and SG for liquids); their volume when 14.0 counts it.
-//   2. The 14.0 lines in their order: whole mud received brings the product concentrations of its fluid master
-//      formulation, base fluid and water bring none (dilution); a transfer, loss, dumping or transfer out takes
+//   2. The 14.0 lines in their order: whole mud received brings the product concentrations typed on the receipt (none
+//      typed: no product), base fluid and water bring none (dilution); a transfer, loss, dumping or transfer out takes
 //      volume × the concentration of the pool it leaves at that moment (a transfer inside the active system moves
 //      volume only); a correction changes the volume and keeps the concentration.
 //   3. The calculated hole: its change comes from the fill pit; it ends at its calculated volume (a change with no
@@ -157,9 +157,10 @@
         const base = { source: '14.0', report_id: d.id, report_no: d.report_no, line: t.seq, kind: `${t.tx_type}${t.sub_type ? ` (${t.sub_type})` : ''}`, volume_m3: v, product_masses: null };
         if (t.tx_type === 'receipt' && locs.has(t.to_loc)) {
           V.set(t.to_loc, V.get(t.to_loc) + v); cum.built_m3 += v; secOf(secKey(t.section_id)).built_m3 += v;
-          // Concentrations typed on the receipt (14.0), else those of the fluid master formulation.
+          // Build 83: only the concentrations typed on the receipt (14.0); whole mud received with none brings no product
+          // (the formulation of the fluid master is not taken: the user gives the concentrations of the mud received).
           const typed = Array.isArray(t.conc) && t.conc.length ? new Map(t.conc.filter((x) => ctx.products.has(Number(x.product_id))).map((x) => [Number(x.product_id), Number(x.kgm3) || 0])) : null;
-          const f = typed || (t.fluid_id ? ctx.formulations.get(Number(t.fluid_id)) : null);
+          const f = typed;
           const pm = new Map();
           if (f) for (const [pid, c] of f) { if (!(c > 0)) continue; addM(t.to_loc, pid, v * c); madd(flows.received, pid, v * c); madd(cum.added, pid, v * c); madd(secOf(secKey(t.section_id)).added, pid, v * c); pm.set(pid, v * c); }
           sources.push({ ...base, location: locs.get(t.to_loc).name, product_masses: Object.fromEntries(pm), note: typed ? 'product concentrations typed on the receipt' : f ? 'products of the fluid master formulation' : 'no product (dilution)' });
@@ -176,7 +177,10 @@
           sources.push({ ...base, location: locs.get(t.from_loc).name, product_masses: Object.fromEntries(pm) });
         }
       };
-      const rank = (t) => (String(t.grp || '').startsWith('eq:') ? 4 : t.tx_type === 'receipt' ? 0 : t.tx_type === 'transfer' ? 1 : t.tx_type === 'adjustment' ? 3 : 2);
+      // A mud conversion (14.0, lines 'conv:…') comes after the other lines of the day: the old mud is taken out (with
+      // the products in it) before the new mud is put in, so a full conversion leaves none of the old products (Build 83).
+      const isConvLine = (t) => String(t.grp || '').startsWith('conv:');
+      const rank = (t) => (String(t.grp || '').startsWith('eq:') ? 6 : isConvLine(t) ? (t.tx_type === 'receipt' ? 5 : 4) : t.tx_type === 'receipt' ? 0 : t.tx_type === 'transfer' ? 1 : t.tx_type === 'adjustment' ? 3 : 2);
       const of = (r) => (d.tx || []).filter((t) => rank(t) === r);
       of(0).forEach(one);
       const pend = of(1);
@@ -184,21 +188,33 @@
         const i = pend.findIndex((t) => !locs.has(t.from_loc) || V.get(t.from_loc) >= Number(t.volume_m3) - 1e-9);
         one(pend.splice(Math.max(0, i), 1)[0]);
       }
-      of(2).forEach(one); of(3).forEach(one); of(4).forEach(one);
+      of(2).forEach(one); of(3).forEach(one);
       // 3. Hole volume calculated from the geometry: the change comes from the fill pit; the hole ends at its
-      // calculated volume (an empty hole, on the first report, is full of the mud of the active pits).
+      // calculated volume (an empty hole, on the first report, is full of the mud of the active pits). The part of the
+      // fill that carries the new mud of a conversion into the hole (receipts 'conv:…h' into the fill tank) moves after
+      // the conversion; the rest (new hole drilled, losses of the day) before it (Build 83).
       const H = [...locs.values()].find((l) => l.system === 'hole');
-      if (H && d.hole_m3 !== null && d.hole_m3 !== undefined) {
-        const fill = Number(d.hole_fill_m3) || 0;
-        // The fill by tank (a system fill is taken from several tanks), else the one fill pit.
-        const parts = Array.isArray(d.fill_parts) && d.fill_parts.length ? d.fill_parts : d.fill_loc ? [{ key: d.fill_loc, volume_m3: fill }] : [];
-        if (Math.abs(fill) > 1e-12) for (const p of parts) {
-          const q = Number(p.volume_m3) || 0;
-          if (Math.abs(q) < 1e-12 || !locs.has(p.key)) continue;
-          const from = q > 0 ? p.key : H.key; const to = q > 0 ? H.key : p.key;
-          const pm = take(from, Math.abs(q), to);
-          sources.push({ source: '14.0', report_id: d.id, report_no: d.report_no, line: null, kind: 'hole fill (calculated)', volume_m3: Math.abs(q), location: `${locs.get(from).name} → ${locs.get(to).name}`, product_masses: Object.fromEntries(pm) });
-        }
+      const holeCalc = !!(H && d.hole_m3 !== null && d.hole_m3 !== undefined);
+      const fillTot = holeCalc ? Number(d.hole_fill_m3) || 0 : 0;
+      // The fill by tank (a system fill is taken from several tanks), else the one fill pit.
+      const parts = !holeCalc ? [] : Array.isArray(d.fill_parts) && d.fill_parts.length ? d.fill_parts : d.fill_loc ? [{ key: d.fill_loc, volume_m3: fillTot }] : [];
+      const viaConv = new Map();
+      for (const t of d.tx || []) if (isConvLine(t) && t.tx_type === 'receipt' && /h$/.test(String(t.grp))) viaConv.set(String(t.to_loc), (viaConv.get(String(t.to_loc)) || 0) + (Number(t.volume_m3) || 0));
+      const fillPart = (key, q) => {
+        if (Math.abs(q) < 1e-12 || !locs.has(key)) return;
+        const from = q > 0 ? key : H.key; const to = q > 0 ? H.key : key;
+        const pm = take(from, Math.abs(q), to);
+        sources.push({ source: '14.0', report_id: d.id, report_no: d.report_no, line: null, kind: 'hole fill (calculated)', volume_m3: Math.abs(q), location: `${locs.get(from).name} → ${locs.get(to).name}`, product_masses: Object.fromEntries(pm) });
+      };
+      const pre = parts.map((p) => { const q = Number(p.volume_m3) || 0; const c = viaConv.get(String(p.key)) || 0; return q > 0 ? Math.max(0, q - c) : q; });
+      const hasConv = (d.tx || []).some(isConvLine);
+      // No conversion: the levelling of equalized tanks, then the hole fill (as before Build 83).
+      if (!hasConv) of(6).forEach(one);
+      if (Math.abs(fillTot) > 1e-12) parts.forEach((p, i) => fillPart(p.key, pre[i]));
+      of(4).forEach(one); of(5).forEach(one);
+      if (Math.abs(fillTot) > 1e-12) parts.forEach((p, i) => fillPart(p.key, (Number(p.volume_m3) || 0) - pre[i]));
+      if (hasConv) of(6).forEach(one);
+      if (holeCalc) {
         if (holeStart <= 1e-12 && d.hole_m3 > 1e-12) warnings.push('The hole is taken as full of mud at the concentration of the active system (first report with a calculated hole volume): shown as volume correction.');
         if (Math.abs(V.get(H.key) - d.hole_m3) > 1e-12) neutral(H.key, d.hole_m3);
       }

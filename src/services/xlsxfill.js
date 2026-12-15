@@ -282,7 +282,8 @@ class Workbook {
 
   // Build 82: a copy of sheet srcName of another workbook (same styles.xml, inline strings: the DMR templates) put into
   // this one as newName, after the sheet `after`, with its drawing (logos), pictures, printer settings and print area.
-  addSheetFrom(other, srcName, newName, { after = null } = {}) {
+  // before: put it in front of that sheet instead (it becomes the selected sheet when it is first).
+  addSheetFrom(other, srcName, newName, { after = null, before = null } = {}) {
     const srcFile = other.sheetFiles[srcName];
     if (!srcFile) throw new Error(`The other workbook has no sheet "${srcName}".`);
     const oget = (n) => { const e = other.entries.find((x) => x.name === n); return e ? e.data : null; };
@@ -340,11 +341,13 @@ class Workbook {
     const oIdx = oSheets.indexOf(srcName);
     const qName = `'${newName.replace(/'/g, "''")}'`;
     const srcRef = new RegExp(`(^|[^A-Za-z0-9_'])(?:'${srcName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'|${srcName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})!`, 'g');
+    let firstPos = -1;
     const local = [...owb.matchAll(/<definedName\b[^>]*\blocalSheetId="(\d+)"[^>]*>[\s\S]*?<\/definedName>/g)].filter((m) => Number(m[1]) === oIdx).map((m) => m[0]);
     this.edit('xl/workbook.xml', (x) => {
       const sheets = [...x.matchAll(/<sheet\b[^>]*\/>/g)];
       const names = sheets.map((m) => unEsc((/\bname="([^"]+)"/.exec(m[0]) || [])[1] || ''));
-      let pos = after !== null && names.includes(after) ? names.indexOf(after) + 1 : names.length;
+      let pos = before !== null && names.includes(before) ? names.indexOf(before) : after !== null && names.includes(after) ? names.indexOf(after) + 1 : names.length;
+      firstPos = pos;
       if (pos > names.length) pos = names.length;
       const maxId = Math.max(0, ...sheets.map((m) => Number((/\bsheetId="(\d+)"/.exec(m[0]) || [])[1] || 0)));
       const el = `<sheet name="${newName.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}" sheetId="${maxId + 1}" r:id="rIdS${rid}"/>`;
@@ -357,6 +360,15 @@ class Workbook {
       return out.replace(/(<workbookView\b[^>]*?)\s+activeTab="\d+"/, '$1');
     });
     this.sheetFiles[newName] = file;
+    // First sheet: it is the one selected when the workbook opens (one selected sheet, so Excel is not in group mode).
+    if (firstPos === 0) {
+      this.edit(file, (x) => x.replace(/<sheetView\b(?![^>]*tabSelected)/, '<sheetView tabSelected="1"'));
+      for (const [nm, f] of Object.entries(this.sheetFiles)) {
+        if (nm === newName) continue;
+        if (this.sheets[nm]) this.sheets[nm].head = this.sheets[nm].head.replace(/\s+tabSelected="1"/g, '');
+        else this.edit(f, (x) => x.replace(/\s+tabSelected="1"/g, ''));
+      }
+    }
     return file;
   }
 
