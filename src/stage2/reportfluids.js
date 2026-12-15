@@ -738,7 +738,38 @@ const methods = {
   // Fluid lines: the fluid label, unit price (master price unless typed) and price unit come from the fluid master.
   // inventoryTx: the 13.0 lines as on screen (the volume of each mix is worked out from them), else the saved ones.
   _cleanFluidData(report, d, { inventoryTx = null } = {}) {
-    const dd = d && d.mixes !== undefined && this._mixesReady ? { ...d, mixes: this._mixesReady(report, d.mixes, { tx: inventoryTx, fillLoc: d.fill_loc }) } : d;
+    let dd = d && d.mixes !== undefined && this._mixesReady ? { ...d, mixes: this._mixesReady(report, d.mixes, { tx: inventoryTx, fillLoc: d.fill_loc }) } : d;
+    // Build 86: whole mud received into a system with its tank left on "Tank… (all tanks)" goes into every tank in
+    // service of that system (Active unless Reserve is chosen), in proportion to what each holds at the start of the day
+    // (evenly when they are all empty), or by the room left in them when the mud fits, so it is put into tanks: received
+    // into the Active system, it is used.
+    const blankRow = (r) => r && isBlank(r.to_loc) && num(r.volume_m3) > 0;
+    if (dd && Array.isArray(dd.tx) && dd.tx.some((t) => t && t.tx_type === 'receipt' && Array.isArray(t.dist) && t.dist.some(blankRow))) {
+      // The tanks as they close without the mud to place (the mud conversion of the day included).
+      const noBlank = dd.tx.map((t) => (t && t.tx_type === 'receipt' && Array.isArray(t.dist) ? { ...t, dist: t.dist.filter((r) => !blankRow(r)) } : t));
+      const base = this._fluidEval(report, this._cleanFluidData(report, { ...dd, mixes: undefined, tx: noBlank }, { inventoryTx }));
+      const pitsOf = (sys) => base.locations.filter((l) => l.kind === 'pit' && l.system === sys && l.status !== 'Out of service');
+      dd = { ...dd, tx: dd.tx.map((t) => {
+        if (!(t && t.tx_type === 'receipt' && Array.isArray(t.dist) && t.dist.some(blankRow))) return t;
+        const pits = pitsOf(t.system === 'reserve' ? 'reserve' : 'active');
+        if (!pits.length) return t;
+        const dist = [];
+        for (const r of t.dist) {
+          if (!blankRow(r)) { dist.push(r); continue; }
+          const v = num(r.volume_m3); let put = 0;
+          // The room left in each tank at the end of the day when every tank has a capacity and the mud fits; else by
+          // what each holds at the start of the day; else evenly.
+          const room = pits.map((l) => (num(l.capacity_m3) > 0 ? Math.max(0, l.capacity_m3 - (num(l.closing_m3) || 0)) : null));
+          const R = room.every((x) => x !== null) ? room.reduce((a, x) => a + x, 0) : 0;
+          const w0 = pits.map((l) => Math.max(0, num(l.opening_m3) || 0)); const W0 = w0.reduce((a, x) => a + x, 0);
+          const w = R >= v - 1e-9 && R > 0 ? room : W0 > 0 ? w0 : pits.map(() => 1);
+          const W = w.reduce((a, x) => a + x, 0);
+          const last = w.reduce((a, x, k) => (x > 0 ? k : a), -1);
+          pits.forEach((l, k) => { if (!(w[k] > 0)) return; const q = k === last ? v - put : v * w[k] / W; put += q; dist.push({ to_loc: l.key, volume_m3: q }); });
+        }
+        return { ...t, dist };
+      }) };
+    }
     const x = cleanData(dd);
     const cat = new Map(this._fluidCatalog(report).map((f) => [f.id, f]));
     // A line linked to a hole section of this well; no link = the report's hole section.

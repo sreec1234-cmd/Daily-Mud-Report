@@ -2357,7 +2357,10 @@ function fluidsTab(body, fl, cb) {
     const tot = Number(t.volume_m3) || 0; const s = distSum(t); const left = tot - s;
     const cls = Math.abs(left) < 1e-6 && tot > 0 ? 'ok' : 'warn';
     const msg = Math.abs(left) < 1e-6 ? (tot > 0 ? 'all distributed' : '') : left > 0 ? `${vol(left, 3)} still to distribute` : `${vol(-left, 3)} too much`;
-    return `<span class="fl-dist-sum ${cls}">Distributed ${esc(vol(s, 3) || '0')} of ${esc(vol(tot, 3) || '0')}${msg ? ` · ${esc(msg)}` : ''}</span>`;
+    // Build 86: a row left on "Tank… (all tanks)" is shared over every tank in service of the system when it is checked or saved.
+    const all = (t.dist || []).some((d) => !d.to_loc && Number(d.volume_m3) > 0);
+    const allMsg = all ? ` · "all tanks": shared over every ${t.system === 'reserve' ? 'Reserve' : 'Active'} tank in service, by the room left in them, when saved` : '';
+    return `<span class="fl-dist-sum ${cls}">Distributed ${esc(vol(s, 3) || '0')} of ${esc(vol(tot, 3) || '0')}${msg ? ` · ${esc(msg)}` : ''}${esc(allMsg)}</span>`;
   };
   // Closing volume of a tank with a receipt typed into it, against its capacity: what it holds at the end of the day
   // (without the receipts of this report, from the last check, plus the receipt volumes into it typed now).
