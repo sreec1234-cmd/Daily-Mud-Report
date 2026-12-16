@@ -280,6 +280,98 @@ class Workbook {
     if (e) e.data = Buffer.from(fn(e.data.toString('utf8')), 'utf8');
   }
 
+  // Build 82: a copy of sheet srcName of another workbook (same styles.xml, inline strings: the DMR templates) put into
+  // this one as newName, after the sheet `after`, with its drawing (logos), pictures, printer settings and print area.
+  // before: put it in front of that sheet instead (it becomes the selected sheet when it is first).
+  addSheetFrom(other, srcName, newName, { after = null, before = null } = {}) {
+    const srcFile = other.sheetFiles[srcName];
+    if (!srcFile) throw new Error(`The other workbook has no sheet "${srcName}".`);
+    const oget = (n) => { const e = other.entries.find((x) => x.name === n); return e ? e.data : null; };
+    const has = (n) => this.entries.some((x) => x.name === n);
+    const putE = (n, data) => { const e = this.entries.find((x) => x.name === n); const d = Buffer.isBuffer(data) ? data : Buffer.from(data, 'utf8'); if (e) e.data = d; else this.entries.push({ name: n, data: d }); };
+    const free = (dir, base, ext) => { let k = 1; while (has(`${dir}/${base}${k}.${ext}`)) k += 1; return `${dir}/${base}${k}.${ext}`; };
+    const dirOf = (n) => n.replace(/[^/]+$/, '');
+    const relsOf = (n) => n.replace(/([^/]+)$/, '_rels/$1.rels');
+    const resolveT = (from, t) => { const parts = (dirOf(from) + t).split('/'); const out = []; for (const p of parts) { if (p === '..') out.pop(); else if (p !== '.' && p !== '') out.push(p); } return out.join('/'); };
+    const relT = (from, to) => { const a = dirOf(from).split('/').filter(Boolean); const b = to.split('/'); let i = 0; while (i < a.length && a[i] === b[i]) i += 1; return `${'../'.repeat(a.length - i)}${b.slice(i).join('/')}`; };
+    let xml = other.sheets[srcName] ? other.sheets[srcName].toXml() : oget(srcFile).toString('utf8');
+    xml = xml.replace(/\s+tabSelected="1"/g, '');
+    const file = free('xl/worksheets', 'sheet', 'xml');
+    const overrides = [`<Override PartName="/${file}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`];
+    // The parts the sheet points to (drawing, printer settings), copied under new names; a drawing takes its pictures.
+    const srels = oget(relsOf(srcFile));
+    if (srels) {
+      let rels = srels.toString('utf8');
+      rels = rels.replace(/Target="([^"]+)"/g, (all, t) => {
+        if (/^https?:/i.test(t)) return all;
+        const src = resolveT(srcFile, t);
+        const data = oget(src);
+        if (!data) return all;
+        const m = /^(.*\/)([A-Za-z]+?)(\d*)\.(\w+)$/.exec(src);
+        const dst = m ? free(m[1].replace(/\/$/, ''), m[2], m[4]) : `${src}.copy`;
+        if (/\/drawings\//.test(src)) {
+          overrides.push(`<Override PartName="/${dst}" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`);
+          const drels = oget(relsOf(src));
+          if (drels) {
+            const out = drels.toString('utf8').replace(/Target="([^"]+)"/g, (a2, t2) => {
+              const s2 = resolveT(src, t2); const d2 = oget(s2);
+              if (!d2) return a2;
+              const m2 = /^(.*\/)([A-Za-z]+?)(\d*)\.(\w+)$/.exec(s2);
+              const n2 = m2 ? free(m2[1].replace(/\/$/, ''), `${m2[2]}f`, m2[4]) : `${s2}.copy`;
+              putE(n2, d2);
+              return `Target="${relT(dst, n2)}"`;
+            });
+            putE(relsOf(dst), out);
+          }
+        }
+        putE(dst, data);
+        return `Target="${relT(file, dst)}"`;
+      });
+      putE(relsOf(file), rels);
+    }
+    putE(file, xml);
+    this.edit('[Content_Types].xml', (x) => x.replace('</Types>', `${overrides.join('')}</Types>`));
+    // The workbook: the sheet, its relation, and the sheet-level names (print area) moved along.
+    let rid = 1;
+    const wrels = this.entries.find((x) => x.name === 'xl/_rels/workbook.xml.rels').data.toString('utf8');
+    while (new RegExp(`Id="rIdS${rid}"`).test(wrels)) rid += 1;
+    this.edit('xl/_rels/workbook.xml.rels', (x) => x.replace('</Relationships>', `<Relationship Id="rIdS${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="${file.replace(/^xl\//, '')}"/></Relationships>`));
+    const owb = oget('xl/workbook.xml').toString('utf8');
+    const oSheets = [...owb.matchAll(/<sheet\b[^>]*\bname="([^"]+)"/g)].map((m) => unEsc(m[1]));
+    const oIdx = oSheets.indexOf(srcName);
+    const qName = `'${newName.replace(/'/g, "''")}'`;
+    const srcRef = new RegExp(`(^|[^A-Za-z0-9_'])(?:'${srcName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'|${srcName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})!`, 'g');
+    let firstPos = -1;
+    const local = [...owb.matchAll(/<definedName\b[^>]*\blocalSheetId="(\d+)"[^>]*>[\s\S]*?<\/definedName>/g)].filter((m) => Number(m[1]) === oIdx).map((m) => m[0]);
+    this.edit('xl/workbook.xml', (x) => {
+      const sheets = [...x.matchAll(/<sheet\b[^>]*\/>/g)];
+      const names = sheets.map((m) => unEsc((/\bname="([^"]+)"/.exec(m[0]) || [])[1] || ''));
+      let pos = before !== null && names.includes(before) ? names.indexOf(before) : after !== null && names.includes(after) ? names.indexOf(after) + 1 : names.length;
+      firstPos = pos;
+      if (pos > names.length) pos = names.length;
+      const maxId = Math.max(0, ...sheets.map((m) => Number((/\bsheetId="(\d+)"/.exec(m[0]) || [])[1] || 0)));
+      const el = `<sheet name="${newName.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}" sheetId="${maxId + 1}" r:id="rIdS${rid}"/>`;
+      let out = pos < sheets.length ? x.replace(sheets[pos][0], `${el}${sheets[pos][0]}`) : x.replace('</sheets>', `${el}</sheets>`);
+      // Sheet-level names of the sheets after it move one place.
+      out = out.replace(/(<definedName\b[^>]*\blocalSheetId=")(\d+)(")/g, (a, p1, n, p3) => `${p1}${Number(n) >= pos ? Number(n) + 1 : n}${p3}`);
+      const moved = local.map((d) => d.replace(/localSheetId="\d+"/, `localSheetId="${pos}"`).replace(srcRef, (a, pre) => `${pre}${qName}!`));
+      if (moved.length) out = /<\/definedNames>/.test(out) ? out.replace('</definedNames>', `${moved.join('')}</definedNames>`) : out.replace('</sheets>', `</sheets><definedNames>${moved.join('')}</definedNames>`);
+      // The workbook opens on the first sheet.
+      return out.replace(/(<workbookView\b[^>]*?)\s+activeTab="\d+"/, '$1');
+    });
+    this.sheetFiles[newName] = file;
+    // First sheet: it is the one selected when the workbook opens (one selected sheet, so Excel is not in group mode).
+    if (firstPos === 0) {
+      this.edit(file, (x) => x.replace(/<sheetView\b(?![^>]*tabSelected)/, '<sheetView tabSelected="1"'));
+      for (const [nm, f] of Object.entries(this.sheetFiles)) {
+        if (nm === newName) continue;
+        if (this.sheets[nm]) this.sheets[nm].head = this.sheets[nm].head.replace(/\s+tabSelected="1"/g, '');
+        else this.edit(f, (x) => x.replace(/\s+tabSelected="1"/g, ''));
+      }
+    }
+    return file;
+  }
+
   // Excel recalculates and rebuilds its calculation chain when it opens the file.
   toBuffer() {
     for (const [name, sh] of Object.entries(this.sheets)) {

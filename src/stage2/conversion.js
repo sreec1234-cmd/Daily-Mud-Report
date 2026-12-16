@@ -62,7 +62,7 @@ function convLines(conv, locs, before, { auto = false, fillLoc = null, fluidLabe
   const c = cleanConv(conv);
   if (!c) return { lines: [], errors: [] };
   const byKey = new Map(locs.map((l) => [l.key, l]));
-  const errors = [];
+  const errors = []; const warnings = [];
   const lines = [];
   const label = `Mud conversion ${c.from} → ${c.to}`;
   const tag = (s) => `conv:${s}`;
@@ -73,11 +73,21 @@ function convLines(conv, locs, before, { auto = false, fillLoc = null, fluidLabe
     if (!r.loc) { errors.push(`${n}: choose the hole, the Active pits, the Reserve pits or a tank.`); return; }
     if (r.volume_m3 === null || r.volume_m3 <= 0) { errors.push(`${n} (${locName(r.loc, byKey)}): enter the volume taken out.`); return; }
     let parts;
+    // Build 87: no more is taken out than the location holds before the conversion (what is left of the old mud once
+    // the hole fill of the day, made before it, is taken from the tanks): "empty all" typed as the opening volume
+    // empties it, and the tanks are not booked below zero.
+    const held = (keys) => keys.reduce((a, k) => a + Math.max(0, (before && before.get(k)) || 0), 0);
+    const cap = (keys) => {
+      const h = held(keys);
+      if (!before || !(r.volume_m3 > h + 1e-6)) return r.volume_m3;
+      warnings.push(`${n} (${locName(r.loc, byKey)}): ${(+r.volume_m3.toFixed(2))} m³ typed but only ${(+h.toFixed(2))} m³ of ${c.from} is in it before the conversion; ${(+h.toFixed(2))} m³ is taken out.`);
+      return h;
+    };
     if (SYS_KEYS[r.loc]) {
       const P = sysPits(locs, r.loc);
       if (!P.length) { errors.push(`${n}: no tank of the ${sysName(r.loc)} on this report.`); return; }
-      parts = split(r.volume_m3, P, (l) => before.get(l.key));
-    } else if (r.loc === HOLE || byKey.has(r.loc)) parts = [{ key: r.loc, volume_m3: r.volume_m3 }];
+      parts = split(cap(P.map((l) => l.key)), P, (l) => before.get(l.key));
+    } else if (r.loc === HOLE || byKey.has(r.loc)) parts = [{ key: r.loc, volume_m3: cap([r.loc]) }];
     else { errors.push(`${n}: the tank is not on this well.`); return; }
     for (const p of parts) {
       emptied.set(p.key, (emptied.get(p.key) || 0) + p.volume_m3);
@@ -116,7 +126,7 @@ function convLines(conv, locs, before, { auto = false, fillLoc = null, fluidLabe
         reference: 'Mud conversion', remarks: `${label}: ${c.to} ${r.loc === HOLE ? `for the hole${via ? ` (through ${via})` : ''}` : 'received'}`, grp: tag(`f${i}${r.loc === HOLE ? 'h' : ''}`) });
     }
   });
-  return { lines, errors };
+  return { lines, errors, warnings };
 }
 
 // Steps 2 to 5 per location, from the report worked out with the conversion (res) and without it (before).
@@ -134,13 +144,18 @@ function convSummary(conv, locs, before, res, lines, md) {
   const rows = locs.map((l) => {
     const g = by.get(l.key) || { dumped_m3: 0, stored_m3: 0, new_m3: 0 };
     const b = before.get(l.key) || 0;
+    const residual = b - g.dumped_m3 - g.stored_m3; const nw = l.kind === HOLE ? g.new_m3 + holeNew : g.new_m3;
+    const af = after.has(l.key) ? after.get(l.key) : null;
+    // Build 87: what the other lines put in after the conversion (more of the new fluid received later in the day):
+    // closing = remaining + new + after the conversion.
+    const later = af === null ? 0 : af - residual - nw;
     return { key: l.key, name: l.name, kind: l.kind, system: l.kind === HOLE ? HOLE : l.system, opening_m3: l.opening_m3 || 0, before_m3: b, dumped_m3: g.dumped_m3, stored_m3: g.stored_m3,
-      residual_m3: b - g.dumped_m3 - g.stored_m3, new_m3: l.kind === HOLE ? g.new_m3 + holeNew : g.new_m3, after_m3: after.has(l.key) ? after.get(l.key) : null };
+      residual_m3: residual, new_m3: nw, later_m3: Math.abs(later) > 1e-9 ? later : 0, after_m3: af };
   });
   const sum = (list, k) => list.reduce((a, r) => a + (r[k] || 0), 0);
-  const group = (s) => { const R = rows.filter((r) => r.system === s); return { system: s, opening_m3: sum(R, 'opening_m3'), before_m3: sum(R, 'before_m3'), dumped_m3: sum(R, 'dumped_m3'), stored_m3: sum(R, 'stored_m3'), residual_m3: sum(R, 'residual_m3'), new_m3: sum(R, 'new_m3'), after_m3: sum(R, 'after_m3') }; };
+  const group = (s) => { const R = rows.filter((r) => r.system === s); return { system: s, opening_m3: sum(R, 'opening_m3'), before_m3: sum(R, 'before_m3'), dumped_m3: sum(R, 'dumped_m3'), stored_m3: sum(R, 'stored_m3'), residual_m3: sum(R, 'residual_m3'), new_m3: sum(R, 'new_m3'), later_m3: sum(R, 'later_m3'), after_m3: sum(R, 'after_m3') }; };
   const systems = { hole: group(HOLE), active: group('active'), reserve: group('reserve') };
-  const totals = ['opening_m3', 'before_m3', 'dumped_m3', 'stored_m3', 'residual_m3', 'new_m3', 'after_m3'].reduce((a, k) => ({ ...a, [k]: sum(rows, k) }), {});
+  const totals = ['opening_m3', 'before_m3', 'dumped_m3', 'stored_m3', 'residual_m3', 'new_m3', 'later_m3', 'after_m3'].reduce((a, k) => ({ ...a, [k]: sum(rows, k) }), {});
   const errors = []; const warnings = [];
   for (const r of rows) {
     if (r.dumped_m3 + r.stored_m3 > 1e-6 && r.residual_m3 < -1e-3) errors.push(`Mud conversion: ${(r.dumped_m3 + r.stored_m3).toFixed(2)} m³ of ${c.from} taken out of ${r.name} is more than the ${r.before_m3.toFixed(2)} m³ in it before the conversion.`);

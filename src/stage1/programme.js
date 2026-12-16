@@ -52,6 +52,34 @@ const rev = revisioned({
     out.forEach((r) => { if (isBlank(r.hole_section)) throw new Error('Every section needs a hole section name.'); });
     return out.sort((a, b) => Number(a.start_md_m) - Number(b.start_md_m));
   },
+  // A correction to the approved programme also reaches the hole sections the daily reports use (copied from the
+  // programme the first time): a value there that was blank, or still the programme's old value, takes the new one.
+  // Values typed on the reports themselves are kept.
+  afterEditApproved(h, before, id) {
+    const { inchLabel } = require('../stage2/wellpath');
+    const legacyFt = (this.getSettings().depth_unit || 'm') === 'ft';
+    const toLegacy = (m) => (m === null || m === undefined || m === '' ? null : legacyFt ? Number(m) / 0.3048 : Number(m));
+    const after = new Map(this._all('SELECT * FROM drilling_programme_sections WHERE programme_id = ?', [id]).map((r) => [r.id, r]));
+    const blankOr = (cur, old) => cur === null || cur === undefined || String(cur).trim() === ''
+      || (old !== null && old !== undefined && (String(cur).trim().toLowerCase() === String(old).trim().toLowerCase()
+        || (!Number.isNaN(Number(cur)) && !Number.isNaN(Number(old)) && Math.abs(Number(cur) - Number(old)) < 1e-6 * Math.max(1, Math.abs(Number(old))))));
+    for (const old of before) {
+      const nw = after.get(old.id);
+      if (!nw) continue;
+      const oldName = String(old.hole_section || inchLabel(old.hole_size_mm) || '').trim();
+      const newName = String(nw.hole_section || inchLabel(nw.hole_size_mm) || '').trim();
+      const sec = oldName && this._get('SELECT * FROM sections WHERE well_id = ? AND lower(trim(hole_size)) = lower(?)', [h.well_id, oldName]);
+      if (!sec) continue;
+      const set = {};
+      if (newName && newName !== oldName && !this._scalar('SELECT COUNT(*) FROM sections WHERE well_id = ? AND id <> ? AND lower(trim(hole_size)) = lower(?)', [h.well_id, sec.id, newName])) set.hole_size = newName;
+      if (blankOr(sec.casing_size, inchLabel(old.casing_size_mm)) && inchLabel(nw.casing_size_mm)) set.casing_size = inchLabel(nw.casing_size_mm);
+      if (blankOr(sec.mud_system, old.mud_system) && nw.mud_system) set.mud_system = nw.mud_system;
+      if (blankOr(sec.start_depth, toLegacy(old.start_md_m)) && toLegacy(nw.start_md_m) !== null) set.start_depth = toLegacy(nw.start_md_m);
+      if (blankOr(sec.end_depth, toLegacy(old.td_md_m)) && toLegacy(nw.td_md_m) !== null) set.end_depth = toLegacy(nw.td_md_m);
+      const ks = Object.keys(set).filter((k) => String(set[k]) !== String(sec[k] ?? ''));
+      if (ks.length) this._run(`UPDATE sections SET ${ks.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, [...ks.map((k) => set[k]), sec.id]);
+    }
+  },
 });
 
 const methods = {
@@ -60,6 +88,7 @@ const methods = {
   currentProgramme(wellId) { const p = rev.current.call(this, wellId); if (p) p.issues = this._programmeIssues(p.rows, wellId); return p; },
   createProgrammeRevision(wellId, opts = {}) { return rev.create.call(this, wellId, opts); },
   saveProgrammeSections(id, rows, header) { return rev.saveRows.call(this, id, rows, header); },
+  editApprovedProgramme(id, rows, header) { return rev.editApproved.call(this, id, rows, header); },
   approveProgramme(id) { return rev.approve.call(this, id); },
   deleteProgrammeDraft(id) { return rev.deleteDraft.call(this, id); },
   _programmeIssues(rows, wellId) {
@@ -150,7 +179,7 @@ function findFormationSheet(sheets, displayUnits) {
 
 const perms = {
   listProgrammeRevisions: 'read', getProgramme: 'read', currentProgramme: 'read', createProgrammeRevision: 'edit',
-  saveProgrammeSections: 'edit', approveProgramme: 'approve', deleteProgrammeDraft: 'edit', programmeSchematic: 'read',
+  saveProgrammeSections: 'edit', editApprovedProgramme: 'edit', approveProgramme: 'approve', deleteProgrammeDraft: 'edit', programmeSchematic: 'read',
 };
 
 module.exports = { methods, perms, importSpecs, sizeFromLabel, COLS };

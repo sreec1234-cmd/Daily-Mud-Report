@@ -396,7 +396,7 @@ const coreMethods = {
 
 // Builds the standard methods for a revisioned, well-scoped dataset (drilling programme, mud programme,
 // survey, formations): list, get, create draft, save rows (draft only), approve, delete draft.
-function revisioned({ module, table, childTable, fk, cols, order = 'sort, id', prepareRows, afterSave, label, copyHeader = [] }) {
+function revisioned({ module, table, childTable, fk, cols, order = 'sort, id', prepareRows, afterSave, afterEditApproved, label, copyHeader = [] }) {
   return {
     list(wellId) {
       return this._all(`SELECT h.*, (SELECT COUNT(*) FROM ${childTable} WHERE ${fk} = h.id) AS rows, f.original_name AS file_name
@@ -455,6 +455,61 @@ function revisioned({ module, table, childTable, fk, cols, order = 'sort, id', p
         this._audit({ well_id: h.well_id, module, action: 'save-revision', entity: table, entity_id: id, details: { revision_no: h.revision_no, rows: prepared.length } });
         this._touchModule(h.well_id, module);
         return id;
+      });
+    },
+    // Edits the APPROVED revision in place (corrections such as a missing hole size or mud weight). Rows keep their
+    // ids, so daily reports that point at an interval keep pointing at it; rows sent without an id are added and rows
+    // left out are removed. Every change is written to the audit log with its old and new values, and the well's setup
+    // goes back to "Validation Required" like any other change after approval.
+    editApproved(id, rows, header = {}) {
+      return this._tx(() => {
+        const h = this._revisionOrThrow(table, id);
+        if (h.status !== 'Approved') throw new Error(`Revision ${h.revision_no} is ${h.status.toLowerCase()}. Only the approved revision is edited this way; save a draft with Save draft.`);
+        const w = this._wellOrThrow(h.well_id);
+        if (w.archived_at) throw new Error('This well is archived.');
+        const prepared = prepareRows ? prepareRows.call(this, rows.map((r) => ({ ...r })), h) : rows;
+        if (!prepared.length) throw new Error(`An approved ${label} cannot be left empty.`);
+        const before = this._all(`SELECT * FROM ${childTable} WHERE ${fk} = ?`, [id]);
+        const byId = new Map(before.map((r) => [r.id, r]));
+        const val = (r, c, i) => (c === 'sort' ? i : r[c] === '' || r[c] === undefined ? null : r[c]);
+        const same = (a, b) => (a === null || a === undefined ? null : a) === (b === null || b === undefined ? null : b)
+          || (a !== null && b !== null && a !== undefined && b !== undefined && a !== '' && b !== '' && !Number.isNaN(Number(a)) && !Number.isNaN(Number(b))
+            && Math.abs(Number(a) - Number(b)) <= 1e-7 * Math.max(1, Math.abs(Number(a))));
+        const name = (r) => r.hole_section || r.name || (r.md_m !== undefined && r.md_m !== null ? `MD ${r.md_m}` : 'row');
+        const changes = [];
+        const kept = new Set();
+        const editCols = cols.filter((c) => !['sort', 'source', 'seq'].includes(c));
+        prepared.forEach((r, i) => {
+          const old = r.id ? byId.get(Number(r.id)) : null;
+          if (old) {
+            kept.add(old.id);
+            const diff = {};
+            for (const c of editCols) if (c in r && !same(old[c], val(r, c, i))) diff[c] = [old[c] ?? null, val(r, c, i)];
+            const src = Object.keys(diff).length && old.source && old.source !== 'manual' ? 'edited' : old.source;
+            this._run(`UPDATE ${childTable} SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`,
+              [...cols.map((c) => (c === 'source' ? src : c in r || c === 'sort' ? val(r, c, i) : old[c] ?? null)), old.id]);
+            if (Object.keys(diff).length) changes.push({ row: name(old), changed: diff });
+          } else {
+            const nr = { ...r, source: r.source || 'manual' };
+            this._run(`INSERT INTO ${childTable}(${fk}, ${cols.join(',')}) VALUES (?, ${cols.map(() => '?').join(',')})`, [id, ...cols.map((c) => val(nr, c, i))]);
+            changes.push({ row: name(nr), added: true });
+          }
+        });
+        for (const old of before) {
+          if (kept.has(old.id)) continue;
+          this._run(`DELETE FROM ${childTable} WHERE id = ?`, [old.id]);
+          changes.push({ row: name(old), removed: true });
+        }
+        const hset = Object.entries(header).filter(([k]) => ['title', 'notes', 'vs_azimuth_deg'].includes(k) && !same(h[k], header[k] === '' ? null : header[k]));
+        for (const [k, v] of hset) changes.push({ header: k, changed: [h[k] ?? null, v === '' ? null : v] });
+        if (!changes.length) return { id, changes: 0 };
+        this._run(`UPDATE ${table} SET ${hset.map(([k]) => `${k} = ?,`).join(' ')} updated_at = datetime('now','localtime'), updated_by = ?, row_version = row_version + 1 WHERE id = ?`,
+          [...hset.map(([, v]) => (v === '' ? null : v)), this._user(), id]);
+        if (afterSave) afterSave.call(this, id);
+        if (afterEditApproved) afterEditApproved.call(this, h, before, id);
+        this._audit({ well_id: h.well_id, module, action: 'edit-approved', entity: table, entity_id: id, details: { revision_no: h.revision_no, changes } });
+        this._touchModule(h.well_id, module);
+        return { id, changes: changes.length };
       });
     },
     approve(id) {

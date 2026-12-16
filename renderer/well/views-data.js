@@ -288,7 +288,7 @@ const PDDP_COLS = [
 ];
 const PDDP_CFG = {
   view: 's1-pddp', title: 'Drilling programme (PDDP)', crumb: 'Well management · Step 4', module: 'pddp', rowsTitle: 'Hole sections',
-  api: { list: 'listProgrammeRevisions', get: 'getProgramme', current: 'currentProgramme', create: 'createProgrammeRevision', save: 'saveProgrammeSections', approve: 'approveProgramme', del: 'deleteProgrammeDraft' },
+  api: { list: 'listProgrammeRevisions', get: 'getProgramme', current: 'currentProgramme', create: 'createProgrammeRevision', save: 'saveProgrammeSections', editApproved: 'editApprovedProgramme', approve: 'approveProgramme', del: 'deleteProgrammeDraft' },
   cols: PDDP_COLS,
   newRow: (rows = []) => { const last = rows[rows.length - 1]; return { source: 'manual', start_md_m: last ? last.td_md_m : 0, phase_no: last ? last.phase_no : 1 }; },
   intro: 'Import the PDDP or two-phase drilling programme. Section depths are checked for overlaps and gaps; a formation tops sheet in the same workbook is kept for the formation step.',
@@ -355,7 +355,7 @@ function mudprogDetails(rev, el) {
 }
 const MP_CFG = {
   view: 's1-mudprog', title: 'Approved mud programme', crumb: 'Well management · Step 5', module: 'mudprog', rowsTitle: 'Intervals',
-  api: { list: 'listMudProgrammeRevisions', get: 'getMudProgramme', current: 'currentMudProgramme', create: 'createMudProgrammeRevision', save: 'saveMudProgrammeIntervals', approve: 'approveMudProgramme', del: 'deleteMudProgrammeDraft' },
+  api: { list: 'listMudProgrammeRevisions', get: 'getMudProgramme', current: 'currentMudProgramme', create: 'createMudProgrammeRevision', save: 'saveMudProgrammeIntervals', editApproved: 'editApprovedMudProgramme', approve: 'approveMudProgramme', del: 'deleteMudProgrammeDraft' },
   cols: MP_COLS,
   newRow: (rows = []) => { const last = rows[rows.length - 1]; return { source: 'manual', start_md_m: last ? last.end_md_m : 0, mud_system: last ? last.mud_system : null }; },
   intro: 'Ranges such as 18-24, &lt;4 or &gt;500 are read from the file into minimum and maximum values. Treatments are split into separate instructions. Separate several treatments with a semicolon.',

@@ -448,8 +448,13 @@ async function mountReportSections(host, o) {
   let tab = o.tab === '2.6' ? '2.5' : S2_TABS.some((t) => t[0] === o.tab) ? o.tab : '2.1';
   let check = data.check;
   let spec = mud0.spec;
+  // Build 82: the second fluid has a mud programme specification of its own (the interval chosen for it, else the
+  // interval of its fluid type).
+  let spec2 = mud0.spec2 || null;
   const limits = () => (spec && spec.limits) || null;
-  let mudCheck = MudCalc.evaluateAll(md, limits());
+  const evalMud = () => MudCalc.evaluateAll(md, limits(), md.fluid2 && spec2 ? spec2.limits || null : null);
+  const loadSpec2 = async () => { if (!md.fluid2) { spec2 = null; return; } try { spec2 = await call('getMudSpec2', o.id, { fluid_type: md.fluid2.fluid_type, interval_id: md.fluid2.interval_id || null }, st.s2.md_m ?? null); } catch (e) { /* keep the last one */ } };
+  let mudCheck = evalMud();
   // Mud pumps: the pumps of the well configuration; only the SPM is entered.
   const pu = { ...pu0, pumps: pu0.pumps.map((p) => ({ ...p })), refresh: false };
   let pumpCheck = pu0.check;
@@ -549,7 +554,7 @@ async function mountReportSections(host, o) {
         { k: 'engineer1_id', label: 'Engineer 1', type: 'select', options: L.engineers.map((e) => [e.id, `${e.name}${e.employee_id ? ` (${e.employee_id})` : ''}`]) },
         { k: 'engineer2_id', label: 'Engineer 2', type: 'select', options: L.engineers.map((e) => [e.id, `${e.name}${e.employee_id ? ` (${e.employee_id})` : ''}`]) },
         { k: 'operator_rep', label: 'Operator representative', list: 'dlOp' }, { k: 'contractor_rep', label: 'Contractor representative', list: 'dlCo' },
-        { k: 'activity', label: 'Current activity', type: 'select', options: L.activities },
+        { k: 'activity', label: 'Current activity', type: 'select', options: [...(st.s2.activity && !L.activities.includes(st.s2.activity) ? [...L.activities, st.s2.activity] : L.activities), ['__new', '+ Add your own activity…']] },
         { k: 'md_m', label: 'MD', type: 'number', q: 'depth' }, { k: 'tvd_m', label: 'TVD', type: 'number', q: 'depth' },
         { k: 'inc_deg', label: 'Inclination', type: 'number', q: 'angle' }, { k: 'azi_deg', label: 'Azimuth', type: 'number', q: 'angle' },
         { k: 'interval_id', label: 'Interval (approved mud programme)', type: 'select', options: L.intervals.map((i) => [i.id, i.label]) },
@@ -561,11 +566,36 @@ async function mountReportSections(host, o) {
       ${!L.intervals.length ? '<p class="hint">No approved mud programme intervals for this well yet (Well management → Approved mud programme).</p>' : ''}
       ${!L.formations.length ? '<p class="hint">No formations for this well yet (Well management → Formation database).</p>' : ''}`;
       bind($('#wi'), st.s2);
+      // Build 82: an activity not in the list, typed by the user: kept on the report and offered on the next reports.
+      const actSel = $('[data-k="activity"]', body);
+      let actPrev = st.s2.activity || '';
+      actSel.addEventListener('change', () => {
+        if (actSel.value !== '__new') { actPrev = actSel.value; return; }
+        st.s2.activity = actPrev || null;
+        const fld0 = actSel.closest('.field');
+        const box = document.createElement('span'); box.className = 'act-new'; box.style.cssText = 'display:flex;gap:4px;align-items:center';
+        box.innerHTML = '<input data-actnew placeholder="Type the activity" style="flex:1;min-width:0"><button class="btn sm" type="button" data-actok title="Add this activity">Add</button><button class="x" type="button" data-actx title="Back to the list">×</button>';
+        actSel.style.display = 'none'; fld0.appendChild(box);
+        const inp = $('[data-actnew]', box); inp.focus();
+        const back = () => { box.remove(); actSel.style.display = ''; actSel.value = actPrev; };
+        const ok = () => {
+          const v = inp.value.trim().replace(/\s+/g, ' ');
+          if (!v) { toast('Type the activity first', true); inp.focus(); return; }
+          const same = L.activities.find((x) => x.toLowerCase() === v.toLowerCase());
+          if (!same) L.activities.push(v);
+          st.s2.activity = same || v; actPrev = st.s2.activity;
+          changed(); tabs['2.1'](); renderCalc();
+          toast(same ? `"${same}" is already in the list: chosen.` : `"${v}" added to the Current activity list.`);
+        };
+        $('[data-actok]', box).onclick = ok; $('[data-actx]', box).onclick = back;
+        inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); ok(); } if (e.key === 'Escape') back(); };
+      });
       // The MD of 1.0 is the current / end MD of the open hole (3.0); its TVD is shown there too.
       $('[data-k="md_m"]', body).addEventListener('change', () => { st.openhole.end_md_m = st.s2.md_m ?? null; });
       $('[data-k="interval_id"]', body).addEventListener('change', (e) => { const it = L.intervals.find((x) => String(x.id) === e.target.value); st.s2.interval_label = it ? it.label : null; });
       // Formation at the current MD from the formation tops.
       renderCalc = () => {
+        if (!$('#c21')) return;
         const f = L.formations.filter((x) => st.s2.md_m !== null && st.s2.md_m !== undefined && x.top_md_m <= st.s2.md_m).pop();
         $('#c21').innerHTML = `${calcBox('Drilled since last report', esc(check.calc.drilled_m === null ? '–' : fmtQ(check.calc.drilled_m, 'depth', 1)))}${calcBox('Previous report MD', esc(data.prev ? fmtQ(data.prev.md_m, 'depth', 1) : '–'))}${f ? calcBox('Formation at this MD (tops)', esc(f.name)) : ''}`;
       };
@@ -809,7 +839,8 @@ async function mountReportSections(host, o) {
   tabs['2.10'] = async () => {
     // The specification follows the interval of 2.1 (or the report MD) as it is on screen.
     try { spec = await call('getMudSpec', o.id, st.s2.interval_id || null, st.s2.md_m ?? null); } catch (e) { /* keep the last one */ }
-    mudCheck = MudCalc.evaluateAll(md, limits()); showCheck();
+    await loadSpec2();
+    mudCheck = evalMud(); showCheck();
     const FL = MudCalc.FLUIDS;
     const fname = (f) => (f ? (FL[f.fluid_type] || {}).label || f.fluid_type : '');
     const hasVal = (f) => !!f && (f.checks || []).some((c) => Object.values(c).some((v) => v !== null && v !== undefined && v !== ''));
@@ -821,18 +852,18 @@ async function mountReportSections(host, o) {
         <div class="seg" style="margin:0"><button type="button" data-mf="1" class="${mudView === 1 ? 'on' : ''}">Fluid 1 · ${esc(fname(md))}</button>${md.fluid2 ? `<button type="button" data-mf="2" class="${mudView === 2 ? 'on' : ''}">Fluid 2 · ${esc(fname(md.fluid2))}</button>` : ''}</div>
         ${ro ? '' : `${md.fluid2 ? (mudView === 2 ? '<button class="btn sm danger" type="button" id="mudRm2">Remove the second fluid</button>' : '') : '<button class="btn sm" type="button" id="mudAdd2" title="Report the properties of a second fluid on this report, for example WBM beside OBM">+ Add a second fluid</button>'}
           <span class="spacer"></span><button class="btn sm primary" type="button" id="mudPrev" title="Copy the mud properties of the previous report into this report, to review and change before saving">⧉ Copy previous day's mud properties</button>`}</div>
-        ${mudView === 2 ? '<div class="muted small" style="margin:-4px 0 8px">Second fluid of this report: its own fluid type, settings and checks. It is not compared with the mud programme, and is saved with the report.</div>' : ''}`;
+        ${mudView === 2 ? '<div class="muted small" style="margin:-4px 0 8px">Second fluid of this report: its own fluid type, settings and checks, compared with the mud programme interval chosen below (blank: the interval of its fluid type). It is saved with the report and printed on the DMR.</div>' : ''}`;
     };
     const bindBar = () => {
       $$('[data-mf]', body).forEach((b) => { b.onclick = () => { mudView = Number(b.dataset.mf); draw(); }; });
-      if ($('#mudAdd2', body)) $('#mudAdd2', body).onclick = () => {
+      if ($('#mudAdd2', body)) $('#mudAdd2', body).onclick = async () => {
         const ft = md.fluid_type === 'WBM' ? 'OBM' : 'WBM';
-        md.fluid2 = { fluid_type: ft, salt_type: ft === 'WBM' ? 'NaCl' : 'CaCl2', weighting: 'weighted', base_sg: MudCalc.DEFAULTS.base_sg[ft], lgs_sg: MudCalc.DEFAULTS.lgs_sg, hgs_sg: MudCalc.DEFAULTS.hgs_sg, rheo_model: md.rheo_model || 'bingham', checks: [{}], extra: [] };
-        mudView = 2; markDirty(); mudCheck = MudCalc.evaluateAll(md, limits()); showCheck(); draw();
+        md.fluid2 = { fluid_type: ft, salt_type: ft === 'WBM' ? 'NaCl' : 'CaCl2', weighting: 'weighted', base_sg: MudCalc.DEFAULTS.base_sg[ft], lgs_sg: MudCalc.DEFAULTS.lgs_sg, hgs_sg: MudCalc.DEFAULTS.hgs_sg, rheo_model: md.rheo_model || 'bingham', interval_id: null, checks: [{}], extra: [] };
+        mudView = 2; markDirty(); await loadSpec2(); mudCheck = evalMud(); showCheck(); draw();
       };
       if ($('#mudRm2', body)) $('#mudRm2', body).onclick = () => {
         if (!askDelete(`the second fluid (${fname(md.fluid2)}) and its ${md.fluid2.checks.length} check${md.fluid2.checks.length === 1 ? '' : 's'} from this report`)) return;
-        md.fluid2 = null; mudView = 1; markDirty(); mudCheck = MudCalc.evaluateAll(md, limits()); showCheck(); draw();
+        md.fluid2 = null; mudView = 1; markDirty(); mudCheck = evalMud(); showCheck(); draw();
       };
       if ($('#mudPrev', body)) $('#mudPrev', body).onclick = async () => {
         const p = await call('previousReportMud', o.id);
@@ -840,8 +871,8 @@ async function mountReportSections(host, o) {
         if ((hasVal(md) || hasVal(md.fluid2)) && !window.confirm(`Replace the mud properties on this report with those of report #${p.report_no} (${p.report_date})?\n\nThe values come in for you to review and change; nothing is saved until you save the report.`)) return;
         const take = (dst, src) => { for (const k of ['fluid_type', 'salt_type', 'weighting', 'base_sg', 'lgs_sg', 'hgs_sg', 'rheo_model', 'caco3_on', 'caco3_sg']) dst[k] = src[k]; dst.checks = src.checks.map((c) => ({ ...c })); dst.extra = (src.extra || []).map((x) => ({ ...x, values: [...(x.values || [])] })); if (!dst.checks.length) dst.checks.push({}); return dst; };
         take(md, p);
-        if (p.fluid2) md.fluid2 = take({}, p.fluid2);
-        markDirty(); mudCheck = MudCalc.evaluateAll(md, limits()); showCheck(); draw();
+        if (p.fluid2) { md.fluid2 = take({}, p.fluid2); md.fluid2.interval_id = p.fluid2.interval_id || null; }
+        markDirty(); await loadSpec2(); mudCheck = evalMud(); showCheck(); draw();
         toast(`Mud properties of report #${p.report_no} copied: review the values, change what is different today, then save.`);
       };
     };
@@ -851,16 +882,21 @@ async function mountReportSections(host, o) {
     const draw = () => { mudTab(body, cur(), {
       bar, fluidNo: mudView,
       getCheck: curCheck,
-      spec: () => (mudView === 2 ? null : spec),
-      intervalId: () => st.s2.interval_id,
+      spec: () => (mudView === 2 ? spec2 : spec),
+      intervalId: () => (mudView === 2 ? md.fluid2.interval_id : st.s2.interval_id),
       setInterval: async (id) => {
+        if (mudView === 2 && md.fluid2) {
+          md.fluid2.interval_id = id ? Number(id) : null;
+          markDirty(); await loadSpec2(); mudCheck = evalMud(); showCheck(); draw();
+          return;
+        }
         const it = L.intervals.find((x) => String(x.id) === String(id));
         st.s2.interval_id = it ? it.id : null; st.s2.interval_label = it ? it.label : null;
         markDirty(); recheck();
         spec = await call('getMudSpec', o.id, st.s2.interval_id, st.s2.md_m ?? null);
-        mudCheck = MudCalc.evaluateAll(md, limits()); showCheck(); draw();
+        mudCheck = evalMud(); showCheck(); draw();
       },
-      changed: (full) => { markDirty(); mudCheck = MudCalc.evaluateAll(md, limits()); showCheck(); if (full) draw(); },
+      changed: async (full) => { markDirty(); if (full && mudView === 2) await loadSpec2(); mudCheck = evalMud(); showCheck(); if (full) draw(); },
     }); bindBar(); };
     draw();
   };
@@ -983,7 +1019,7 @@ async function mountReportSections(host, o) {
         for (const k of Object.keys(md)) if (k !== 'fluid2') delete md[k];
         Object.assign(md, { fluid_type: to, salt_type: to === 'WBM' ? 'NaCl' : 'CaCl2', weighting: keep.weighting, base_sg: MudCalc.DEFAULTS.base_sg[to], lgs_sg: MudCalc.DEFAULTS.lgs_sg, hgs_sg: MudCalc.DEFAULTS.hgs_sg, rheo_model: keep.rheo_model, checks: [{}], extra: [] });
         md.fluid2 = old;
-        mudCheck = MudCalc.evaluateAll(md, limits()); markDirty(); showCheck();
+        mudCheck = evalMud(); markDirty(); showCheck();
         toast(`10.0 Mud properties: ${to} is now Fluid 1; the ${from} checks of the day are the second fluid.`);
         return true;
       } },
@@ -2231,7 +2267,9 @@ function convPanel(el, fl, cb) {
       <div class="checks"><table class="edit cv-lines"><thead><tr><th>Hole / pits</th><th>${uh('Volume', 'volume')}</th><th></th><th></th></tr></thead>
         <tbody>${v.fill.map((r, i) => lineRow('fill', r, i)).join('') || `<tr><td colspan="4" class="empty">No ${esc(v.to)} put in yet.</td></tr>`}</tbody></table></div>
       ${ro ? '' : `<div class="toolbar" style="margin-top:6px"><button class="btn sm primary" type="button" id="cvAddF">+ Add hole / pits</button><button class="btn sm" type="button" id="cvSameF" title="One line each for the hole, the Active pits and the Reserve pits, with the volume taken out of them">Replace what was taken out</button></div>`}
-      ${table(['residual_m3', 'new_m3', 'after_m3'], [uh(`${esc(v.from)} remaining`, 'volume'), uh(`New ${esc(v.to)}`, 'volume'), uh('Closing', 'volume')])}
+      ${Math.abs((S.totals || {}).later_m3 || 0) > 1e-6 || (S.rows || []).some((r) => Math.abs(r.later_m3 || 0) > 1e-6)
+    ? table(['residual_m3', 'new_m3', 'later_m3', 'after_m3'], [uh(`${esc(v.from)} remaining`, 'volume'), uh(`New ${esc(v.to)}`, 'volume'), uh('Other lines after it', 'volume'), uh('Closing', 'volume')])
+    : table(['residual_m3', 'new_m3', 'after_m3'], [uh(`${esc(v.from)} remaining`, 'volume'), uh(`New ${esc(v.to)}`, 'volume'), uh('Closing', 'volume')])}
       ${step(6, 'Update mud properties', `10.0 Mud properties of this report: <b>${esc(cb.mud ? cb.mud.type() || '–' : '–')}</b>`, st[6])}
       <div class="toolbar cv-box">${st[6] ? `<span>✓ The ${esc(v.to)} property records are active in 10.0 (the ${esc(v.from)} checks of the day are kept as the second fluid).</span>`
         : ro ? '' : `<button class="btn sm primary" type="button" id="cvMud">Activate ${esc(v.to)} mud properties in 10.0</button><span class="muted small">The ${esc(v.from)} checks of the day move to the second fluid of 10.0; enter the ${esc(v.to)} checks as Fluid 1.</span>`}</div>
@@ -2321,7 +2359,10 @@ function fluidsTab(body, fl, cb) {
     const tot = Number(t.volume_m3) || 0; const s = distSum(t); const left = tot - s;
     const cls = Math.abs(left) < 1e-6 && tot > 0 ? 'ok' : 'warn';
     const msg = Math.abs(left) < 1e-6 ? (tot > 0 ? 'all distributed' : '') : left > 0 ? `${vol(left, 3)} still to distribute` : `${vol(-left, 3)} too much`;
-    return `<span class="fl-dist-sum ${cls}">Distributed ${esc(vol(s, 3) || '0')} of ${esc(vol(tot, 3) || '0')}${msg ? ` · ${esc(msg)}` : ''}</span>`;
+    // Build 86: a row left on "Tank… (all tanks)" is shared over every tank in service of the system when it is checked or saved.
+    const all = (t.dist || []).some((d) => !d.to_loc && Number(d.volume_m3) > 0);
+    const allMsg = all ? ` · "all tanks": shared over every ${t.system === 'reserve' ? 'Reserve' : 'Active'} tank in service, by the room left in them, when saved` : '';
+    return `<span class="fl-dist-sum ${cls}">Distributed ${esc(vol(s, 3) || '0')} of ${esc(vol(tot, 3) || '0')}${msg ? ` · ${esc(msg)}` : ''}${esc(allMsg)}</span>`;
   };
   // Closing volume of a tank with a receipt typed into it, against its capacity: what it holds at the end of the day
   // (without the receipts of this report, from the last check, plus the receipt volumes into it typed now).
@@ -3321,9 +3362,9 @@ function mudTab(body, md, cb) {
       <div class="field"><label title="Takes the calcium carbonate out of the low gravity solids of the solids analysis">LGS correction for CaCO3</label><label style="display:flex;gap:8px;align-items:center;font-weight:normal;min-height:36px;white-space:nowrap;cursor:pointer"><input type="checkbox" id="mudCaco3" style="width:auto;margin:0;flex:none" ${md.caco3_on ? 'checked' : ''}> Show corrected LGS</label></div>
       ${md.caco3_on ? `<div class="field"><label>CaCO3 SG</label><input type="number" step="any" data-ms="caco3_sg" value="${esc(md.caco3_sg ?? MudCalc.DEFAULTS.caco3_sg)}"></div>` : ''}
     </div>
-    <div class="spec-bar" id="mudSpec">${sp ? `<div class="field"><label>Specification: approved mud programme interval</label><select id="mudInt"><option value="">${sp.how === 'depth' ? '(by report MD) ' : ''}${esc(sp.interval && sp.how === 'depth' ? `${sp.interval.hole_section}${sp.interval.mud_system ? ` · ${sp.interval.mud_system}` : ''}` : '(none)')}</option>
+    <div class="spec-bar" id="mudSpec">${sp ? `<div class="field"><label>${cb.fluidNo === 2 ? 'Specification of Fluid 2: mud programme interval' : 'Specification: approved mud programme interval'}</label><select id="mudInt"><option value="">${sp.how === 'depth' ? '(by report MD) ' : sp.how === 'fluid' ? `(by fluid type ${esc(md.fluid_type)}) ` : ''}${esc(sp.interval && (sp.how === 'depth' || sp.how === 'fluid') ? `${sp.interval.hole_section}${sp.interval.mud_system ? ` · ${sp.interval.mud_system}` : ''}` : '(none)')}</option>
         ${sp.intervals.map((it) => `<option value="${it.id}" ${sp.how === 'interval' && sp.interval && sp.interval.id === it.id ? 'selected' : ''}>${esc(it.hole_section)}${it.mud_system ? ` · ${esc(it.mud_system)}` : ''} (${esc(fmtQ(it.start_md_m, 'depth', 0))} to ${esc(fmtQ(it.end_md_m, 'depth', 0))})</option>`).join('')}</select></div>
-        <span class="muted">Mud programme revision ${esc(sp.programme.revision_no)} · ${pill(sp.programme.status)}${sp.programme.status !== 'Approved' ? ' not approved yet' : ''}${sp.interval ? '' : ' · no interval holds the report MD: pick one'}</span>`
+        <span class="muted">Mud programme revision ${esc(sp.programme.revision_no)} · ${pill(sp.programme.status)}${sp.programme.status !== 'Approved' ? ' not approved yet' : ''}${sp.interval ? '' : cb.fluidNo === 2 ? ` · no interval of the programme is for ${esc(md.fluid_type)}: pick the one to check Fluid 2 against` : ' · no interval holds the report MD: pick one'}</span>`
       : cb.fluidNo === 2 ? '' : '<div class="notice">No mud programme for this well yet (Well management → Approved mud programme): the checks cannot be compared with a specification.</div>'}</div>
     <div class="toolbar" style="margin:8px 0"><button class="btn sm" id="addMc" ${n >= MudCalc.MAX_CHECKS ? 'disabled' : ''}>+ Add check</button>
       <span class="muted">${n} of ${MudCalc.MAX_CHECKS} checks · grey rows are calculated · <span class="spec-key spec-ok">in spec</span> <span class="spec-key spec-high">out of spec</span></span></div>

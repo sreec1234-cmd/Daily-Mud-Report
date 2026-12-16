@@ -33,7 +33,7 @@ function fromLegacy(c, settings) {
 }
 
 // The settings of a fluid without its checks (carried to the next report).
-const SETTINGS = ['fluid_type', 'salt_type', 'weighting', 'base_sg', 'lgs_sg', 'hgs_sg', 'rheo_model', 'caco3_on', 'caco3_sg'];
+const SETTINGS = ['fluid_type', 'salt_type', 'weighting', 'base_sg', 'lgs_sg', 'hgs_sg', 'rheo_model', 'caco3_on', 'caco3_sg', 'interval_id'];
 const settingsOf = (m) => Object.fromEntries(SETTINGS.map((k) => [k, m[k]]));
 
 // Schema v28: the second fluid of a report.
@@ -46,6 +46,8 @@ const V36_SQL = 'ALTER TABLE report_mud ADD COLUMN caco3_on INTEGER NOT NULL DEF
 function clean2(f) {
   if (!f || typeof f !== 'object') return null;
   const v = cleanOne(f);
+  // Build 82: the mud programme interval the second fluid is checked against (blank: the interval of its fluid type).
+  v.interval_id = num(f.interval_id) || null;
   return v.checks.length ? v : null;
 }
 function clean(m) {
@@ -69,6 +71,8 @@ function cleanOne(m) {
 }
 
 const FT = 0.3048;
+// A mud system text that names its fluid type (OBM, WBM, SBM, oil, water, synthetic…), so fluidOf() is not a guess.
+const fluidNamed = (t) => /obm|wbm|sbm|oil|water|synthetic|invert|diesel|brine|polymer|kcl|spud|bentonite|gel|lignosulfonate|glycol|nabf|nadf|esters?/i.test(String(t || ''));
 const methods = {
   // Specification for the report from the well's mud programme (the approved revision, else the latest draft):
   // the interval chosen in 2.1 (or intervalId), else the interval holding the report MD.
@@ -82,6 +86,29 @@ const methods = {
     let row = want ? prog.rows.find((r) => r.id === Number(want)) : null;
     let how = row ? 'interval' : null;
     if (!row && md !== null) { row = prog.rows.find((r) => num(r.start_md_m) !== null && num(r.end_md_m) !== null && md >= r.start_md_m - 0.01 && md <= r.end_md_m + 0.01); how = row ? 'depth' : null; }
+    const pick = (r) => ({ id: r.id, hole_section: r.hole_section, mud_system: r.mud_system, start_md_m: r.start_md_m, end_md_m: r.end_md_m });
+    return {
+      programme: { id: prog.id, revision_no: prog.revision_no, status: prog.status },
+      intervals: prog.rows.map(pick), interval: row ? { ...pick(row), owr: row.owr } : null, how, md_m: md,
+      limits: row ? MudCalc.specLimits(row) : null,
+    };
+  },
+
+  // Build 82: the specification of the second fluid of 10.0, from the same mud programme: the interval chosen for it
+  // (f2.interval_id), else the interval whose mud system is of its fluid type (the one holding the report MD first).
+  _mudSpec2(report, f2, mdM) {
+    const prog = this.currentMudProgramme ? this.currentMudProgramme(report.well_id) : null;
+    if (!prog || !prog.rows.length || !f2) return null;
+    const base = this._mudSpec(report, null, mdM);
+    const md = base ? base.md_m : null;
+    let row = num(f2.interval_id) ? prog.rows.find((r) => r.id === Number(f2.interval_id)) : null;
+    let how = row ? 'interval' : null;
+    if (!row) {
+      const same = prog.rows.filter((r) => MudCalc.fluidOf(r.mud_system || '') === f2.fluid_type && fluidNamed(r.mud_system));
+      row = (md !== null ? same.find((r) => num(r.start_md_m) !== null && num(r.end_md_m) !== null && md >= r.start_md_m - 0.01 && md <= r.end_md_m + 0.01) : null)
+        || same.slice().sort((a, b) => Math.abs((num(a.start_md_m) ?? 0) - (md ?? 0)) - Math.abs((num(b.start_md_m) ?? 0) - (md ?? 0)))[0] || null;
+      how = row ? 'fluid' : null;
+    }
     const pick = (r) => ({ id: r.id, hole_section: r.hole_section, mud_system: r.mud_system, start_md_m: r.start_md_m, end_md_m: r.end_md_m });
     return {
       programme: { id: prog.id, revision_no: prog.revision_no, status: prog.status },
@@ -117,9 +144,10 @@ const methods = {
     }
     const out = clean(m);
     // A second fluid carried from the previous report: its settings, waiting for checks.
-    if (!out.fluid2 && m.fluid2_settings) out.fluid2 = { ...cleanOne({ ...m.fluid2_settings, checks: [], extra: [] }), carried: true };
+    if (!out.fluid2 && m.fluid2_settings) out.fluid2 = { ...cleanOne({ ...m.fluid2_settings, checks: [], extra: [] }), interval_id: num(m.fluid2_settings.interval_id) || null, carried: true };
     const spec = this._mudSpec(report);
-    return { ...out, spec, saved: !!row, carried, legacy, updated_at: row ? row.updated_at : null, updated_by: row ? row.updated_by : null, check: MudCalc.evaluateAll(out, spec && spec.limits) };
+    const spec2 = out.fluid2 ? this._mudSpec2(report, out.fluid2) : null;
+    return { ...out, spec, spec2, saved: !!row, carried, legacy, updated_at: row ? row.updated_at : null, updated_by: row ? row.updated_by : null, check: MudCalc.evaluateAll(out, spec && spec.limits, spec2 && spec2.limits) };
   },
 
   // The mud properties of the report before this one (both fluids, with their checks), to copy into this report.
@@ -138,7 +166,15 @@ const methods = {
     const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
     if (!report) throw new Error('Report not found.');
     const spec = this._mudSpec(report, m.interval_id, m.md_m);
-    return { ...MudCalc.evaluateAll(clean(m), spec && spec.limits), spec };
+    const v = clean(m);
+    const spec2 = v.fluid2 ? this._mudSpec2(report, v.fluid2, m.md_m) : null;
+    return { ...MudCalc.evaluateAll(v, spec && spec.limits, spec2 && spec2.limits), spec, spec2 };
+  },
+  // The specification of the second fluid (f2: its fluid type and the interval chosen for it).
+  getMudSpec2(reportId, f2, mdM) {
+    const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
+    if (!report) throw new Error('Report not found.');
+    return this._mudSpec2(report, f2 || {}, mdM);
   },
   getMudSpec(reportId, intervalId, mdM) {
     const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
@@ -153,7 +189,8 @@ const methods = {
     if ((m.checks || []).length > MudCalc.MAX_CHECKS) throw new Error(`At most ${MudCalc.MAX_CHECKS} mud checks per report.`);
     const v = clean(m);
     const spec = this._mudSpec(report, m.interval_id, m.md_m);
-    const res = MudCalc.evaluateAll(v, spec && spec.limits);
+    const spec2 = v.fluid2 ? this._mudSpec2(report, v.fluid2, m.md_m) : null;
+    const res = MudCalc.evaluateAll(v, spec && spec.limits, spec2 && spec2.limits);
     if (strict && res.errors.length) throw new Error(`Correct these before saving: ${res.errors.map((e) => `[${sectionName(e.section)}] ${e.message}`).join(' ')}`);
     return this._tx(() => {
       this._run(`INSERT INTO report_mud(report_id, fluid_type, salt_type, weighting, base_sg, lgs_sg, hgs_sg, rheo_model, checks_json, extra_json, fluid2_json, caco3_on, caco3_sg, updated_at, updated_by)
@@ -189,5 +226,5 @@ const methods = {
   },
 };
 
-const perms = { getReportMud: 'read', validateReportMud: 'read', getMudSpec: 'read', previousReportMud: 'read', saveReportMud: 'edit' };
+const perms = { getReportMud: 'read', validateReportMud: 'read', getMudSpec: 'read', getMudSpec2: 'read', previousReportMud: 'read', saveReportMud: 'edit' };
 module.exports = { methods, perms, CHECK_KEYS, V28_SQL, V36_SQL };

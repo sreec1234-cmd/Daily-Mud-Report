@@ -105,6 +105,7 @@ const methods = {
   },
   createMudProgrammeRevision(wellId, opts = {}) { return rev.create.call(this, wellId, opts); },
   saveMudProgrammeIntervals(id, rows, header) { return rev.saveRows.call(this, id, rows, header); },
+  editApprovedMudProgramme(id, rows, header) { return rev.editApproved.call(this, id, rows, header); },
   approveMudProgramme(id) { return rev.approve.call(this, id); },
   deleteMudProgrammeDraft(id) { return rev.deleteDraft.call(this, id); },
 
@@ -179,7 +180,7 @@ const importSpecs = {
 
 const perms = {
   listMudProgrammeRevisions: 'read', getMudProgramme: 'read', currentMudProgramme: 'read', createMudProgrammeRevision: 'edit',
-  saveMudProgrammeIntervals: 'edit', approveMudProgramme: 'approve', deleteMudProgrammeDraft: 'edit', compareProgrammes: 'read',
+  saveMudProgrammeIntervals: 'edit', editApprovedMudProgramme: 'edit', approveMudProgramme: 'approve', deleteMudProgrammeDraft: 'edit', compareProgrammes: 'read',
 };
 
 module.exports = { methods, perms, importSpecs, COLS };

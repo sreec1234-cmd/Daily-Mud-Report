@@ -107,13 +107,16 @@ test('retained concentration: products added, losses at the pit concentration, t
   near(rig.rows.find((x) => x.product === 'Barite').cum_added_kg, kgB);
 });
 
-test('whole mud received carries the products of its formulation; the hole fills from the fill pit', async () => {
+test('whole mud received carries the products typed on its receipt (Build 83: not the formulation); the hole fills from the fill pit', async () => {
   const { db, wellId, bar, A, R } = await setup();
   const f = db.saveObmFormulation({ formulation_code: 'SYN-OBM', name: 'OBM', owr: '80/20', mud_weight_kgm3: 1300, fluid_class: 'Whole Mud', unit_size: '1 /bbl', unit_price: 10,
     components: [{ product_name: 'Barite', concentration_kgm3: 300 }] });
   db.addWellFormulations(wellId, [f.revision_id], { approve: true });
   const r1 = db.saveReport({ well_id: wellId, report_no: 1, report_date: '2027-01-05' });
-  db.saveReportFluids(r1, { tx: [{ tx_type: 'receipt', sub_type: 'Whole mud from mud plant', fluid_id: f.revision_id, to_loc: String(R), volume_m3: 10 },
+  // Build 83: received with no concentrations typed, the mud brings no product, whatever its formulation.
+  db.saveReportFluids(r1, { tx: [{ tx_type: 'receipt', sub_type: 'Whole mud from mud plant', fluid_id: f.revision_id, to_loc: String(R), volume_m3: 10 }] });
+  assert.ok(!(db.concentrationReport(r1).products.find((p) => p.product_id === bar) || {}).received_kg);
+  db.saveReportFluids(r1, { tx: [{ tx_type: 'receipt', sub_type: 'Whole mud from mud plant', fluid_id: f.revision_id, to_loc: String(R), volume_m3: 10, conc: [{ product_id: bar, kgm3: 300 }] },
     { tx_type: 'transfer', from_loc: String(R), to_loc: String(A), volume_m3: 4 }, { tx_type: 'transfer', from_loc: String(A), to_loc: 'hole', volume_m3: 3 }] });
   const c = db.concentrationReport(r1);
   const b = c.products.find((p) => p.product_id === bar);
