@@ -1,5 +1,5 @@
 'use strict';
-/* global $, $$, esc, call, can, toast, main, s1view, loadUnits, dn, cv, ul, downloadBytes, state, go, openModal */
+/* global $, $$, esc, call, can, toast, main, s1view, loadUnits, dn, cv, ul, downloadBytes, state, go, openModal, dayNav */
 // GENERATE DMR (a tab of the daily report, after RECAP): the daily report in the company's Excel format, the WBM or
 // the OBM layout by the report's mud type. Everything comes from the daily report; this page holds the few things
 // the format has that the report does not: project ID, pump pressure and BHCT. The remarks come from 17.0 User
@@ -18,7 +18,7 @@ s1view('s2-dmr', async (o = {}) => {
   const has = (k) => String(d[k] || '').trim().length > 0;
   const nEng = d.engineering.length; const nSvc = d.services.length;
 
-  main.innerHTML = `<div class="page-head"><div><div class="crumb">Daily report · GENERATE DMR</div><h1>Generate DMR</h1></div><span class="spacer"></span>
+  main.innerHTML = `<div class="page-head"><div><div class="crumb">Daily report · GENERATE DMR</div><h1>Generate DMR</h1></div><span class="spacer"></span><div id="dmDay"></div>
       ${ro ? '' : '<button class="btn" id="dmSave">Save</button>'}<button class="btn primary" id="dmGen">Generate DMR</button></div>
     <div class="notice info">Report #${esc(d.report.report_no)} · ${esc(d.report.report_date)} · ${esc(d.report.well_name || '')}. The DMR is filled from this daily report
       (header, drill string, casing, bit, volumes, mud checks, products, hydraulics, pumps, solids control, remarks, service charges, costs) in oilfield units.
@@ -47,6 +47,13 @@ s1view('s2-dmr', async (o = {}) => {
       <p class="muted small">Generate DMR shows the report as it will print (the DMR and the inventory page; with a second fluid in 10.0, its DMR page too) before you save it as Excel. The inventory page lists the products used today first, then the products in stock, then the other products of the well; and the pits that hold fluid or had a movement today.</p></div>
     <div id="dmMsg"></div>`;
 
+  // Build 89: switch to the DMR of another day (the report tabs follow the chosen report).
+  dayNav($('#dmDay'), d.report.well_id, id, (rid) => {
+    if (state.dirty && !confirm('You have unsaved changes on this page. Leave without saving?')) return;
+    state.dirty = false;
+    state.repArg = { ...(state.repArg || {}), id: rid };
+    go('s2-dmr', { id: rid, wellId: d.report.well_id });
+  });
   $('#dmFmt').onchange = (e) => { format = e.target.value; };
   if ($('#dmF2')) $('#dmF2').onchange = (e) => { fluid2 = e.target.value; localStorage.setItem('dmr.fluid2', fluid2); };
   ['#dmProj', '#dmPp', '#dmBhct'].forEach((s) => { $(s).addEventListener('input', dirty); });

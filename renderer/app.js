@@ -279,6 +279,41 @@ async function viewReports() {
   $$('tr[data-id]').forEach((tr) => tr.addEventListener('click', () => go('report', { id: Number(tr.dataset.id) })));
 }
 
+// ---------- Previous / next day (Build 89) ----------
+// A day switcher for the daily report and GENERATE DMR: ‹ Previous day, a list of every report of the well (latest
+// first: number, date, mud type) and Next day ›. Order is by date, then report number, like the report list.
+// Alt+← and Alt+→ do the same. onPick(id) opens the chosen report; unsaved changes are asked about first.
+const dayLabel = (d) => { const t = new Date(`${d}T00:00:00Z`); return Number.isNaN(t.getTime()) ? String(d || '') : t.toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }); };
+async function dayNav(host, wellId, currentId, onPick) {
+  if (!host || !wellId) return;
+  const list = await api.db('listReports', wellId).catch(() => []);
+  const i = list.findIndex((r) => r.id === currentId);
+  // list is latest first: the previous day is the next entry, the next day the one before.
+  const prev = i >= 0 ? list[i + 1] : list[0];
+  const next = i > 0 ? list[i - 1] : null;
+  host.innerHTML = `<div class="day-nav" title="Switch to another day's report (Alt+← / Alt+→)">
+    <button class="btn sm" type="button" data-day="prev" ${prev ? `title="Report #${esc(prev.report_no)} · ${esc(dayLabel(prev.report_date))}"` : 'disabled title="No earlier report"'}>‹ Previous day</button>
+    <select data-day="pick" aria-label="Report day">${i < 0 ? '<option value="" selected>New report (not saved)</option>' : ''}${list.map((r) => `<option value="${r.id}" ${r.id === currentId ? 'selected' : ''}>#${esc(r.report_no)} · ${esc(dayLabel(r.report_date))}${r.mud_type ? ` · ${esc(r.mud_type)}` : ''}</option>`).join('')}</select>
+    <button class="btn sm" type="button" data-day="next" ${next ? `title="Report #${esc(next.report_no)} · ${esc(dayLabel(next.report_date))}"` : 'disabled title="No later report"'}>Next day ›</button></div>`;
+  const sel = $('[data-day="pick"]', host);
+  // Choosing a day is not an edit of the report: keep it out of the page's unsaved-changes tracking.
+  ['input', 'change'].forEach((t) => sel.addEventListener(t, (e) => e.stopPropagation()));
+  const pick = (id) => { if (id && id !== currentId) onPick(id); };
+  $('[data-day="prev"]', host).onclick = () => pick(prev && prev.id);
+  $('[data-day="next"]', host).onclick = () => pick(next && next.id);
+  sel.onchange = () => {
+    const id = Number(sel.value);
+    if (state.dirty && !confirmLeave()) { sel.value = String(currentId || ''); return; }
+    pick(id);
+  };
+  const view = state.view;
+  window.onkeydown = (e) => {
+    if (state.view !== view || !e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === 'ArrowLeft' && prev) { e.preventDefault(); pick(prev.id); }
+    if (e.key === 'ArrowRight' && next) { e.preventDefault(); pick(next.id); }
+  };
+}
+
 // ---------- Report editor ----------
 const unitLabel = (u) => ({ mw: state.settings.mw_unit, depth: state.settings.depth_unit, vol: state.settings.volume_unit }[u] || u);
 const VOLUME_ROWS = [
@@ -348,7 +383,7 @@ async function viewReport({ id, wellId, tab }) {
     </div>
 
     <div class="panel" id="hdr">
-      <h2>Report header</h2>
+      <div class="toolbar" style="margin-bottom:8px"><h2 style="margin:0">Report header</h2><span class="spacer"></span><div id="hdrDay"></div></div>
       <div class="grid">
         ${field('Report no.', 'report_no', report.report_no, { type: 'number', step: '1' })}
         ${field('Date', 'report_date', report.report_date, { type: 'date' })}
@@ -484,8 +519,11 @@ async function viewReport({ id, wellId, tab }) {
     if (state.view === 'report' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save().catch(() => {}); }
   };
   $('#back').onclick = () => go('reports');
-  $('#prev').onclick = () => go('report', { id: report.prev_id });
-  $('#next').onclick = () => go('report', { id: report.next_id });
+  // Previous / next day keep the open section (for example 10.0 Mud properties).
+  const toDay = (rid) => go('report', { id: rid, tab: sec ? sec.tab() : tab });
+  $('#prev').onclick = () => toDay(report.prev_id);
+  $('#next').onclick = () => toDay(report.next_id);
+  dayNav($('#hdrDay'), report.well_id, report.id || null, toDay);
   if (report.id) {
     $('#del').onclick = async () => {
       if (!confirm(`Delete report #${report.report_no} (${report.report_date})? This cannot be undone.`)) return;

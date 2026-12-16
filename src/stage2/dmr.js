@@ -160,7 +160,7 @@ const methods = {
     let f2 = null;
     try { f2 = mud && mud.fluid2_json ? JSON.parse(mud.fluid2_json) : null; } catch (e) { f2 = null; }
     return {
-      report: { id: report.id, report_no: report.report_no, report_date: report.report_date, well_name: well ? well.name : null },
+      report: { id: report.id, well_id: report.well_id, report_no: report.report_no, report_date: report.report_date, well_name: well ? well.name : null },
       fluid_type: fluidType, format: formatFor(fluidType), saved: !!saved, carried: !saved && !!prev,
       // The second fluid of 10.0 (Build 82: printed on the DMR).
       fluid2: f2 && (f2.checks || []).length ? { fluid_type: f2.fluid_type, checks: f2.checks.length, format: formatFor(f2.fluid_type) } : null,
