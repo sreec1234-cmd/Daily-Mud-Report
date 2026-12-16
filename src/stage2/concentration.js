@@ -82,7 +82,10 @@ const methods = {
     const days = reports.map((r) => {
       const f = this._get('SELECT * FROM report_fluid WHERE report_id = ?', [r.id]);
       let tx = this._all('SELECT * FROM report_fluid_tx WHERE report_id = ? ORDER BY seq', [r.id]);
-      let lines = this._all("SELECT seq, sub_type, product_id, qty, pit_id, section_id FROM report_inventory_tx WHERE report_id = ? AND tx_type = 'consumption' ORDER BY seq", [r.id]);
+      let lines = this._all("SELECT seq, sub_type, product_id, qty, pit_id, section_id, system, mix_id FROM report_inventory_tx WHERE report_id = ? AND tx_type = 'consumption' ORDER BY seq", [r.id]);
+      // Build 88: the mud type of each mix (13.0), so a mix of the new mud on the day of a conversion goes in after it.
+      let liveConv;
+      let mixTypes = new Map(this._savedMixes(r.id).map((m) => [m.id, m.mud_type || null]));
       let include = f ? f.include_treatment !== 0 : true;
       let fillLoc = f ? f.fill_loc : null; let fill = f ? num(f.hole_fill_m3) : null; let hole = f ? num(f.hole_m3) : null;
       let fillParts = f ? require('./reportfluids').fillPartsOf(f) : [];
@@ -92,10 +95,12 @@ const methods = {
         const liveTx = Array.isArray(live.inventoryTx) && liveData && Array.isArray(liveData.mixes) ? require('./mixing').bindMixLines(live.inventoryTx, liveData.mixes) : live.inventoryTx;
         if (Array.isArray(liveTx)) {
           lines = expandInvTx(liveTx).map((t, i) => ({ ...t, seq: i + 1 })).filter((t) => t.tx_type === 'consumption' && num(t.product_id) && num(t.qty) > 0)
-            .map((t) => ({ seq: t.seq, sub_type: t.sub_type, product_id: num(t.product_id), qty: num(t.qty), pit_id: num(t.pit_id), section_id: num(t.section_id) }));
+            .map((t) => ({ seq: t.seq, sub_type: t.sub_type, product_id: num(t.product_id), qty: num(t.qty), pit_id: num(t.pit_id), section_id: num(t.section_id), system: t.system || null, mix_id: t.mix_id || null }));
+          if (liveData && Array.isArray(liveData.mixes)) mixTypes = new Map(liveData.mixes.map((m) => [m.id, m.mud_type || null]));
         }
         if (live.fluidData) {
           const data = liveData;
+          liveConv = data.conv || null;
           liveEval = this._fluidEval(r, data, { invTx: Array.isArray(liveTx) ? liveTx : null, geometry: live.geometry || null });
           tx = [...data.tx.filter((t) => !(typeof t.from_loc === 'string' && t.from_loc.startsWith('sys:'))), ...(liveEval.sys_tx || []), ...(liveEval.eq_tx || [])].map((t, i) => ({ ...t, seq: i + 1 }));
           include = data.include_treatment;
@@ -105,6 +110,9 @@ const methods = {
         }
       }
       tx = tx.map((t) => ({ ...t, conc: t.tx_type === 'receipt' ? cleanConc(t.conc !== undefined && t.conc !== null ? t.conc : t.conc_json) : null }));
+      // The new mud of a mud conversion that day (14.0): a mix of that mud type is treated after the conversion.
+      const convTo = (() => { if (!tx.some((t) => String(t.grp || '').startsWith('conv:'))) return null; try { return liveConv !== undefined ? (liveConv || {}).to || null : (JSON.parse((f && f.conv_json) || 'null') || {}).to || null; } catch (e) { return null; } })();
+      lines = lines.map((l) => ({ ...l, after_conv: !!(convTo && l.mix_id && mixTypes.get(l.mix_id) === convTo) }));
       return { id: r.id, report_no: r.report_no, report_date: r.report_date, section_id: r.section_id, roles: rolesOf.get(r.id) || {}, tx, lines, include_treatment: include, fill_loc: fillLoc, fill_parts: fillParts, hole_fill_m3: fill, hole_m3: hole,
         mud_kgm3: this._concMudWeight(r.id) };
     });

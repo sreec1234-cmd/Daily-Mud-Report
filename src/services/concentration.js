@@ -130,23 +130,36 @@
         V.set(k, target);
       };
       const holeStart = (() => { const h = [...locs.values()].find((l) => l.system === 'hole'); return h ? V.get(h.key) : 0; })();
-      // 1. Products from 13.0, into their pit.
-      for (const l of d.lines || []) {
+      // 1. Products from 13.0, into their pit. Build 88: a line with no pit but a system (a mix of the Active or the
+      // Reserve system with no tank chosen) goes into the tanks of that system, by what each holds (its mass only: 14.0
+      // books no volume for it); a mix of the new mud on the day of a conversion goes in after the conversion.
+      const addLine = (l) => {
         const p = ctx.products.get(Number(l.product_id));
-        if (!p) continue;
+        if (!p) return;
         const k = l.pit_id ? String(l.pit_id) : null;
         const mass = p.mass(l.qty); const vol = p.volume(l.qty);
+        const sys = !(k && locs.has(k)) && ['active', 'reserve'].includes(l.system) ? l.system : null;
         madd(flows.added_qty, p.id, Number(l.qty) || 0);
         sources.push({ source: '13.0', report_id: d.id, report_no: d.report_no, line: l.seq, kind: `Consumption${l.sub_type ? ` (${l.sub_type})` : ''}`, product_id: p.id, qty: Number(l.qty) || 0,
-          location: k && locs.has(k) ? locs.get(k).name : null, mass_kg: mass, volume_m3: vol });
-        if (mass === null) { warnings.push(`${p.name}: ${p.reason || 'no mass for the quantity'} (13.0 line ${l.seq}); not counted in the concentration.`); continue; }
-        if (!k || !locs.has(k)) { madd(flows.unplaced, p.id, mass); warnings.push(`${p.name}: 13.0 line ${l.seq} has no pit; its ${mass.toFixed(1)} kg are not counted in the concentration.`); continue; }
+          location: k && locs.has(k) ? locs.get(k).name : sys ? `${sys === 'active' ? 'Active' : 'Reserve'} system` : null, mass_kg: mass, volume_m3: vol });
+        if (mass === null) { warnings.push(`${p.name}: ${p.reason || 'no mass for the quantity'} (13.0 line ${l.seq}); not counted in the concentration.`); return; }
+        if (sys) {
+          const tanks = [...locs.values()].filter((x) => x.system !== 'hole' && (x.system === 'reserve' ? 'reserve' : 'active') === sys);
+          const w = tanks.map((x) => Math.max(0, V.get(x.key) || 0)); const W = w.reduce((a, b) => a + b, 0);
+          if (!tanks.length || !(W > 1e-12)) { madd(flows.unplaced, p.id, mass); warnings.push(`${p.name}: 13.0 line ${l.seq} goes into the ${sys === 'active' ? 'Active' : 'Reserve'} system, which holds no mud; its ${mass.toFixed(1)} kg are not counted in the concentration.`); return; }
+          tanks.forEach((x, i) => { if (w[i] > 0) addM(x.key, p.id, mass * w[i] / W); });
+          madd(flows.added[sys], p.id, mass); madd(cum.added, p.id, mass); madd(secOf(secKey(l.section_id)).added, p.id, mass);
+          return;
+        }
+        if (!k || !locs.has(k)) { madd(flows.unplaced, p.id, mass); warnings.push(`${p.name}: 13.0 line ${l.seq} has no pit; its ${mass.toFixed(1)} kg are not counted in the concentration.`); return; }
         addM(k, p.id, mass);
         if (d.include_treatment !== false && vol !== null) { V.set(k, V.get(k) + vol); cum.built_m3 += vol; secOf(secKey(l.section_id)).built_m3 += vol; }
         madd(flows.added[sysOf(k)], p.id, mass);
         madd(cum.added, p.id, mass);
         madd(secOf(secKey(l.section_id)).added, p.id, mass);
-      }
+      };
+      const convLater = (d.tx || []).some((t) => String(t.grp || '').startsWith('conv:'));
+      for (const l of d.lines || []) if (!(convLater && l.after_conv)) addLine(l);
       // 2. Fluid lines from 14.0. Fluid cannot leave a tank before it is in it: what comes in first (receipts, the water
       // and base fluid of the mixes), then the transfers (a transfer out of a tank that does not hold it yet waits for the
       // transfers into that tank), then the losses and what is sent out, then the adjustments (corrections to the
@@ -214,6 +227,7 @@
       if (!hasConv) of(6).forEach(one);
       if (Math.abs(fillTot) > 1e-12) parts.forEach((p, i) => fillPart(p.key, pre[i]));
       of(4).forEach(one); of(5).forEach(one);
+      if (convLater) for (const l of d.lines || []) if (l.after_conv) addLine(l);
       if (Math.abs(fillTot) > 1e-12) parts.forEach((p, i) => fillPart(p.key, (Number(p.volume_m3) || 0) - pre[i]));
       if (hasConv) of(6).forEach(one);
       if (holeCalc) {
