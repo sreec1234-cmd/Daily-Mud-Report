@@ -653,3 +653,8 @@ tr.go-hl > td { background: #fff3c4 !important; }
 .pdtext { white-space: pre-wrap; font: 11.5px/1.45 ui-monospace, Consolas, monospace; background: var(--head); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; max-height: 360px; overflow: auto; margin: 6px 0; }
 .pdpart td.wrap { min-width: 110px; max-width: 380px; }
 .pdpart table.data td { vertical-align: top; }
+
+/* Build 89: previous / next day switcher (Report header, GENERATE DMR) */
+.day-nav { display: inline-flex; align-items: center; gap: 6px; }
+.day-nav select { width: auto; min-width: 210px; max-width: 280px; }
+@media print { .day-nav { display: none !important; } }
