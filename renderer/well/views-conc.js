@@ -73,23 +73,30 @@ function concTab(body, d, ctx) {
 }
 
 // ---------- RECAP: product concentration ----------
-// Trend of one product over the reports of the well, the hole sections, and the wells of the rig.
-const CONC_RC = { view: 'trend', product: null };
+// Trend of one product over the reports of the well, the hole sections, and the wells of the rig; or (Build 90) every
+// product of the well at once with "Show all products".
+const CONC_ALL = 'all';
+const CONC_RC = { view: 'trend', product: CONC_ALL };
 async function concRecap(body, wellId, opts) {
   const h = await call('concentrationHistory', wellId);
   const prods = h.products;
   if (!prods.length) { body.innerHTML = '<div class="empty">No product added to the mud on this well yet.</div>'; return null; }
-  if (!prods.some((p) => p.product_id === CONC_RC.product)) CONC_RC.product = prods[0].product_id;
+  if (CONC_RC.product !== CONC_ALL && !prods.some((p) => p.product_id === CONC_RC.product)) CONC_RC.product = CONC_ALL;
+  const all = CONC_RC.product === CONC_ALL;
   opts.innerHTML = `<div class="field"><label>View</label><select id="ccView"><option value="trend">Trend by report (well)</option><option value="sections">By hole section</option><option value="rig">Wells of the rig</option></select></div>
-    <div class="field"><label>Product</label><select id="ccProd">${prods.map((p) => `<option value="${p.product_id}" ${p.product_id === CONC_RC.product ? 'selected' : ''}>${esc(p.name)} (${esc(concUnitLabel(p.conc_unit))})</option>`).join('')}</select></div>`;
+    <div class="field"><label>Product</label><select id="ccProd"><option value="${CONC_ALL}" ${all ? 'selected' : ''}>Show all products</option>${prods.map((p) => `<option value="${p.product_id}" ${p.product_id === CONC_RC.product ? 'selected' : ''}>${esc(p.name)} (${esc(concUnitLabel(p.conc_unit))})</option>`).join('')}</select></div>`;
   $('#ccView').value = CONC_RC.view;
   const redo = () => concRecap(body, wellId, opts).then((s) => { if (opts.onSpec) opts.onSpec(s); });
   $('#ccView').onchange = (e) => { CONC_RC.view = e.target.value; redo(); };
-  $('#ccProd').onchange = (e) => { CONC_RC.product = Number(e.target.value); redo(); };
+  $('#ccProd').onchange = (e) => { CONC_RC.product = e.target.value === CONC_ALL ? CONC_ALL : Number(e.target.value); redo(); };
+  // Concentration of product p in its unit (3 decimals), and a mass in kg (1 decimal).
+  const valOf = (p, c, mud) => { if (c === null || c === undefined) return null; const v = Concentration.convert(c, p.conc_unit, { density_kgm3: p.density_kgm3, mud_kgm3: mud }); return v === null ? null : Math.round(v * 1000) / 1000; };
+  const kg = (v) => (v === null || v === undefined ? null : Math.round(v * 10) / 10);
+  const fname = (s) => String(s).replace(/[^\w-]+/g, '_');
+  if (all) return concRecapAll(body, wellId, h, prods, valOf, kg);
   const p = prods.find((x) => x.product_id === CONC_RC.product);
   const u = concUnitLabel(p.conc_unit);
-  const val = (c, mud) => { if (c === null || c === undefined) return null; const v = Concentration.convert(c, p.conc_unit, { density_kgm3: p.density_kgm3, mud_kgm3: mud }); return v === null ? null : Math.round(v * 1000) / 1000; };
-  const kg = (v) => (v === null || v === undefined ? null : Math.round(v * 10) / 10);
+  const val = (c, mud) => valOf(p, c, mud);
   if (CONC_RC.view === 'trend') {
     const rows = h.rows.map((r) => { const x = r.products[p.product_id] || {}; return [r.report_date, `#${r.report_no}`, r.section || '', concVol(r.active_m3 || 0), x.qty ?? null, kg(x.added_kg), val(x.daily_added_kgm3, r.mud_kgm3), val(x.retained_kgm3, r.mud_kgm3), val(x.reserve_kgm3, r.mud_kgm3), val(x.cum_added_kgm3, r.mud_kgm3), kg(x.cum_added_kg)]; });
     const cols = ['Date', 'Report', 'Hole section', `Active volume (${ul('volume')})`, `Added (${p.unit || 'qty'})`, 'Added (kg)', `Daily added (${u})`, `Retained (${u})`, `Reserve (${u})`, `Cumulative added (${u})`, 'Cumulative added (kg)'];
@@ -97,22 +104,72 @@ async function concRecap(body, wellId, opts) {
     body.innerHTML = `<h2 class="recap-title">Product concentration · ${esc(p.name)}</h2>${concChart(h.rows.map((r) => `#${r.report_no}`), series, u)}
       ${concTable('ccTrend', cols, rows, [false, false, false, true, true, true, true, true, true, true, true])}
       <p class="hint">Retained: mass in the active system ÷ its volume at the end of each report. Cumulative added: all mass added ÷ all mud built to date.</p>`;
-    return { file: `recap-concentration-${p.name.replace(/[^\w-]+/g, '_')}`, sheet: 'Concentration', title: `PRODUCT CONCENTRATION · ${p.name.toUpperCase()}`, header: [['Product', p.name], ['Unit', u], ['Method', p.method]], tables: [{ columns: cols, rows }] };
+    return { file: `recap-concentration-${fname(p.name)}`, sheet: 'Concentration', title: `PRODUCT CONCENTRATION · ${p.name.toUpperCase()}`, header: [['Product', p.name], ['Unit', u], ['Method', p.method]], tables: [{ columns: cols, rows }] };
   }
   if (CONC_RC.view === 'sections') {
     const cols = ['Hole section', 'Reports', `Volume at start (${ul('volume')})`, `Mud built (${ul('volume')})`, 'Added (kg)', `Interval concentration (${u})`, `Retained at end (${u})`];
     const rows = h.sections.map((s) => { const add = (s.added_kg || {})[p.product_id] || 0; const tot = s.start_m3 + s.built_m3; return [s.section, s.reports, concVol(s.start_m3), concVol(s.built_m3), kg(add), val(tot > 0 ? add / tot : null, null), val(s.retained[p.product_id], null)]; });
     body.innerHTML = `<h2 class="recap-title">Product concentration by hole section · ${esc(p.name)}</h2>${concTable('ccSec', cols, rows, [false, true, true, true, true, true, true])}
       <p class="hint">Interval concentration = mass added in the section ÷ (volume on location at its start + mud built in it). Lines count for the interval / section chosen on them, else the report's section.</p>`;
-    return { file: `recap-concentration-sections-${p.name.replace(/[^\w-]+/g, '_')}`, sheet: 'By section', title: `PRODUCT CONCENTRATION BY HOLE SECTION · ${p.name.toUpperCase()}`, header: [['Product', p.name], ['Unit', u]], tables: [{ columns: cols, rows }] };
+    return { file: `recap-concentration-sections-${fname(p.name)}`, sheet: 'By section', title: `PRODUCT CONCENTRATION BY HOLE SECTION · ${p.name.toUpperCase()}`, header: [['Product', p.name], ['Unit', u]], tables: [{ columns: cols, rows }] };
   }
+  return concRig(body, wellId, p, kg);
+}
+
+// Wells of the rig: every product (Show all products), or only the product chosen.
+async function concRig(body, wellId, p, kg) {
   const rig = await call('concentrationRig', wellId);
   const cols = ['Well', 'Product', 'Reports', 'Last report', 'Added to date (kg)', 'Cumulative added', 'Retained', 'Unit'];
-  const rows = rig.rows.map((x) => { const q = { conc_unit: x.conc_unit, density_kgm3: x.density_kgm3 }; const cv2 = (c) => { const v = c === null ? null : Concentration.convert(c, q.conc_unit, { density_kgm3: q.density_kgm3, mud_kgm3: x.mud_kgm3 }); return v === null ? null : Math.round(v * 1000) / 1000; };
+  const list = p ? rig.rows.filter((x) => x.product_id === p.product_id) : rig.rows;
+  const rows = list.map((x) => { const cv2 = (c) => { const v = c === null ? null : Concentration.convert(c, x.conc_unit, { density_kgm3: x.density_kgm3, mud_kgm3: x.mud_kgm3 }); return v === null ? null : Math.round(v * 1000) / 1000; };
     return [x.well, x.product, x.reports, `#${x.last_report_no} · ${x.last_date}`, kg(x.cum_added_kg), cv2(x.cum_added_kgm3), cv2(x.retained_kgm3), concUnitLabel(x.conc_unit)]; });
-  body.innerHTML = `<h2 class="recap-title">Product concentration · wells of ${esc(rig.rig || 'this well (no rig)')}</h2>${concTable('ccRig', cols, rows, [false, false, true, false, true, true, true, false])}
+  const what = p ? ` · ${p.name}` : ' · all products';
+  body.innerHTML = `<h2 class="recap-title">Product concentration · wells of ${esc(rig.rig || 'this well (no rig)')}${esc(what)}</h2>${concTable('ccRig', cols, rows, [false, false, true, false, true, true, true, false])}
     <p class="hint">${rig.wells} well${rig.wells === 1 ? '' : 's'} on the rig. Each well with its own calculation method and unit per product.</p>`;
-  return { file: 'recap-concentration-rig', sheet: 'Rig', title: `PRODUCT CONCENTRATION · ${(rig.rig || '').toUpperCase()}`, header: [['Rig', rig.rig || '']], tables: [{ columns: cols, rows }] };
+  return { file: `recap-concentration-rig${p ? `-${String(p.name).replace(/[^\w-]+/g, '_')}` : ''}`, sheet: 'Rig', title: `PRODUCT CONCENTRATION · ${(rig.rig || '').toUpperCase()}${what.toUpperCase()}`, header: [['Rig', rig.rig || ''], ['Product', p ? p.name : 'All products']], tables: [{ columns: cols, rows }] };
+}
+
+// Show all products: the concentration of every product of the well, each in its own unit.
+//   Trend: a summary at the last report (one line per product), and the retained concentration of each product at
+//   every report. By hole section: one line per section and product. Wells of the rig: every product of every well.
+async function concRecapAll(body, wellId, h, prods, valOf, kg) {
+  const last = h.rows[h.rows.length - 1] || null;
+  const uOf = (p) => concUnitLabel(p.conc_unit);
+  const methodOf = (p) => ((Concentration.METHODS || {})[p.method] || {}).label || p.method || '';
+  if (CONC_RC.view === 'trend') {
+    const sCols = ['Product', 'Unit', 'Method', 'Added to date (qty)', 'Added to date (kg)', 'Daily added', 'Retained', 'Reserve', 'Cumulative added'];
+    const sRows = prods.map((p) => {
+      const x = (last && last.products[p.product_id]) || {}; const mud = last ? last.mud_kgm3 : null;
+      const qty = h.rows.reduce((a, r) => a + (Number((r.products[p.product_id] || {}).qty) || 0), 0);
+      return [p.name, uOf(p), methodOf(p), qty ? `${+qty.toFixed(3)} ${p.unit || ''}`.trim() : '', kg(x.cum_added_kg), valOf(p, x.daily_added_kgm3, mud), valOf(p, x.retained_kgm3, mud), valOf(p, x.reserve_kgm3, mud), valOf(p, x.cum_added_kgm3, mud)];
+    });
+    const tCols = ['Date', 'Report', 'Hole section', `Active volume (${ul('volume')})`, ...prods.map((p) => `${p.name} (${uOf(p)})`)];
+    const tRows = h.rows.map((r) => [r.report_date, `#${r.report_no}`, r.section || '', concVol(r.active_m3 || 0), ...prods.map((p) => valOf(p, (r.products[p.product_id] || {}).retained_kgm3, r.mud_kgm3))]);
+    body.innerHTML = `<h2 class="recap-title">Product concentration · all products (${prods.length})</h2>
+      <h3>At the last report${last ? ` · #${esc(last.report_no)} · ${esc(last.report_date)}` : ''}</h3>
+      ${concTable('ccAll', sCols, sRows, [false, false, false, true, true, true, true, true, true])}
+      <h3>Retained concentration by report</h3>
+      ${concTable('ccAllTrend', tCols, tRows, [false, false, false, true, ...prods.map(() => true)])}
+      <p class="hint">Each product in the unit and calculation method chosen for it in 15.0 Product concentration. Retained: mass in the active system ÷ its volume at the end of the report. Cumulative added: all mass added ÷ all mud built to date. Choose a product above for its trend chart and daily figures.</p>`;
+    return { file: 'recap-concentration-all-products', sheet: 'Concentration', title: 'PRODUCT CONCENTRATION · ALL PRODUCTS', header: [['Products', String(prods.length)], ['Last report', last ? `#${last.report_no} · ${last.report_date}` : '']],
+      tables: [{ title: 'At the last report', columns: sCols, rows: sRows }, { title: 'Retained concentration by report', columns: tCols, rows: tRows }] };
+  }
+  if (CONC_RC.view === 'sections') {
+    const cols = ['Hole section', 'Product', 'Unit', 'Reports', 'Added (kg)', 'Interval concentration', 'Retained at end'];
+    const rows = [];
+    for (const s of h.sections) {
+      const tot = s.start_m3 + s.built_m3;
+      for (const p of prods) {
+        const add = (s.added_kg || {})[p.product_id] || 0; const ret = s.retained[p.product_id];
+        if (!add && (ret === null || ret === undefined || Math.abs(ret) < 5e-7)) continue;
+        rows.push([s.section, p.name, uOf(p), s.reports, kg(add), valOf(p, tot > 0 ? add / tot : null, null), valOf(p, ret, null)]);
+      }
+    }
+    body.innerHTML = `<h2 class="recap-title">Product concentration by hole section · all products</h2>${concTable('ccSecAll', cols, rows, [false, false, false, true, true, true, true])}
+      <p class="hint">Interval concentration = mass added in the section ÷ (volume on location at its start + mud built in it), in the unit of each product. A product with nothing added and nothing retained in a section is not listed for it.</p>`;
+    return { file: 'recap-concentration-sections-all-products', sheet: 'By section', title: 'PRODUCT CONCENTRATION BY HOLE SECTION · ALL PRODUCTS', header: [['Products', String(prods.length)]], tables: [{ columns: cols, rows }] };
+  }
+  return concRig(body, wellId, null, kg);
 }
 function concTable(id, cols, rows, num) {
   const f = (v) => (typeof v === 'number' ? v.toLocaleString('en-US', { maximumFractionDigits: 3 }) : v ?? '');

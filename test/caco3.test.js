@@ -55,13 +55,17 @@ test('10.0 saves the option and the CaCO3 of each check, carries the option to t
   const back = db.getReportMud(r1);
   assert.equal(back.caco3_on, true); near(back.caco3_sg, 2.7); near(back.checks[0].caco3, 30 * M.PPB, 1e-9);
   assert.equal(back.check.calc[0].lgs_corr_vol.toFixed(2), '7.83');
-  // The DMR (WBM layout) prints it on row 81 of the mud checks; not printed when the option is off.
+  // Build 90: the DMR (WBM layout) prints the corrected LGS on the LGS rows (76 %vol, 77 lb/bbl) and the LGS before the
+  // correction on row 81; nothing on row 81 when the option is off.
   const d = db._dmrData(r1);
   assert.equal(d.format, 'WBM');
-  assert.equal(d.cells.DMR.A81, 'LGS corr. for CaCO3'); assert.equal(String(d.cells.DMR.P81), '7.8');
+  assert.equal(String(d.cells.DMR.P76), '7.8');
+  assert.equal(String(d.cells.DMR.P77), (10 * 2.6 * back.check.calc[0].lgs_corr_vol / M.PPB).toFixed(2));
+  assert.equal(d.cells.DMR.A81, 'LGS before CaCO3 corr.'); assert.equal(String(d.cells.DMR.P81), '11.0');
   const r2 = db.saveReport({ well_id: wellId, report_no: 2, report_date: '2027-01-06', mud_type: 'WBM' });
   const next = db.getReportMud(r2);
   assert.equal(next.caco3_on, true, 'the option is carried to the next report'); assert.equal(next.checks.length, 0);
   db.saveReportMud(r1, { ...back, caco3_on: false });
-  assert.equal(db._dmrData(r1).cells.DMR.A81, undefined);
+  const off = db._dmrData(r1).cells.DMR;
+  assert.equal(off.A81, undefined); assert.equal(String(off.P76), '11.0', 'not corrected: the LGS as the solids analysis gives it');
 });

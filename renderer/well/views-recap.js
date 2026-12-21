@@ -3,7 +3,7 @@
 // RECAP (a tab of the daily report, after the Casing Master): summaries of the well's daily reports.
 //   Interval / section cumulative usage: products consumed per hole section, and the fluid received, lost and sent out.
 //   Monthly product usage: products consumed per day of the month.
-//   Monthly fluid transactions: whole mud delivered and backloaded, line by line.
+//   Monthly fluid transactions: whole mud received, line by line, with the monthly and cumulative received volumes.
 // The figures come from src/stage2/recap.js; this screen converts them to the user's units and exports them to Excel.
 
 const RECAP_KINDS = [['eow', 'End of Well recap'], ['interval', 'Interval / section cumulative usage'], ['products', 'Monthly product usage'], ['fluids', 'Monthly fluid transactions'], ['conc', 'Product concentration']];
@@ -238,40 +238,49 @@ function productRecap(body, d) {
 }
 
 // ---------- Monthly fluid transactions ----------
+// Build 90: only the whole mud received. Lines of the period with the cumulative received (in the period and for the
+// well), and the monthly summary with the cumulative to the end of each month.
 function fluidRecap(body, d) {
-  const cur = d.currency; const dec = rcDec(cur);
+  const cur = d.currency; const dec = rcDec(cur); const vd = rcVolDec();
   body.dataset.from = d.from; body.dataset.to = d.to;
   const h = d.header;
   const vu = ul('volume'); const mwu = ul('mud_weight');
   const head = [['Well', h.well_name], ['Rig', h.rig_name], ['Field', h.field], ['Contractor', h.contractor], ['Contract number', h.contract_ref || ''], ['Operator', h.operator],
     ['Period from', rcDate(d.from)], ['Period to', rcDate(d.to)]];
   const mw = (v) => (v === null || v === undefined ? null : rcRound(Units.fromCanonical(v, 'mud_weight', uu('mud_weight')), 2));
-  const cols = (note) => ['Date', 'Report', 'Fluid type', note === 'Backload note' ? 'To' : 'Source', `Mud weight (${mwu})`, `Unit rate (${cur}/${vu})`, `Volume (${vu})`, `Cost (${cur})`, note];
-  const row = (x) => [rcDate(x.date), `#${x.report_no}`, x.fluid || '(no fluid)', x.sub_type || '', mw(x.mw_kgm3), rcRound(rcRate(x.rate_m3), dec), rcRound(rcVol(x.volume_m3), rcVolDec()), rcRound(x.cost, dec), x.reference || ''];
-  const num = [false, false, false, false, true, true, true, true, false];
-  const show = (r) => r.map((v, j) => (typeof v === 'number' ? (j === 5 || j === 7 ? rcMoney(v, cur) : j === 4 ? v.toFixed(2) : j === 6 ? fixedNum(v, rcVolDec()) : (+v.toFixed(2)).toLocaleString('en-US')) : v));
-  const dRows = d.delivered.map(row); const bRows = d.backload.map(row);
+  const cols = ['Date', 'Report', 'Fluid type', 'Source', `Mud weight (${mwu})`, `Unit rate (${cur}/${vu})`, `Volume received (${vu})`, `Cumulative in period (${vu})`, `Cumulative, well (${vu})`, `Cost (${cur})`, `Cumulative cost, well (${cur})`, 'Delivery note'];
+  const row = (x) => [rcDate(x.date), `#${x.report_no}`, x.fluid || '(no fluid)', x.sub_type || '', mw(x.mw_kgm3), rcRound(rcRate(x.rate_m3), dec), rcRound(rcVol(x.volume_m3), vd),
+    rcRound(rcVol(x.cum_period_m3), vd), rcRound(rcVol(x.cum_well_m3), vd), rcRound(x.cost, dec), rcRound(x.cum_well_cost, dec), x.reference || ''];
+  const num = [false, false, false, false, true, true, true, true, true, true, true, false];
+  const money = new Set([5, 9, 10]); const vols = new Set([6, 7, 8]);
+  const show = (r) => r.map((v, j) => (typeof v === 'number' ? (money.has(j) ? rcMoney(v, cur) : j === 4 ? v.toFixed(2) : vols.has(j) ? fixedNum(v, vd) : (+v.toFixed(2)).toLocaleString('en-US')) : v));
   const T = d.totals;
-  const dFoot = ['Total delivered', '', '', '', '', '', rcRound(rcVol(T.delivered_m3), rcVolDec()), rcRound(T.delivered_cost, dec), ''];
-  const bFoot = ['Total backload', '', '', '', '', '', rcRound(rcVol(T.backload_m3), rcVolDec()), rcRound(T.backload_cost, dec), ''];
-  body.innerHTML = `<h2 class="recap-title">Monthly oil based mud tracking sheet · ${esc(rcMonthName(d.from, d.to))}</h2>${rcHeader(head)}
-    <div class="pump-kpis recap-kpis"><div class="kpi"><div class="k">Delivered</div><div class="v">${esc(dv(T.delivered_m3, 'volume', 1) || '0')} ${esc(vu)}</div><div class="s">${esc(rcMoney(T.delivered_cost, cur))} ${esc(cur)}</div></div>
-      <div class="kpi"><div class="k">Backload</div><div class="v">${esc(dv(T.backload_m3, 'volume', 1) || '0')} ${esc(vu)}</div><div class="s">${esc(rcMoney(T.backload_cost, cur))} ${esc(cur)}</div></div>
-      <div class="kpi"><div class="k">Net delivered</div><div class="v">${esc(dv(T.net_m3, 'volume', 1) || '0')} ${esc(vu)}</div><div class="s">delivered − backload</div></div>
-      ${T.base_fluid_m3 || T.water_m3 ? `<div class="kpi"><div class="k">Base fluid / water received</div><div class="v">${esc(dv(T.base_fluid_m3, 'volume', 1) || '0')} / ${esc(dv(T.water_m3, 'volume', 1) || '0')} ${esc(vu)}</div></div>` : ''}</div>
-    <h3>Delivered (${esc(vu)})</h3>
-    ${rcTable({ id: 'rcDel', columns: cols('Delivery note'), num, rows: dRows.map(show), foot: show(dFoot) })}
-    <h3>Backload (${esc(vu)})</h3>
-    ${rcTable({ id: 'rcBack', columns: cols('Backload note'), num, rows: bRows.map(show), foot: show(bFoot) })}
+  const rows = d.received.map(row);
+  const foot = ['Total received in the period', '', '', '', '', '', rcRound(rcVol(T.received_m3), vd), '', rcRound(rcVol(T.cum_m3), vd), rcRound(T.received_cost, dec), rcRound(T.cum_cost, dec), ''];
+  const monthLabel = (m) => rcMonthName(`${m}-01`, `${m}-01`);
+  const mCols = ['Month', 'Receipts', `Received in the month (${vu})`, `Cumulative received (${vu})`, `Cost in the month (${cur})`, `Cumulative cost (${cur})`];
+  const mRows = d.monthly.map((m) => [monthLabel(m.month), m.lines, rcRound(rcVol(m.volume_m3), vd), rcRound(rcVol(m.cum_m3), vd), rcRound(m.cost, dec), rcRound(m.cum_cost, dec)]);
+  const mShow = (r) => r.map((v, j) => (typeof v === 'number' ? (j >= 4 ? rcMoney(v, cur) : j >= 2 ? fixedNum(v, vd) : String(v)) : v));
+  const kv = (m3) => `${esc(dv(m3, 'volume', 1) || '0')} ${esc(vu)}`;
+  body.innerHTML = `<h2 class="recap-title">Monthly whole mud received · ${esc(rcMonthName(d.from, d.to))}</h2>${rcHeader(head)}
+    <div class="pump-kpis recap-kpis"><div class="kpi"><div class="k">Received in the period</div><div class="v">${kv(T.received_m3)}</div><div class="s">${esc(rcMoney(T.received_cost, cur))} ${esc(cur)} · ${T.lines} receipt${T.lines === 1 ? '' : 's'}</div></div>
+      <div class="kpi"><div class="k">Received before the period</div><div class="v">${kv(T.before_m3)}</div><div class="s">${esc(rcMoney(T.before_cost, cur))} ${esc(cur)}</div></div>
+      <div class="kpi"><div class="k">Cumulative received, well</div><div class="v">${kv(T.cum_m3)}</div><div class="s">${esc(rcMoney(T.cum_cost, cur))} ${esc(cur)} to ${esc(rcDate(d.to))}</div></div></div>
+    <h3>Whole mud received (${esc(vu)})</h3>
+    ${rcTable({ id: 'rcDel', columns: cols, num, rows: rows.map(show), foot: show(foot) })}
+    ${T.unpriced ? `<p class="hint">${T.unpriced} receipt${T.unpriced === 1 ? ' has' : 's have'} no price and ${T.unpriced === 1 ? 'is' : 'are'} not in the cost.</p>` : ''}
+    <h3>Monthly summary</h3>
+    ${rcTable({ id: 'rcMonSum', columns: mCols, num: [false, true, true, true, true, true], rows: mRows.map(mShow) })}
     <ul class="hint" style="line-height:1.6">
-      <li>Delivered: whole mud received in 14.0 Fluid inventory (receipts with a fluid of the fluid master). Backload: transfers out (backload to mud plant, to another rig / well, disposal).</li>
-      <li>Mud weight from the fluid master; unit rate = the unit price of the line ÷ its price unit; cost = volume × unit rate. The backload value is shown here; the daily cost is not credited with it.</li>
-      <li>Delivery and backload notes are the reference (ticket) typed on the line.</li>
+      <li>Only whole mud received in 14.0 Fluid inventory is listed: receipts from the mud plant or another rig / well, and receipts of a fluid of the fluid master. Base fluid, water, losses, internal transfers and backload are not part of this report.</li>
+      <li>Cumulative in period: received from the first day of the period up to the line. Cumulative, well: received since the first report of the well up to the line.</li>
+      <li>Monthly summary: every month of the well with whole mud received, up to the end of the period, with the cumulative to the end of the month.</li>
+      <li>Mud weight from the fluid master; unit rate = the unit price of the line ÷ its price unit; cost = volume × unit rate. The delivery note is the reference (ticket) typed on the line.</li>
     </ul>`;
-  const money = xlFmt(dec);
-  const fmt = ['@', '@', '@', '@', '0.00', money, xlFmt(rcVolDec()), money, '@'];
+  const mny = xlFmt(dec); const vf = xlFmt(vd);
+  const fmt = ['@', '@', '@', '@', '0.00', mny, vf, vf, vf, mny, mny, '@'];
   return {
-    file: `recap-fluids-${d.from}`, sheet: 'Monthly OBM tracking', title: `MONTHLY OIL BASED MUD TRACKING SHEET · ${rcMonthName(d.from, d.to).toUpperCase()}`, header: head.map(([k, v]) => [k, v ?? '']),
-    tables: [{ title: `OBM DELIVERED (${vu.toUpperCase()})`, columns: cols('Delivery note'), rows: dRows, foot: dFoot, fmt }, { title: `OBM BACKLOAD (${vu.toUpperCase()})`, columns: cols('Backload note'), rows: bRows, foot: bFoot, fmt }],
+    file: `recap-whole-mud-received-${d.from}`, sheet: 'Whole mud received', title: `MONTHLY WHOLE MUD RECEIVED · ${rcMonthName(d.from, d.to).toUpperCase()}`, header: head.map(([k, v]) => [k, v ?? '']),
+    tables: [{ title: `WHOLE MUD RECEIVED (${vu.toUpperCase()})`, columns: cols, rows, foot, fmt }, { title: 'MONTHLY SUMMARY', columns: mCols, rows: mRows, fmt: ['@', '0', vf, vf, mny, mny] }],
   };
 }

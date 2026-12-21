@@ -115,7 +115,7 @@
     return out;
   }
 
-  // Everything calculated for one check. opts: { fluid, salt, base_sg, lgs_sg, hgs_sg, weighted, caco3, caco3_sg }.
+  // Everything calculated for one check. opts: { fluid, salt, base_sg, lgs_sg, hgs_sg, weighted, caco3, caco3_sg, caco3_mode }.
   // A non-weighted mud (weighted: false) has no weighting material: all corrected solids are low gravity solids.
   function calcCheck(c, opts = {}) {
     const fluid = FLUIDS[opts.fluid] ? opts.fluid : 'OBM';
@@ -217,16 +217,38 @@
 
     // Optional (opts.caco3: true): LGS corrected for calcium carbonate, which the solids balance counts as low gravity
     // solids. CaCO3 vol% = [CaCO3 ppb ÷ (CaCO3 SG × 350)] × 100; corrected operational LGS = reported LGS − CaCO3 vol%.
-    r.caco3_vol = null; r.lgs_corr_vol = null;
+    // Build 90: the corrected LGS can also be typed, as a percentage (opts.caco3_mode 'pct', c.lgs_corr_in in %vol) or
+    // as a value (opts.caco3_mode 'mass', c.lgs_corr_kgm3_in in kg/m3); the other one follows with the LGS SG
+    // (LGS kg/m3 = 10 × LGS SG × LGS %vol). lgs_corr_vol and lgs_corr_kgm3 are what the DMR, the specification and the
+    // recaps take as the LGS when the correction is on (see lgsOf).
+    r.caco3_vol = null; r.lgs_corr_vol = null; r.lgs_corr_kgm3 = null; r.lgs_corr_src = null;
     if (opts.caco3) {
       const ppb = num(c.caco3) === null ? null : c.caco3 / PPB; const sg = num(opts.caco3_sg);
+      const mode = opts.caco3_mode === 'mass' ? 'mass' : 'pct';
+      const typedPct = mode === 'pct' ? num(c.lgs_corr_in) : null;
+      const typedKg = mode === 'mass' ? num(c.lgs_corr_kgm3_in) : null;
       if (ppb !== null && ppb < 0) errors.push('CaCO3 concentration cannot be negative.');
       else if (ppb !== null && (sg === null || sg <= 0)) warnings.push('Enter the CaCO3 SG to correct the LGS for calcium carbonate.');
       else if (ppb !== null) {
         r.caco3_vol = ppb / (sg * 350) * 100;
-        if (r.lgs_vol !== null) {
+        if (r.lgs_vol !== null && typedPct === null && typedKg === null) {
           r.lgs_corr_vol = r.lgs_vol - r.caco3_vol;
           if (r.lgs_corr_vol < -0.05) { warnings.push(`CaCO3 (${round(r.caco3_vol, 2)} %vol) is more than the LGS (${round(r.lgs_vol, 2)} %vol): check the CaCO3 concentration and the solids analysis.`); r.lgs_corr_vol = null; } else if (r.lgs_corr_vol < 0) r.lgs_corr_vol = 0;
+          if (r.lgs_corr_vol !== null) { r.lgs_corr_src = 'calc'; r.lgs_corr_kgm3 = lgsSg !== null ? 10 * lgsSg * r.lgs_corr_vol : null; }
+        }
+      }
+      if (typedPct !== null) {
+        if (typedPct < 0 || typedPct > 100) errors.push('Corrected LGS must be 0 to 100 %vol.');
+        else {
+          r.lgs_corr_vol = typedPct; r.lgs_corr_kgm3 = lgsSg !== null ? 10 * lgsSg * typedPct : null; r.lgs_corr_src = 'typed';
+          if (r.lgs_vol !== null && typedPct > r.lgs_vol + 0.05) warnings.push(`Corrected LGS (${round(typedPct, 2)} %vol) is more than the LGS before the correction (${round(r.lgs_vol, 2)} %vol).`);
+        }
+      } else if (typedKg !== null) {
+        if (typedKg < 0) errors.push('Corrected LGS cannot be negative.');
+        else {
+          r.lgs_corr_kgm3 = typedKg; r.lgs_corr_vol = lgsSg !== null && lgsSg > 0 ? typedKg / (10 * lgsSg) : null; r.lgs_corr_src = 'typed';
+          if (r.lgs_corr_vol === null) warnings.push('Enter the LGS SG to work out the corrected LGS %vol from the value typed.');
+          if (r.lgs_kgm3 !== null && typedKg > r.lgs_kgm3 * 1.0001 + 0.01) warnings.push(`Corrected LGS (${round(typedKg / PPB, 2)} lb/bbl) is more than the LGS before the correction (${round(r.lgs_kgm3 / PPB, 2)} lb/bbl).`);
         }
       }
     }
@@ -273,6 +295,15 @@
     if (o) out.ratio = { ...o, text: row.owr };
     return out;
   }
+  // The LGS reported for a check: the LGS corrected for CaCO3 when the correction is on and has a value, else the LGS
+  // of the solids analysis. → { vol (%vol), kgm3, corrected }.
+  function lgsOf(x) {
+    const y = x || {};
+    if (num(y.lgs_corr_vol) !== null || num(y.lgs_corr_kgm3) !== null) {
+      return { vol: num(y.lgs_corr_vol), kgm3: num(y.lgs_corr_kgm3), corrected: true };
+    }
+    return { vol: num(y.lgs_vol), kgm3: num(y.lgs_kgm3), corrected: false };
+  }
   // In or out of specification for one check: { key: { value, min, max, status: 'ok'|'low'|'high' } }.
   function specStatus(c, x, limits) {
     const out = {};
@@ -281,7 +312,7 @@
     for (const [k, src] of SPEC) {
       const L = limits[k];
       if (!L) continue;
-      const v = num(src === 'c' ? c[k] : x[k]);
+      const v = k === 'lgs_vol' ? lgsOf(x).vol : num(src === 'c' ? c[k] : x[k]);
       if (v === null) continue;
       const status = L.min !== null && v < L.min - tol(L.min) ? 'low' : L.max !== null && v > L.max + tol(L.max) ? 'high' : 'ok';
       out[k] = { value: v, min: L.min, max: L.max, status };
@@ -302,7 +333,7 @@
     const errors = []; const warnings = []; const calc = [];
     const checks = (m && m.checks) || [];
     if (checks.length > MAX_CHECKS) errors.push({ section: '2.10', message: `At most ${MAX_CHECKS} mud checks per report.` });
-    const opts = { fluid: m.fluid_type, salt: m.fluid_type === 'WBM' ? 'NaCl' : m.salt_type, base_sg: m.base_sg, lgs_sg: m.lgs_sg, hgs_sg: m.hgs_sg, weighted: m.weighting !== 'unweighted', caco3: !!m.caco3_on, caco3_sg: m.caco3_sg };
+    const opts = { fluid: m.fluid_type, salt: m.fluid_type === 'WBM' ? 'NaCl' : m.salt_type, base_sg: m.base_sg, lgs_sg: m.lgs_sg, hgs_sg: m.hgs_sg, weighted: m.weighting !== 'unweighted', caco3: !!m.caco3_on, caco3_sg: m.caco3_sg, caco3_mode: m.caco3_mode };
     if (m.weighting !== 'unweighted' && num(m.lgs_sg) !== null && num(m.hgs_sg) !== null && Number(m.hgs_sg) <= Number(m.lgs_sg)) errors.push({ section: '2.10', message: 'HGS SG must be more than LGS SG.' });
     checks.forEach((c, i) => {
       const x = calcCheck(c, opts);
@@ -335,5 +366,5 @@
     };
   }
 
-  return { FLUIDS, SALTS, MODELS, SPEEDS, MAX_CHECKS, DEFAULTS, LB100FT2, PPB, RPM_TO_RATE, fluidOf, brineSg, wtFromSolution, rheology, calcCheck, evaluate, evaluateAll, SPEC, SPEC_LABELS, specLimits, specStatus, owrRange };
+  return { FLUIDS, SALTS, MODELS, SPEEDS, MAX_CHECKS, DEFAULTS, LB100FT2, PPB, RPM_TO_RATE, fluidOf, brineSg, wtFromSolution, rheology, calcCheck, evaluate, evaluateAll, SPEC, SPEC_LABELS, specLimits, specStatus, owrRange, lgsOf };
 }));

@@ -3,13 +3,18 @@
 //   Interval / section cumulative usage: product consumption (13.0) per hole section, with the fluid received, lost and
 //     sent out (14.0) per section. A line counts for the section it is linked to, else for the report's hole section.
 //   Monthly product usage: product consumption per day of a period (a month by default).
-//   Monthly fluid transactions: whole mud delivered (receipts) and backloaded (transfers out) in a period.
+//   Monthly fluid transactions: whole mud received in a period, with the monthly and cumulative received volumes.
 // Quantities are in the product's unit, volumes canonical (m3); the window converts them to the user's units.
 // Cost of a consumption = quantity × the unit price kept with the line; cost of a fluid line = volume ÷ price unit ×
 // unit price (the price unit from the fluid master, for example "1 bbl").
 const ExcelJS = require('exceljs');
 const { num, str, isBlank } = require('../stage1/core');
 const { LOSS_GROUPS, WHOLE_MUD, lossGroup } = require('./reportfluids');
+
+// A 14.0 receipt of whole mud: from the mud plant or another rig / well (also the names of the first version of 14.0),
+// or a fluid of the fluid master that is not base fluid or water.
+const isWholeMudReceipt = (t) => t.tx_type === 'receipt' && t.sub_type !== 'Base fluid' && t.sub_type !== 'Water'
+  && (!!t.fluid_id || WHOLE_MUD.includes(t.sub_type) || ['From mud plant', 'From other rig / well'].includes(t.sub_type));
 
 // Hole section of each transaction line; null = follows the report's hole section.
 const V13_SQL = `
@@ -175,12 +180,17 @@ const methods = {
     return { header: this._recapHeader(wellId, { to }), from, to, days, products, totals: { cost, cost_by_day: costByDay, unpriced }, currency: this._recapCurrency(wellId) };
   },
 
-  // Whole mud delivered and backloaded in the period, line by line.
+  // Monthly fluid transactions (Build 90): only the whole mud received (14.0 receipts of whole mud: from the mud plant,
+  // from another rig / well, or a fluid of the fluid master), line by line in the period, with the received volume and
+  // cost to date of each line (cumulative in the period and for the well), and a summary per month from the first
+  // receipt of the well to the end of the period. Base fluid, water, losses, transfers and backload are left out.
   recapMonthlyFluids(wellId, p = {}) {
     const { from, to } = period(p);
     const cat = new Map((this.listWellFormulations ? this.listWellFormulations(wellId) : []).map((f) => [f.revision_id, f]));
-    const rows = this._all(`SELECT t.*, r.report_date, r.report_no, ${lineCostSql('t')} AS cost FROM report_fluid_tx t JOIN reports r ON r.id = t.report_id
-      WHERE r.well_id = ? AND r.report_date BETWEEN ? AND ? AND t.tx_type IN ('receipt','transfer_out') ORDER BY r.report_date, r.report_no, t.seq`, [wellId, from, to]);
+    // Every whole mud receipt of the well up to the end of the period, in order (the cumulative starts at the first).
+    const all = this._all(`SELECT t.*, r.report_date, r.report_no, ${lineCostSql('t')} AS cost FROM report_fluid_tx t JOIN reports r ON r.id = t.report_id
+      WHERE r.well_id = ? AND r.report_date <= ? AND t.tx_type = 'receipt' ORDER BY r.report_date, r.report_no, t.seq`, [wellId, to])
+      .filter((t) => isWholeMudReceipt(t));
     const mwOf = (id) => {
       if (!id) return null;
       const f = cat.get(id);
@@ -189,23 +199,39 @@ const methods = {
       return r ? num(r.mud_weight_kgm3) : null;
     };
     const unitOf = (id) => { const f = id ? cat.get(id) : null; return f ? f.unit_size : null; };
-    const line = (t) => ({
-      date: t.report_date, report_no: t.report_no, sub_type: t.sub_type, fluid: t.fluid_label || null, fluid_id: t.fluid_id, mw_kgm3: mwOf(t.fluid_id),
-      unit_price: num(t.unit_price), price_unit: unitOf(t.fluid_id), rate_m3: num(t.price_unit_m3) > 0 && num(t.unit_price) !== null ? t.unit_price / t.price_unit_m3 : null,
-      volume_m3: num(t.volume_m3) || 0, cost: num(t.cost), reference: t.reference || null, remarks: t.remarks || null,
+    let cumWell = 0; let cumWellCost = 0; let cumPer = 0; let cumPerCost = 0;
+    let beforeM3 = 0; let beforeCost = 0;
+    const received = [];
+    const months = new Map();
+    for (const t of all) {
+      const v = num(t.volume_m3) || 0; const c = num(t.cost);
+      cumWell += v; cumWellCost += c || 0;
+      const mk = t.report_date.slice(0, 7);
+      if (!months.has(mk)) months.set(mk, { month: mk, lines: 0, volume_m3: 0, cost: 0, in_period_m3: 0 });
+      const m = months.get(mk); m.lines++; m.volume_m3 += v; m.cost += c || 0;
+      if (t.report_date < from) { beforeM3 += v; beforeCost += c || 0; continue; }
+      m.in_period_m3 += v;
+      cumPer += v; cumPerCost += c || 0;
+      received.push({
+        date: t.report_date, report_no: t.report_no, sub_type: t.sub_type, fluid: t.fluid_label || null, fluid_id: t.fluid_id, mw_kgm3: mwOf(t.fluid_id),
+        unit_price: num(t.unit_price), price_unit: unitOf(t.fluid_id), rate_m3: num(t.price_unit_m3) > 0 && num(t.unit_price) !== null ? t.unit_price / t.price_unit_m3 : null,
+        volume_m3: v, cost: c, reference: t.reference || null, remarks: t.remarks || null,
+        cum_period_m3: cumPer, cum_well_m3: cumWell, cum_period_cost: cumPerCost, cum_well_cost: cumWellCost,
+      });
+    }
+    // Monthly summary: each month with a receipt, with the cumulative volume and cost to the end of the month.
+    let cv = 0; let cc = 0;
+    const monthly = [...months.values()].sort((a, b) => a.month.localeCompare(b.month)).map((m) => {
+      cv += m.volume_m3; cc += m.cost;
+      return { ...m, cum_m3: cv, cum_cost: cc, in_period: m.month >= from.slice(0, 7) && m.month <= to.slice(0, 7) };
     });
-    // Delivered: whole mud and any receipt of a fluid from the fluid master. Base fluid and water are totalled.
-    const delivered = rows.filter((t) => t.tx_type === 'receipt' && (t.fluid_id || WHOLE_MUD.includes(t.sub_type) || ['From mud plant', 'From other rig / well'].includes(t.sub_type))).map(line);
-    const backload = rows.filter((t) => t.tx_type === 'transfer_out').map(line);
-    const other = rows.filter((t) => t.tx_type === 'receipt' && !t.fluid_id && (t.sub_type === 'Base fluid' || t.sub_type === 'Water'));
     const sum = (xs, k) => xs.reduce((a, x) => a + (num(x[k]) || 0), 0);
     return {
-      header: this._recapHeader(wellId, { to }), from, to, delivered, backload,
+      header: this._recapHeader(wellId, { to }), from, to, received, monthly,
       totals: {
-        delivered_m3: sum(delivered, 'volume_m3'), delivered_cost: sum(delivered, 'cost'), backload_m3: sum(backload, 'volume_m3'), backload_cost: sum(backload, 'cost'),
-        net_m3: sum(delivered, 'volume_m3') - sum(backload, 'volume_m3'),
-        base_fluid_m3: other.filter((t) => t.sub_type === 'Base fluid').reduce((a, t) => a + (num(t.volume_m3) || 0), 0),
-        water_m3: other.filter((t) => t.sub_type === 'Water').reduce((a, t) => a + (num(t.volume_m3) || 0), 0),
+        received_m3: sum(received, 'volume_m3'), received_cost: sum(received, 'cost'), lines: received.length,
+        unpriced: received.filter((x) => x.cost === null).length,
+        before_m3: beforeM3, before_cost: beforeCost, cum_m3: cumWell, cum_cost: cumWellCost,
       },
       currency: this._recapCurrency(wellId),
     };
@@ -261,4 +287,4 @@ const methods = {
 };
 
 const perms = { recapReports: 'read', recapIntervalUsage: 'read', recapMonthlyProducts: 'read', recapMonthlyFluids: 'read', recapWorkbook: 'read' };
-module.exports = { methods, perms, V13_SQL, period, daysBetween, UNLINKED };
+module.exports = { methods, perms, V13_SQL, period, daysBetween, UNLINKED, isWholeMudReceipt };
