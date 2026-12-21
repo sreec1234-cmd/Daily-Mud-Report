@@ -391,6 +391,7 @@ async function viewReport({ id, wellId, tab }) {
           <button class="btn sm" id="addHole" type="button" title="Add a section, for example a sidetrack">+ Add</button></div>
           <div class="hint" id="secHint">${autoSection ? `Filled in from the hole sections by the report MD${report.md !== null && report.md !== undefined ? ` (${esc(fmt(report.md, 0))} ${esc(s.depth_unit)})` : ''}. Save to keep it.` : holeSecs.length ? '' : 'No hole sections yet: import the drilling programme or add one.'}</div></div>
         ${field('Mud type', 'mud_type', report.mud_type, { list: 'mudTypes' })}
+        ${report.id ? '<div id="hdrMe"></div>' : ''}
         <!-- Saved reports: MD, TVD, engineer and activity are entered in 1.0 Well information. -->
         <div ${report.id ? 'class="hidden"' : 'style="display:contents"'}>
         ${field(`MD (${s.depth_unit})`, 'md', report.md, { type: 'number' })}
@@ -557,7 +558,7 @@ async function viewReport({ id, wellId, tab }) {
   renderUsage();
   state.dirty = false;
   if (report.id) {
-    sec = await mountReportSections($('#secs'), { id: report.id, tab, onDirty: markDirty, onValidateSave: () => save(true).catch(() => {}),
+    sec = await mountReportSections($('#secs'), { id: report.id, tab, onDirty: markDirty, meHost: $('#hdrMe'), onValidateSave: () => save(true).catch(() => {}),
       // 13.0 Product inventory: daily and cumulative cost follow the consumption as it is entered.
       onCost: (daily, before) => { $('#cDaily').textContent = `${money(daily)} ${s.currency}`; $('#cCum').textContent = `${money(before + daily)} ${s.currency}`; },
       // 14.0 Fluid inventory: circulating volume (active pits + hole) follows the movements as they are entered.

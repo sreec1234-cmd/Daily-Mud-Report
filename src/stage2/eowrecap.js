@@ -68,7 +68,8 @@ const PROPS = [
   ['kcl', 'KCl', '% by wt.', (c) => num(c.kcl), 1],
   ['salt_wt', 'Salt water phase', '% by wt.', (c, x) => num(x.salt_wt), 1],
   ['mbt', 'MBT', 'lb/bbl eq.', (c) => (num(c.mbt) === null ? null : c.mbt / PPB), 1],
-  ['lgs_vol', 'Low Gravity Sol.', '%', (c, x) => num(x.lgs_vol), 1],
+  // Build 90: the LGS corrected for CaCO3 when the correction of 10.0 is on.
+  ['lgs_vol', 'Low Gravity Sol.', '%', (c, x) => MudCalc.lgsOf(x).vol, 1],
   ['es', 'Electric Stability', 'Volt', (c) => num(c.es), 0],
   ['flowline_temp', 'Flowline temperature', '°F', (c) => degF(c.flowline_temp), 0],
 ];

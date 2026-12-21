@@ -486,10 +486,13 @@ async function mountReportSections(host, o) {
   // 17.0 User remarks and 18.0 Daily service charges (saved with saveDmr, used by GENERATE DMR).
   const rtHtml = (h, t) => h || RichText.toHtml(RichText.fromText(t || ''));
   const dm = { treatment: dm0.treatment || '', comments: dm0.comments || '', treatment_html: rtHtml(dm0.treatment_html, dm0.treatment), comments_html: rtHtml(dm0.comments_html, dm0.comments), engineering: dm0.engineering.map((l) => ({ ...l })), services: dm0.services.map((l) => ({ ...l })),
-    suggest: dm0.suggest, currency: dm0.currency, carried: dm0.carried, sections: dm0.sections || [], section_id: dm0.section_id || null, prior: dm0.prior || { engineering: {}, services: {} }, sub: 'engineering', dirty: false };
+    suggest: dm0.suggest, currency: dm0.currency, carried: dm0.carried, sections: dm0.sections || [], section_id: dm0.section_id || null, prior: dm0.prior || { engineering: {}, services: {} }, sub: 'engineering', dirty: false,
+    // Build 90: the daily ME service rate, typed in the Report header; the 18.0 mud engineer service lines follow it.
+    me_rate: dm0.me_rate ?? null };
   const dmLines = (k) => dm[k].filter((l) => String(l.description || '').trim() || (l.qty !== null && l.qty !== undefined) || (l.rate !== null && l.rate !== undefined));
   const dmCheck = () => {
     const errors = [];
+    if (dm.me_rate !== null && dm.me_rate < 0) errors.push({ section: 'sc', message: 'The ME service rate (Report header) cannot be negative.' });
     for (const k of ['engineering', 'services']) {
       const nm = k === 'engineering' ? 'Daily mud engineer service' : 'Daily services';
       dmLines(k).forEach((l, i) => {
@@ -869,7 +872,7 @@ async function mountReportSections(host, o) {
         const p = await call('previousReportMud', o.id);
         if (!p) { toast('There is no earlier report of this well with mud properties.', true); return; }
         if ((hasVal(md) || hasVal(md.fluid2)) && !window.confirm(`Replace the mud properties on this report with those of report #${p.report_no} (${p.report_date})?\n\nThe values come in for you to review and change; nothing is saved until you save the report.`)) return;
-        const take = (dst, src) => { for (const k of ['fluid_type', 'salt_type', 'weighting', 'base_sg', 'lgs_sg', 'hgs_sg', 'rheo_model', 'caco3_on', 'caco3_sg']) dst[k] = src[k]; dst.checks = src.checks.map((c) => ({ ...c })); dst.extra = (src.extra || []).map((x) => ({ ...x, values: [...(x.values || [])] })); if (!dst.checks.length) dst.checks.push({}); return dst; };
+        const take = (dst, src) => { for (const k of ['fluid_type', 'salt_type', 'weighting', 'base_sg', 'lgs_sg', 'hgs_sg', 'rheo_model', 'caco3_on', 'caco3_sg', 'caco3_mode']) dst[k] = src[k]; dst.checks = src.checks.map((c) => ({ ...c })); dst.extra = (src.extra || []).map((x) => ({ ...x, values: [...(x.values || [])] })); if (!dst.checks.length) dst.checks.push({}); return dst; };
         take(md, p);
         if (p.fluid2) { md.fluid2 = take({}, p.fluid2); md.fluid2.interval_id = p.fluid2.interval_id || null; }
         markDirty(); await loadSpec2(); mudCheck = evalMud(); showCheck(); draw();
@@ -1086,7 +1089,7 @@ async function mountReportSections(host, o) {
       if (tab === '2.16') hydTab(body, d, hy, { changed: async () => { markDirty(); await tabs['2.16'](); showCheck(); } });
     } catch (err) { body.innerHTML = `<div class="notice">${esc(err.message)}</div>`; }
   };
-  const dmChanged = () => { dm.dirty = true; markDirty(); showCheck(); };
+  const dmChanged = () => { dm.dirty = true; markDirty(); showCheck(); if (dm.onLines) dm.onLines(); };
   tabs.ur = () => { renderCalc = () => {}; remarksTab(body, dm, { changed: dmChanged }); };
   tabs.sc = () => { renderCalc = () => {}; chargesTab(body, dm, { changed: dmChanged }); };
   tabs.inv = () => {
@@ -1277,12 +1280,34 @@ async function mountReportSections(host, o) {
     hydCheck = { errors: hs.errors, warnings: [] };
     // 17.0 and 18.0, when changed.
     if (dm.dirty) {
-      await call('saveDmr', o.id, { treatment_html: dm.treatment_html, comments_html: dm.comments_html, engineering: dmLines('engineering'), services: dmLines('services') });
+      await call('saveDmr', o.id, { treatment_html: dm.treatment_html, comments_html: dm.comments_html, engineering: dmLines('engineering'), services: dmLines('services'), me_rate: dm.me_rate });
       dm.dirty = false; dm.carried = false;
     }
     check = r; mudCheck = m; pumpCheck = p; solidsCheck = sv; invCheck = ivs; flCheck = fls; fl.check = fls; dirty = false; showCheck(); volOut();
     if (tab === '2.5') await tabs['2.5']();
   };
+  // Build 90: the daily ME (mud engineer) service rate, in the Report header (o.meHost). The mud engineer service lines
+  // of 18.0 take it as their rate, unless a line was given a rate of its own there.
+  if (o.meHost) {
+    const cur = dm.currency || '';
+    o.meHost.innerHTML = `<label title="Rate per day of the mud engineer service, for this report">ME service rate / day${cur ? ` (${esc(cur)})` : ''}</label>
+      <input id="meRate" type="number" min="0" step="any" value="${esc(dm.me_rate ?? '')}" placeholder="rate per day" ${can('edit') ? '' : 'readonly'}>
+      <div class="hint" id="meHint"></div>`;
+    const hint = () => {
+      const n = dm.engineering.filter((l) => !l.rate_manual).length; const own = dm.engineering.length - n;
+      $('#meHint').textContent = dm.me_rate === null ? 'Type the rate: the 18.0 mud engineer service lines take it.'
+        : `${n} mud engineer line${n === 1 ? '' : 's'} of 18.0 at this rate${own ? `, ${own} with a rate of ${own === 1 ? 'its' : 'their'} own` : ''}. Carried to the next report.`;
+    };
+    hint();
+    $('#meRate').addEventListener('input', (e) => {
+      const v = e.target.value === '' ? null : Number(e.target.value);
+      dm.me_rate = Number.isFinite(v) ? v : null;
+      if (dm.me_rate !== null) dm.engineering.forEach((l) => { if (!l.rate_manual) l.rate = dm.me_rate; });
+      dm.dirty = true; markDirty(); hint();
+      if (tab === 'sc') tabs.sc();
+    });
+    dm.onLines = hint;
+  }
   await openTab(tab);
   costOut(); volOut();
   return { save, validate, tab: () => tab, dirty: () => dirty };
@@ -3301,14 +3326,19 @@ function mudRows(md) {
     ['Solids analysis'],
     { c: 'corrected_solids', l: `Corrected solids = 100 − ${F.base.toLowerCase()} − brine`, u: '%vol' },
     { c: 'solids_sg', l: 'Average solids density', q: 'density', sg: true },
-    { c: 'lgs_vol', l: 'Low gravity solids (LGS)', u: '%vol' }, { c: 'hgs_vol', l: 'High gravity solids (HGS)', u: '%vol' },
-    { c: 'lgs_kgm3', l: 'Low gravity solids (LGS)', q: 'concentration' }, { c: 'hgs_kgm3', l: 'High gravity solids (HGS)', q: 'concentration' },
-    // Optional: LGS corrected for calcium carbonate (switched on beside the LGS SG).
+    { c: 'lgs_vol', l: md.caco3_on ? 'Low gravity solids (LGS), before the CaCO3 correction' : 'Low gravity solids (LGS)', u: '%vol' }, { c: 'hgs_vol', l: 'High gravity solids (HGS)', u: '%vol' },
+    { c: 'lgs_kgm3', l: md.caco3_on ? 'Low gravity solids (LGS), before the CaCO3 correction' : 'Low gravity solids (LGS)', q: 'concentration' }, { c: 'hgs_kgm3', l: 'High gravity solids (HGS)', q: 'concentration' },
+    // Optional: LGS corrected for calcium carbonate (switched on beside the LGS SG). Build 90: the corrected LGS can be
+    // typed, as a percentage or as a value (caco3_mode); blank = LGS − CaCO3. The DMR prints the corrected LGS.
     ...(md.caco3_on ? [
-      [`LGS corrected for CaCO3 · CaCO3 SG ${md.caco3_sg ?? MudCalc.DEFAULTS.caco3_sg}`],
+      [`LGS corrected for CaCO3 · CaCO3 SG ${md.caco3_sg ?? MudCalc.DEFAULTS.caco3_sg} · correcting the LGS ${md.caco3_mode === 'mass' ? 'value' : 'percentage'}`],
       { k: 'caco3', l: 'CaCO3 concentration', q: 'concentration' },
       { c: 'caco3_vol', l: 'CaCO3 = [CaCO3 ppb ÷ (CaCO3 SG × 350)] × 100', u: '%vol', d: 3 },
-      { c: 'lgs_corr_vol', l: 'Corrected operational LGS = LGS − CaCO3', u: '%vol', d: 2 },
+      ...(md.caco3_mode === 'mass'
+        ? [{ k: 'lgs_corr_kgm3_in', l: 'Corrected LGS value, typed (blank = calculated from CaCO3)', q: 'concentration' }]
+        : [{ k: 'lgs_corr_in', l: 'Corrected LGS %, typed (blank = LGS − CaCO3)', u: '%vol' }]),
+      { c: 'lgs_corr_vol', l: 'Corrected operational LGS (to the DMR)', u: '%vol', d: 2 },
+      { c: 'lgs_corr_kgm3', l: 'Corrected operational LGS (to the DMR)', q: 'concentration' },
     ] : []),
   ];
 }
@@ -3331,15 +3361,23 @@ function mudTab(body, md, cb) {
   const lim = (sp && sp.limits) || {};
   const keyOf = (r) => r.k || r.c;
   // Limits shown in the display units of the row.
+  // Build 90: with the CaCO3 correction on, the LGS specification is judged on the corrected LGS (its row).
+  const specKey = (r) => (keyOf(r) === 'lgs_corr_vol' ? 'lgs_vol' : keyOf(r));
   const limText = (r) => {
-    const L = lim[keyOf(r)];
+    const L = lim[specKey(r)];
     if (!L) return '';
     if (keyOf(r) === 'ratio') return L.text || '';
     const f = (v) => (r.q ? dv(v, r.q, r.d) : Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 }));
     if (L.min !== null && L.max !== null) return `${f(L.min)} – ${f(L.max)}`;
     return L.min !== null ? `≥ ${f(L.min)}` : `≤ ${f(L.max)}`;
   };
-  const cellCls = (r, i) => { const x = cb.getCheck().calc[i]; const st0 = x && x.spec && x.spec[keyOf(r)]; return st0 ? `spec-${st0.status}` : ''; };
+  const cellCls = (r, i) => {
+    const x = cb.getCheck().calc[i];
+    const corr = !!(x && MudCalc.lgsOf(x).corrected);
+    if (keyOf(r) === 'lgs_vol' && corr) return '';
+    if (keyOf(r) === 'lgs_corr_vol' && !corr) return '';
+    const st0 = x && x.spec && x.spec[specKey(r)]; return st0 ? `spec-${st0.status}` : '';
+  };
   const cellTitle = { 'spec-ok': 'Within the mud programme specification', 'spec-low': 'Below the mud programme minimum', 'spec-high': 'Above the mud programme maximum' };
   const statusCell = (i) => {
     const x = cb.getCheck().calc[i];
@@ -3360,7 +3398,8 @@ function mudTab(body, md, cb) {
       ${md.weighting === 'unweighted' ? '' : `<div class="field"><label>HGS SG</label><input type="number" step="any" data-ms="hgs_sg" value="${esc(md.hgs_sg ?? '')}"></div>`}
       <div class="field"><label>Rheological model for the report</label>${sel('rheo_model', Object.entries(MudCalc.MODELS), md.rheo_model)}</div>
       <div class="field"><label title="Takes the calcium carbonate out of the low gravity solids of the solids analysis">LGS correction for CaCO3</label><label style="display:flex;gap:8px;align-items:center;font-weight:normal;min-height:36px;white-space:nowrap;cursor:pointer"><input type="checkbox" id="mudCaco3" style="width:auto;margin:0;flex:none" ${md.caco3_on ? 'checked' : ''}> Show corrected LGS</label></div>
-      ${md.caco3_on ? `<div class="field"><label>CaCO3 SG</label><input type="number" step="any" data-ms="caco3_sg" value="${esc(md.caco3_sg ?? MudCalc.DEFAULTS.caco3_sg)}"></div>` : ''}
+      ${md.caco3_on ? `<div class="field"><label>CaCO3 SG</label><input type="number" step="any" data-ms="caco3_sg" value="${esc(md.caco3_sg ?? MudCalc.DEFAULTS.caco3_sg)}"></div>
+        <div class="field"><label title="Which LGS figure you correct; the other one follows with the LGS SG">Correct the LGS</label>${sel('caco3_mode', [['pct', 'LGS percentage (%vol)'], ['mass', `LGS value (${ul('concentration')})`]], md.caco3_mode === 'mass' ? 'mass' : 'pct')}</div>` : ''}
     </div>
     <div class="spec-bar" id="mudSpec">${sp ? `<div class="field"><label>${cb.fluidNo === 2 ? 'Specification of Fluid 2: mud programme interval' : 'Specification: approved mud programme interval'}</label><select id="mudInt"><option value="">${sp.how === 'depth' ? '(by report MD) ' : sp.how === 'fluid' ? `(by fluid type ${esc(md.fluid_type)}) ` : ''}${esc(sp.interval && (sp.how === 'depth' || sp.how === 'fluid') ? `${sp.interval.hole_section}${sp.interval.mud_system ? ` · ${sp.interval.mud_system}` : ''}` : '(none)')}</option>
         ${sp.intervals.map((it) => `<option value="${it.id}" ${sp.how === 'interval' && sp.interval && sp.interval.id === it.id ? 'selected' : ''}>${esc(it.hole_section)}${it.mud_system ? ` · ${esc(it.mud_system)}` : ''} (${esc(fmtQ(it.start_md_m, 'depth', 0))} to ${esc(fmtQ(it.end_md_m, 'depth', 0))})</option>`).join('')}</select></div>
@@ -3390,7 +3429,7 @@ function mudTab(body, md, cb) {
     <ul class="hint" style="line-height:1.6">
       <li>${S.clFactor ? `All chlorides are taken as ${esc(S.short)} (${S.clFactor} × Cl⁻, API RP ${md.fluid_type === 'WBM' ? '13B-1' : '13B-2'}); brine density from the API RP 13B-2 ${esc(S.short)} table.` : 'Sodium formate has no chloride titration: enter its %wt and the brine SG measured on the filtrate or the retort water.'}</li>
       <li>Corrected solids, average solids density and the LGS / HGS split come from a material balance of the mud weight, the retort and the brine (API RP 13B). They stay blank until the inputs they need are entered.</li>
-      <li>LGS correction for CaCO3 (optional, tick it above): the solids balance counts calcium carbonate as low gravity solids. With the CaCO3 concentration of each check, CaCO3 (%vol) = [CaCO3 ppb ÷ (CaCO3 SG × 350)] × 100 and the corrected operational LGS = LGS − CaCO3 (%vol). Shown in the DMR as "LGS corr. for CaCO3" when ticked; the option carries to the next report.</li>
+      <li>LGS correction for CaCO3 (optional, tick it above): the solids balance counts calcium carbonate as low gravity solids. With the CaCO3 concentration of each check, CaCO3 (%vol) = [CaCO3 ppb ÷ (CaCO3 SG × 350)] × 100 and the corrected operational LGS = LGS − CaCO3 (%vol). Choose whether you correct the LGS percentage or the LGS value: type the corrected figure for a check, or leave it blank to use LGS − CaCO3; the other figure follows with the LGS SG (LGS ${esc(ul('concentration'))} from 10 × LGS SG × %vol). When ticked, the LGS rows of GENERATE DMR, the LGS of the specification check and the End of Well recap use the corrected LGS, and the DMR shows the LGS before the correction on a row of its own. Not ticked, the LGS stays as the solids analysis gives it. The option carries to the next report.</li>
       <li>Power law (API RP 13D): pipe n = 3.32 log(θ600/θ300), K = 5.11 θ600 / 1022ⁿ; annulus n = 0.657 log(θ100/θ3), K = 5.11 θ100 / 170.2ⁿ. Herschel-Bulkley: τy = 2θ3 − θ6, n = 3.32 log((θ600 − τy)/(θ300 − τy)), K = (θ300 − τy)/511ⁿ. Fit = RMS difference between the model and the dial readings.</li>
     </ul>`;
   const refresh = () => {

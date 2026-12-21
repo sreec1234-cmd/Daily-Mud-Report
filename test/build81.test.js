@@ -47,7 +47,7 @@ test('upgrading a version 37 database retypes the UBHO subs and adds the new row
   db.db.run('PRAGMA user_version = 37');
   db.save();
   const up = await MudDatabase.open(file);
-  assert.equal(up._scalar('PRAGMA user_version'), 38);
+  assert.equal(up._scalar('PRAGMA user_version'), 39);
   const types = up.listDrillStringMaster().map((m) => m.component_type);
   assert.equal(types.filter((t) => t === 'Whipstock').length, T.whipstockRows().length);
   assert.equal(types.filter((t) => t === 'UBHO sub').length, T.BODY_SIZES.length * 3);

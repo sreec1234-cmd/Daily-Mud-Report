@@ -11,7 +11,9 @@ const MudCalc = require('../services/mudcalc');
 const TEXT_KEYS = ['time', 'source'];
 const NUM_KEYS = ['depth', 'flowline_temp', 'mw', 'mw_temp', 'fv', 'rheo_temp', 'r600', 'r300', 'r200', 'r100', 'r6', 'r3',
   'gel10s', 'gel10m', 'gel30m', 'api_fl', 'api_cake', 'hthp_fl', 'hthp_temp', 'hthp_cake', 'ph', 'oil', 'water', 'sand',
-  'pom', 'es', 'cl', 'salt_wt', 'brine_sg', 'pm', 'pf', 'mf', 'ca', 'hardness', 'mbt', 'kcl', 'caco3'];
+  'pom', 'es', 'cl', 'salt_wt', 'brine_sg', 'pm', 'pf', 'mf', 'ca', 'hardness', 'mbt', 'kcl', 'caco3',
+  // Build 90: the corrected LGS typed for a check (CaCO3 correction), in %vol or in kg/m3.
+  'lgs_corr_in', 'lgs_corr_kgm3_in'];
 const CHECK_KEYS = [...TEXT_KEYS, ...NUM_KEYS];
 
 // The old daily report kept its checks in the units of the general settings (mud weight and depth) and in the
@@ -33,7 +35,7 @@ function fromLegacy(c, settings) {
 }
 
 // The settings of a fluid without its checks (carried to the next report).
-const SETTINGS = ['fluid_type', 'salt_type', 'weighting', 'base_sg', 'lgs_sg', 'hgs_sg', 'rheo_model', 'caco3_on', 'caco3_sg', 'interval_id'];
+const SETTINGS = ['fluid_type', 'salt_type', 'weighting', 'base_sg', 'lgs_sg', 'hgs_sg', 'rheo_model', 'caco3_on', 'caco3_sg', 'caco3_mode', 'interval_id'];
 const settingsOf = (m) => Object.fromEntries(SETTINGS.map((k) => [k, m[k]]));
 
 // Schema v28: the second fluid of a report.
@@ -41,6 +43,9 @@ const V28_SQL = 'ALTER TABLE report_mud ADD COLUMN fluid2_json TEXT;';
 // Schema v36: the optional LGS correction for calcium carbonate (on / off and the CaCO3 SG; the CaCO3 concentration
 // of each check is in checks_json).
 const V36_SQL = 'ALTER TABLE report_mud ADD COLUMN caco3_on INTEGER NOT NULL DEFAULT 0; ALTER TABLE report_mud ADD COLUMN caco3_sg REAL;';
+// Schema v39 (Build 90): what the CaCO3 correction corrects: the LGS percentage ('pct') or the LGS value ('mass').
+const V39_SQL = 'ALTER TABLE report_mud ADD COLUMN caco3_mode TEXT;';
+const CACO3_MODES = ['pct', 'mass'];
 
 // A second fluid is kept when it has a check with a value.
 function clean2(f) {
@@ -67,7 +72,7 @@ function cleanOne(m) {
   // Water based mud: chlorides are taken as sodium chloride (no salt choice).
   return { fluid_type: fluid, salt_type: fluid === 'WBM' ? 'NaCl' : salt, weighting: m.weighting === 'unweighted' ? 'unweighted' : 'weighted', rheo_model: model,
     base_sg: num(m.base_sg), lgs_sg: num(m.lgs_sg), hgs_sg: num(m.hgs_sg), checks, extra,
-    caco3_on: !!m.caco3_on && m.caco3_on !== '0', caco3_sg: num(m.caco3_sg) ?? MudCalc.DEFAULTS.caco3_sg };
+    caco3_on: !!m.caco3_on && m.caco3_on !== '0', caco3_sg: num(m.caco3_sg) ?? MudCalc.DEFAULTS.caco3_sg, caco3_mode: CACO3_MODES.includes(m.caco3_mode) ? m.caco3_mode : 'pct' };
 }
 
 const FT = 0.3048;
@@ -130,7 +135,7 @@ const methods = {
       const fluid = prev ? prev.fluid_type : MudCalc.fluidOf(report.mud_type);
       // The additional properties of the previous report are carried forward without their values.
       m = prev ? { fluid_type: prev.fluid_type, salt_type: prev.salt_type, weighting: prev.weighting, base_sg: prev.base_sg, lgs_sg: prev.lgs_sg, hgs_sg: prev.hgs_sg, rheo_model: prev.rheo_model,
-        caco3_on: prev.caco3_on, caco3_sg: prev.caco3_sg,
+        caco3_on: prev.caco3_on, caco3_sg: prev.caco3_sg, caco3_mode: prev.caco3_mode,
         extra: JSON.parse(prev.extra_json || '[]').map((x) => ({ name: x.name, unit: x.unit, values: [] })) }
         : { fluid_type: fluid, salt_type: fluid === 'WBM' ? 'NaCl' : 'CaCl2', base_sg: MudCalc.DEFAULTS.base_sg[fluid], lgs_sg: MudCalc.DEFAULTS.lgs_sg, hgs_sg: MudCalc.DEFAULTS.hgs_sg, rheo_model: 'bingham' };
       carried = !!prev;
@@ -193,11 +198,11 @@ const methods = {
     const res = MudCalc.evaluateAll(v, spec && spec.limits, spec2 && spec2.limits);
     if (strict && res.errors.length) throw new Error(`Correct these before saving: ${res.errors.map((e) => `[${sectionName(e.section)}] ${e.message}`).join(' ')}`);
     return this._tx(() => {
-      this._run(`INSERT INTO report_mud(report_id, fluid_type, salt_type, weighting, base_sg, lgs_sg, hgs_sg, rheo_model, checks_json, extra_json, fluid2_json, caco3_on, caco3_sg, updated_at, updated_by)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, datetime('now','localtime'), ?)
+      this._run(`INSERT INTO report_mud(report_id, fluid_type, salt_type, weighting, base_sg, lgs_sg, hgs_sg, rheo_model, checks_json, extra_json, fluid2_json, caco3_on, caco3_sg, caco3_mode, updated_at, updated_by)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?, datetime('now','localtime'), ?)
         ON CONFLICT(report_id) DO UPDATE SET fluid_type = excluded.fluid_type, salt_type = excluded.salt_type, weighting = excluded.weighting, base_sg = excluded.base_sg, lgs_sg = excluded.lgs_sg,
-          hgs_sg = excluded.hgs_sg, rheo_model = excluded.rheo_model, checks_json = excluded.checks_json, extra_json = excluded.extra_json, fluid2_json = excluded.fluid2_json, caco3_on = excluded.caco3_on, caco3_sg = excluded.caco3_sg, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-      [reportId, v.fluid_type, v.salt_type, v.weighting, v.base_sg, v.lgs_sg, v.hgs_sg, v.rheo_model, JSON.stringify(v.checks), JSON.stringify(v.extra), v.fluid2 ? JSON.stringify(v.fluid2) : null, v.caco3_on ? 1 : 0, v.caco3_sg, this._user()]);
+          hgs_sg = excluded.hgs_sg, rheo_model = excluded.rheo_model, checks_json = excluded.checks_json, extra_json = excluded.extra_json, fluid2_json = excluded.fluid2_json, caco3_on = excluded.caco3_on, caco3_sg = excluded.caco3_sg, caco3_mode = excluded.caco3_mode, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+      [reportId, v.fluid_type, v.salt_type, v.weighting, v.base_sg, v.lgs_sg, v.hgs_sg, v.rheo_model, JSON.stringify(v.checks), JSON.stringify(v.extra), v.fluid2 ? JSON.stringify(v.fluid2) : null, v.caco3_on ? 1 : 0, v.caco3_sg, v.caco3_mode, this._user()]);
       // The report list and the dashboard read the old check table, in the units of the general settings: keep it in step.
       const settings = this.getSettings();
       const mwU = Units.resolveUnit('mud_weight', settings.mw_unit || 'pcf') || 'pcf';
@@ -213,7 +218,7 @@ const methods = {
           pv: x.pv, yp: lb(x.yp), gel10s: lb(c.gel10s), gel10m: lb(c.gel10m), gel30m: lb(c.gel30m),
           api_fl: c.api_fl, hthp_fl: c.hthp_fl, hthp_temp: f(c.hthp_temp), cake: Units.fromCanonical(v.fluid_type === 'WBM' ? c.api_cake : c.hthp_cake, 'cake_thickness', '1/32in'),
           ph: c.ph, pm: c.pm, pf: c.pf, mf: c.mf, cl: c.cl, ca: c.ca, hardness: c.hardness, mbt: Units.fromCanonical(c.mbt, 'concentration', 'ppb'), sand: c.sand,
-          solids: x.total_solids, oil: c.oil, water: c.water, es: c.es, owr: x.ratio, lgs: x.lgs_vol, hgs: x.hgs_vol,
+          solids: x.total_solids, oil: c.oil, water: c.water, es: c.es, owr: x.ratio, lgs: MudCalc.lgsOf(x).vol, hgs: x.hgs_vol,
         };
         const keys = Object.keys(row);
         this._run(`INSERT INTO mud_checks(report_id, seq, ${keys.join(', ')}) VALUES (?, ?, ${keys.map(() => '?').join(', ')})`,
@@ -227,4 +232,4 @@ const methods = {
 };
 
 const perms = { getReportMud: 'read', validateReportMud: 'read', getMudSpec: 'read', getMudSpec2: 'read', previousReportMud: 'read', saveReportMud: 'edit' };
-module.exports = { methods, perms, CHECK_KEYS, V28_SQL, V36_SQL };
+module.exports = { methods, perms, CHECK_KEYS, V28_SQL, V36_SQL, V39_SQL };

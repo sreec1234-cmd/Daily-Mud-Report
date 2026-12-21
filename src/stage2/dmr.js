@@ -35,6 +35,10 @@ CREATE TABLE report_dmr (
 // treatment / comments.
 const V27_SQL = 'ALTER TABLE report_dmr ADD COLUMN treatment_html TEXT; ALTER TABLE report_dmr ADD COLUMN comments_html TEXT;';
 
+// Version 39 (Build 90): the daily mud engineer (ME) service rate of the report, typed in the Report header. The
+// mud engineer service lines of 18.0 take it as their rate, unless a line has a rate of its own (rate_manual).
+const V39_SQL = 'ALTER TABLE report_dmr ADD COLUMN me_rate REAL;';
+
 // ---------- units and text ----------
 const FT = 0.3048; const IN = 25.4; const BBL = 0.158987294928; const BBL_M3 = BBL; const PPG = 119.826427; const LB100 = 0.4788026;
 const PSI = 6.894757293; const PPB = 2.853010174; const GPM = 0.003785411784; const HP = 0.745699872; const LBF = 224.808943;
@@ -121,7 +125,9 @@ function cleanLines(v) {
   let a = v;
   if (typeof a === 'string') { try { a = JSON.parse(a); } catch (e) { a = []; } }
   if (!Array.isArray(a)) return [];
-  return a.map((l) => { const sid = num(l && l.section_id); return { description: str(l && l.description), section_id: sid !== null && sid > 0 ? sid : null, qty: num(l && l.qty), rate: num(l && l.rate) }; })
+  // rate_manual (Build 90): a mud engineer service line with a rate of its own, which the ME service rate of the
+  // Report header does not change.
+  return a.map((l) => { const sid = num(l && l.section_id); return { description: str(l && l.description), section_id: sid !== null && sid > 0 ? sid : null, qty: num(l && l.qty), rate: num(l && l.rate), ...(l && l.rate_manual ? { rate_manual: true } : {}) }; })
     .filter((l) => l.description || l.qty !== null || l.rate !== null);
 }
 const lineCost = (l) => (l.qty !== null && l.rate !== null ? l.qty * l.rate : null);
@@ -168,6 +174,8 @@ const methods = {
       treatment: saved ? saved.treatment : null, comments: saved ? saved.comments : null,
       treatment_html: saved ? saved.treatment_html || null : null, comments_html: saved ? saved.comments_html || null : null,
       pump_pressure_kpa: saved ? saved.pump_pressure_kpa : null, bhct_c: saved ? saved.bhct_c : null,
+      // Build 90: the daily ME service rate (Report header), carried from the previous report until it is changed.
+      me_rate: saved ? num(saved.me_rate) : prev ? num(prev.me_rate) : null,
       // Lines carried from the previous report are charged to the section of this report.
       engineering: saved ? saved.engineering : prev ? prev.engineering.map((l) => ({ ...l, section_id: report.section_id || l.section_id })) : [],
       services: saved ? saved.services : prev ? prev.services.map((l) => ({ ...l, qty: null, section_id: report.section_id || l.section_id })) : [],
@@ -238,7 +246,7 @@ const methods = {
     if (!report) throw new Error('Report not found.');
     const cur = this.getDmr(reportId);
     const d = {};
-    for (const k of ['project_id', 'treatment', 'comments', 'treatment_html', 'comments_html', 'pump_pressure_kpa', 'bhct_c', 'engineering', 'services']) d[k] = d0 && Object.prototype.hasOwnProperty.call(d0, k) ? d0[k] : cur[k];
+    for (const k of ['project_id', 'treatment', 'comments', 'treatment_html', 'comments_html', 'pump_pressure_kpa', 'bhct_c', 'engineering', 'services', 'me_rate']) d[k] = d0 && Object.prototype.hasOwnProperty.call(d0, k) ? d0[k] : cur[k];
     // Formatted remarks: kept as clean HTML (only the formatting the editor offers) and as plain text. HTML given (a
     // string) wins; plain text given without its HTML drops the formatting.
     for (const k of ['treatment', 'comments']) {
@@ -253,7 +261,11 @@ const methods = {
     const pp = num(d.pump_pressure_kpa); const bhct = num(d.bhct_c);
     if (pp !== null && pp < 0) throw new Error('Pump pressure cannot be negative.');
     if (bhct !== null && (bhct < -50 || bhct > 400)) throw new Error('BHCT looks wrong (must be -50 to 400 °C).');
+    const meRate = num(d.me_rate);
+    if (meRate !== null && meRate < 0) throw new Error('The ME service rate cannot be negative.');
     const eng = cleanLines(d.engineering); const svc = cleanLines(d.services);
+    // Build 90: the mud engineer service lines take the ME service rate of the day, unless a line has its own rate.
+    if (meRate !== null) for (const l of eng) if (!l.rate_manual) l.rate = meRate;
     for (const l of [...eng, ...svc]) {
       if ((l.qty !== null && l.qty < 0) || (l.rate !== null && l.rate < 0)) throw new Error('Quantities and rates cannot be negative.');
       if (!l.description) throw new Error('Every engineering and services line needs a description.');
@@ -263,15 +275,15 @@ const methods = {
     if (eng.length > 5) throw new Error('At most 5 engineering lines (the format has 5 rows).');
     if (svc.length > 9) throw new Error('At most 9 services lines (the format has 9 rows).');
     return this._tx(() => {
-      this._run(`INSERT INTO report_dmr(report_id, project_id, treatment, comments, treatment_html, comments_html, pump_pressure_kpa, bhct_c, engineering_json, services_json, updated_at, updated_by)
-        VALUES (?,?,?,?,?,?,?,?,?,?, datetime('now','localtime'), ?)
+      this._run(`INSERT INTO report_dmr(report_id, project_id, treatment, comments, treatment_html, comments_html, pump_pressure_kpa, bhct_c, engineering_json, services_json, me_rate, updated_at, updated_by)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?, datetime('now','localtime'), ?)
         ON CONFLICT(report_id) DO UPDATE SET project_id = excluded.project_id, treatment = excluded.treatment, comments = excluded.comments,
           treatment_html = excluded.treatment_html, comments_html = excluded.comments_html,
           pump_pressure_kpa = excluded.pump_pressure_kpa, bhct_c = excluded.bhct_c, engineering_json = excluded.engineering_json,
-          services_json = excluded.services_json, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-      [reportId, str(d.project_id), str(d.treatment), str(d.comments), str(d.treatment_html), str(d.comments_html), pp, bhct, JSON.stringify(eng), JSON.stringify(svc), this._user()]);
-      this._audit({ well_id: report.well_id, module: 'dmr', action: 'save-dmr', entity: 'reports', entity_id: reportId, details: { engineering: eng.length, services: svc.length } });
-      return { saved: true };
+          services_json = excluded.services_json, me_rate = excluded.me_rate, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+      [reportId, str(d.project_id), str(d.treatment), str(d.comments), str(d.treatment_html), str(d.comments_html), pp, bhct, JSON.stringify(eng), JSON.stringify(svc), meRate, this._user()]);
+      this._audit({ well_id: report.well_id, module: 'dmr', action: 'save-dmr', entity: 'reports', entity_id: reportId, details: { engineering: eng.length, services: svc.length, me_rate: meRate } });
+      return { saved: true, me_rate: meRate, engineering: eng };
     });
   },
 
@@ -563,6 +575,8 @@ const methods = {
     const rowsMud = (c, x, i, fl = mud, name = checkName) => {
       const ex = extrasOf(fl);
       const fw = num(c.water) !== null ? c.water / 100 : null;
+      // Build 90: with the CaCO3 correction of 10.0 on, the LGS rows (%vol and lb/bbl) carry the corrected LGS.
+      const lgs = MudCalc.lgsOf(x);
       const base = {
         36: name, 37: c.source || '', 38: c.time || '', 39: f(degF(c.flowline_temp), 1), 40: f(ft(c.depth), 1), 41: f(ppg(c.mw), 2), 42: f(c.fv, 1),
         43: f(degF(c.rheo_temp), 1), 44: f(x.pv, 1), 45: f(lb100(x.yp), 1), 46: pair(c.r600, c.r300, 0), 47: pair(c.r200, c.r100, 0), 48: pair(c.r6, c.r3, 0),
@@ -575,7 +589,7 @@ const methods = {
           55: f(x.total_solids, 1), 56: f(c.oil, 1), 57: f(c.water, 1), 58: f(c.sand, 2), 59: f(lbbbl(c.mbt), 2), 60: f(c.ph, 2), 61: f(c.pm, 2), 62: f(c.pf, 2), 63: f(c.mf, 2),
           64: f0(c.ca), 65: f0(c.cl), 66: f0(c.hardness), 67: f(lime, 2), 68: exv(ex.k, i, 0), 69: exv(ex.mu, i, 0), 70: f(x.corrected_solids, 1), 71: exv(ex.fine, i),
           73: f(x.brine_sg, 2), 74: num(x.brine_vol) !== null && num(c.water) !== null ? f(x.brine_vol - c.water, 1) : '', 75: f(x.corrected_solids, 1),
-          76: f(x.lgs_vol, 1), 77: f(lbbbl(x.lgs_kgm3), 2), 78: f(x.hgs_vol, 1), 79: f(lbbbl(x.hgs_kgm3), 2), 80: f(x.solids_sg, 2),
+          76: f(lgs.vol, 1), 77: f(lbbbl(lgs.kgm3), 2), 78: f(x.hgs_vol, 1), 79: f(lbbbl(x.hgs_kgm3), 2), 80: f(x.solids_sg, 2),
         };
       }
       return {
@@ -583,23 +597,25 @@ const methods = {
         56: x.ratio || '', 57: f(c.pom, 2), 58: f(lbbbl(x.lime), 2), 59: f0(c.cl), 60: f(x.corrected_solids, 1), 61: f(x.salt_wt, 1), 62: f0(x.wps_ppm),
         63: f(x.salt_wt, 1), 64: f0(x.salt_mgl), 65: num(x.brine_sg) !== null ? f(x.brine_sg * 8.345404, 2) : '', 66: f(x.brine_vol, 1), 67: f0(c.es),
         68: exv(ex.aw, i, 2), 69: exv(ex.fine, i), 70: exv(ex.coarse, i),
-        73: num(x.brine_sg) !== null ? f(x.brine_sg * 8.345404, 2) : '', 74: f(x.brine_vol, 1), 75: f(x.lgs_vol, 1), 76: f(lbbbl(x.lgs_kgm3), 2), 77: f(x.hgs_vol, 1),
+        73: num(x.brine_sg) !== null ? f(x.brine_sg * 8.345404, 2) : '', 74: f(x.brine_vol, 1), 75: f(lgs.vol, 1), 76: f(lbbbl(lgs.kgm3), 2), 77: f(x.hgs_vol, 1),
         78: f(lbbbl(x.hgs_kgm3), 2), 79: f(x.solids_sg, 2), 80: f(fl.base_sg, 2), 81: f(fl.lgs_sg, 2),
       };
     };
     checks.forEach((c, i) => { const r = rowsMud(c, calc[i] || {}, i); for (const [n, v] of Object.entries(r)) D[`${CHECK_COLS[i]}${n}`] = v; });
     const name2 = f2 ? `${f2Name(f2)} (Fluid 2)` : '';
     cols2.forEach(({ c, j, col }) => { const r = rowsMud(c, calc2[j] || {}, j, f2, name2); for (const [n, v] of Object.entries(r)) D[`${col}${n}`] = v; D[`${col}35`] = j ? `Fluid 2 #${j + 1}` : 'Fluid 2'; });
-    // Optional (10.0): the LGS corrected for calcium carbonate, on the free row of the layout (OBM 71, WBM 81).
+    // Optional (10.0): the LGS corrected for calcium carbonate. Build 90: the LGS rows of the layout carry the corrected
+    // LGS (%vol and lb/bbl); the free row of the layout (OBM 71, WBM 81) keeps the LGS before the correction.
+    const uncorr = (x) => (MudCalc.lgsOf(x).corrected ? f(x.lgs_vol, 1) : '');
     if (mud.caco3_on) {
       const row = W ? 81 : 71;
-      D[`A${row}`] = 'LGS corr. for CaCO3'; D[`L${row}`] = '%';
-      checks.forEach((c, i) => { D[`${CHECK_COLS[i]}${row}`] = f((calc[i] || {}).lgs_corr_vol, 1); });
+      D[`A${row}`] = 'LGS before CaCO3 corr.'; D[`L${row}`] = '%';
+      checks.forEach((c, i) => { D[`${CHECK_COLS[i]}${row}`] = uncorr(calc[i] || {}); });
     }
     if (f2 && f2.caco3_on && cols2.length) {
       const row = W ? 81 : 71;
-      D[`A${row}`] = 'LGS corr. for CaCO3'; D[`L${row}`] = '%';
-      cols2.forEach(({ j, col }) => { D[`${col}${row}`] = f((calc2[j] || {}).lgs_corr_vol, 1); });
+      D[`A${row}`] = 'LGS before CaCO3 corr.'; D[`L${row}`] = '%';
+      cols2.forEach(({ j, col }) => { D[`${col}${row}`] = uncorr(calc2[j] || {}); });
     }
     // Values outside the mud programme are marked.
     const marks = [];
@@ -970,4 +986,4 @@ const methods = {
 };
 
 const perms = { getDmr: 'read', saveDmr: 'edit', generateDmr: 'read', previewDmr: 'read' };
-module.exports = { methods, perms, V19_SQL, V27_SQL, formatFor, f, mdy, noZero };
+module.exports = { methods, perms, V19_SQL, V27_SQL, V39_SQL, formatFor, f, mdy, noZero };

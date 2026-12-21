@@ -1,6 +1,6 @@
 'use strict';
 // RECAP: product consumption and fluid lines linked to a hole section; interval cumulative usage, monthly product
-// usage and monthly fluid transactions (delivered and backload). Synthetic data only.
+// usage and monthly fluid transactions (whole mud received). Synthetic data only.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { MudDatabase } = require('../src/db');
@@ -98,14 +98,16 @@ test('consumption and fluid lines keep their interval / section; the RECAP adds 
   assert.equal(mp.header.contract_ref, 'CN-1');
   assert.equal(db.recapMonthlyProducts(wellId, { month: '2026-12' }).products.length, 0);
 
-  // Monthly fluid transactions: delivered and backload, as the tracking sheet (500 × 13.89 = 6,945; 100 × 23.22 = 2,322).
+  // Monthly fluid transactions (Build 90): only the whole mud received (500 × 13.89 = 6,945); the base fluid, the
+  // losses and the backload are left out.
   const mf = db.recapMonthlyFluids(wellId, { month: '2026-11' });
-  assert.equal(mf.delivered.length, 1); assert.equal(mf.backload.length, 1);
-  const d = mf.delivered[0]; const k = mf.backload[0];
+  assert.equal(mf.received.length, 1); assert.equal(mf.backload, undefined);
+  const d = mf.received[0];
   assert.equal(d.reference, 'DN-001'); assert.equal(d.fluid, 'SYN-OBM-11 · OBM MW-11.0'); near(d.mw_kgm3, 11 * 119.826427, 1e-9);
   near(d.rate_m3 * BBL, 13.89, 1e-9); near(d.volume_m3, 500 * BBL); near(d.cost, 6945, 1e-9);
-  assert.equal(k.reference, 'BL-007'); near(k.rate_m3 * BBL, 23.22, 1e-9); near(k.cost, 2322, 1e-9);
-  near(mf.totals.delivered_cost, 6945, 1e-9); near(mf.totals.backload_cost, 2322, 1e-9); near(mf.totals.net_m3, 400 * BBL); near(mf.totals.base_fluid_m3, 2);
+  near(d.cum_period_m3, 500 * BBL); near(d.cum_well_m3, 500 * BBL);
+  near(mf.totals.received_cost, 6945, 1e-9); near(mf.totals.received_m3, 500 * BBL); near(mf.totals.cum_m3, 500 * BBL); near(mf.totals.before_m3, 0);
+  assert.deepEqual(mf.monthly.map((m) => [m.month, m.lines]), [['2026-11', 1]]);
 
   // Excel export.
   const bytes = await db.recapWorkbook({ title: 'T', sheet: 'S', header: [['Well', 'SYN-R']], tables: [{ title: 'P', columns: ['A', 'B'], rows: [['x', 1.5]], foot: ['Total', 1.5] }] });

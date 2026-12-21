@@ -9,7 +9,7 @@ const path = require('path');
 const initSqlJs = require('sql.js');
 const { migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, migrateV7, migrateV8, migrateV9, migrateV10, migrateV11, migrateV12, migrateV13, migrateV14, migrateV15, migrateV16, migrateV17, migrateV18, migrateV19, migrateV20, migrateV21, migrateV22, migrateV23, migrateV24, migrateV25, migrateV26, migrateV27, migrateV28, migrateV29, migrateV30, migrateV31 } = require('./stage1/core');
 
-const SCHEMA_VERSION = 38;
+const SCHEMA_VERSION = 39;
 // Whole mud received in 14.0 Fluid inventory is part of the daily cost.
 const { FLUID_COST_SQL } = require('./stage2/reportfluids');
 
@@ -675,6 +675,21 @@ class MudDatabase {
       } catch (err) {
         this.db.run('ROLLBACK');
         throw new Error(`Database upgrade to version 38 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
+    if (v < 39) {
+      // Build 90: what the CaCO3 correction of 10.0 corrects (LGS % or LGS value), and the daily ME service rate.
+      this.db.run('BEGIN');
+      try {
+        // Only the columns not there yet (a database set back to an older version keeps its columns).
+        const has = (t, c) => this._all(`PRAGMA table_info(${t})`).some((x) => x.name === c);
+        if (!has('report_mud', 'caco3_mode')) this.db.exec(require('./stage2/mud').V39_SQL);
+        if (!has('report_dmr', 'me_rate')) this.db.exec(require('./stage2/dmr').V39_SQL);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 39 failed, nothing was changed: ${err.message}`);
       }
       this._migrated = true;
     }
