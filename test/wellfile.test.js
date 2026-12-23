@@ -25,7 +25,7 @@ function figures(db, id) {
   const fl = db.getReportFluids(id).check; const c = db.concentrationReport(id, {});
   return {
     cost: db.getReportInventory(id).check.totals, day: db.listReports(db._scalar('SELECT well_id FROM reports WHERE id = ?', [id])).map((r) => [r.report_no, r.md, r.tvd, r.daily_cost]),
-    tanks: fl.locations.map((l) => [l.name, l.opening_m3, l.closing_m3]), totals: { ...fl.totals, fill_loc: null, fill_parts: (fl.totals.fill_parts || []).map((p) => p.volume_m3) }, errors: fl.errors,
+    tanks: fl.locations.map((l) => [l.name, l.opening_m3, l.closing_m3]), totals: { ...fl.totals, fill_loc: null, fill_parts: (fl.totals.fill_parts || []).map((p) => p.volume_m3), fill_tanks: (fl.totals.fill_tanks || []).map((p) => p.before_m3) }, errors: fl.errors,
     conc: c.products.map((p) => [p.name, p.balance_kg]), hyd: db.hydraulicsReport(id, {}).results,
   };
 }

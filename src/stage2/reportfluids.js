@@ -211,11 +211,38 @@ function splitFill(fill, pits, dist, tol = 1e-6) {
   if (Math.abs(diff) <= tl && T > 1e-9 && Math.abs(diff) > 1e-12) { const k = mag / T; for (const d of typed) d.volume_m3 *= k; diff = 0; }
   let error = null;
   if (mag > 1e-6 || T > 1e-6) {
-    const verb = sgn > 0 ? 'take from the tanks' : 'put back into the tanks';
-    if (diff > tl) error = `${+T.toFixed(3)} of the ${+mag.toFixed(3)} m³ is typed; ${+diff.toFixed(3)} m³ still to ${verb}.`;
-    else if (diff < -tl) error = `${+T.toFixed(3)} m³ is typed but the hole ${sgn > 0 ? 'takes' : 'gives back'} only ${+mag.toFixed(3)} m³ today (${+(-diff).toFixed(3)} m³ too much).`;
+    if (Math.abs(diff) > tl) error = `the volumes typed before for each tank add up to ${+T.toFixed(3)} m³, but the hole ${sgn > 0 ? 'takes' : 'gives back'} ${+mag.toFixed(3)} m³ today. Let the program share it over the tanks.`;
   }
   return { parts: typed, typed: T, error };
+}
+// Build 92: the hole fill shared over the tanks of a system by the program (no tank is typed any more).
+//   Mud for the hole: first the part of a mix put into the hole (+ Hole), from the tank it was mixed in (mixHole), then
+//   the rest from every tank of the system in proportion to the mud it holds; never more than the tanks hold (short_m3:
+//   what is missing). Mud back from a smaller hole goes into the room left in the tanks when it fits, else by volume.
+// pits: tanks of the system in service; before(l): volume of a tank before the fill.
+function shareFill(fill, pits, before, mixHole = new Map()) {
+  const parts = new Map(); const mag = Math.abs(fill);
+  if (!(mag > EPS)) return { parts: [], short_m3: 0 };
+  const put = (k, v) => { if (v > 1e-12) parts.set(k, (parts.get(k) || 0) + v); };
+  const spread = (list, q) => { const W = list.reduce((a, [, w]) => a + w, 0); for (const [l, w] of list) put(l.key, q * w / W); };
+  let short = 0;
+  if (fill > 0) {
+    const H = [...mixHole.values()].reduce((a, v) => a + v, 0); const k = H > mag ? mag / H : 1;
+    for (const [key, v] of mixHole) put(key, v * k);
+    const rest = mag - Math.min(H, mag);
+    if (rest > 1e-9) {
+      const w = pits.map((l) => [l, Math.max(0, before(l) - (mixHole.get(l.key) || 0))]).filter(([, v]) => v > 1e-9);
+      const have = w.reduce((a, [, v]) => a + v, 0);
+      if (have > 1e-9) spread(w, Math.min(rest, have));
+      short = Math.max(0, rest - have);
+    }
+  } else {
+    const room = pits.map((l) => [l, l.capacity_m3 > 0 ? Math.max(0, l.capacity_m3 - before(l)) : null]);
+    const fits = room.every(([, r]) => r !== null) && room.reduce((a, [, r]) => a + r, 0) >= mag;
+    const vol = pits.map((l) => [l, Math.max(0, before(l))]);
+    spread(fits ? room : vol.some(([, v]) => v > 1e-9) ? vol : pits.map((l) => [l, 1]), mag);
+  }
+  return { parts: [...parts].map(([key, v]) => ({ key, volume_m3: Math.sign(fill) * v, auto: true })), short_m3: short };
 }
 // Daily cost of whole mud received on a report (SQL, for the report list and dashboard).
 const FLUID_COST_SQL = (rid) => `(SELECT COALESCE(SUM(ft.volume_m3 / ft.price_unit_m3 * ft.unit_price), 0) FROM report_fluid_tx ft
@@ -305,7 +332,7 @@ function evaluateFluids(locs, tx, o = {}) {
   if (productUnknown) warnings.push({ section: SECTION, message: `${productUnknown} product line${productUnknown > 1 ? 's' : ''} of 13.0 not counted in the volume (no pack size or SG in the master inventory).` });
   // Hole: the calculated volume; the change and the hole losses are made up from the fill pit.
   const holeLoc = byKey.get(HOLE);
-  let fill = 0; let fillLoc = null; let fillParts = []; let fillTanks = []; let fillTaken = 0;
+  let fill = 0; let fillLoc = null; let fillParts = []; let fillTanks = []; let fillTaken = 0; let fillAuto = false; let fillShort = 0;
   if (auto) {
     const s = sums.get(HOLE);
     const before = holeLoc.opening_m3 + s.transfer_in - s.transfer_out_int - s.loss - s.sent_out + s.adj + s.whole_mud + s.base_fluid + s.water + s.built;
@@ -313,7 +340,8 @@ function evaluateFluids(locs, tx, o = {}) {
     s.fill += fill;
     const sysFill = SYS_LOC[hole.fill_loc] || null;
     if (sysFill) {
-      // The Active or the Reserve system: the fill is taken from its tanks in service as the user types it for each tank.
+      // The Active or the Reserve system: the program shares the fill over its tanks in service (Build 92); the volumes
+      // typed for each tank on a report saved before are kept.
       const pits = locs.filter((l) => l.kind === 'pit' && l.system === sysFill && l.status !== 'Out of service');
       const before = (l) => { const x = sums.get(l.key); return l.opening_m3 + x.base_fluid + x.water + x.built + x.product + x.weight + x.whole_mud + x.transfer_in - x.transfer_out_int - x.loss - x.sent_out + x.adj; };
       if (pits.length) {
@@ -349,7 +377,18 @@ function evaluateFluids(locs, tx, o = {}) {
             }
           } else if (H > 0 && Math.abs(T + H - fill) <= tl) dist = merge([...typed.map((d) => ({ loc: String(d.loc), volume_m3: num(d.volume_m3) })), ...hParts(1)]);
         }
-        const sp = splitFill(fill, pits, dist, hole.fill_tol);
+        const keysOf = new Set(pits.map((l) => l.key));
+        const anyTyped = (Array.isArray(dist) ? dist : []).some((d) => d && keysOf.has(String(d.loc)) && num(d.volume_m3) > 0);
+        let sp;
+        if (anyTyped) sp = splitFill(fill, pits, dist, hole.fill_tol);
+        else {
+          fillAuto = true;
+          // Losses and equalized levels worked out after the fill do not change how it was shared (fill_fixed).
+          const mh = new Map([...(hole.mix_hole || [])].filter(([k, v]) => v > 1e-9 && (byKey.get(k) || {}).kind === 'pit'));
+          const a = hole.fill_fixed || shareFill(fill, pits, before, mh);
+          fillShort = a.short_m3 > Math.max(1e-6, num(hole.fill_tol) || 0) ? a.short_m3 : 0;
+          sp = { parts: a.parts, error: fillShort ? `the hole takes ${+fill.toFixed(3)} m³ today, but the tanks hold ${+a.short_m3.toFixed(3)} m³ less than that. Take it from the other system, or put more mud into these tanks (receipt, mixing or tank transfer).` : null };
+        }
         fillLoc = hole.fill_loc; fillTanks = pits.map((l) => ({ key: l.key, before_m3: before(l) }));
         fillParts = sp.parts.map((p) => ({ ...p, before_m3: before(byKey.get(p.key)) }));
         for (const p of sp.parts) sums.get(p.key).fill -= p.volume_m3;
@@ -437,7 +476,7 @@ function evaluateFluids(locs, tx, o = {}) {
     active_m3: sumOf('closing_m3', sys('active')), hole_m3: sumOf('closing_m3', sys(HOLE)), reserve_m3: sumOf('closing_m3', sys('reserve')),
     capacity_m3: locations.filter((l) => l.kind === 'pit').reduce((a, l) => a + (l.capacity_m3 || 0), 0),
     mixed_m3: totals.base_fluid_m3 + totals.water_m3 + totals.built_m3 + totals.product_m3 + totals.weight_m3,
-    hole_fill_m3: fill, fill_tol_m3: hole.fill_tol || 1e-6, fill_loc: fillLoc, fill_parts: fillParts, fill_tanks: fillTanks, hole_untaken_m3: fill - fillTaken, hole_auto: auto, measured: locations.filter((l) => l.measured_m3 !== null).length, transactions: tx.length,
+    hole_fill_m3: fill, fill_tol_m3: hole.fill_tol || 1e-6, fill_loc: fillLoc, fill_parts: fillParts, fill_tanks: fillTanks, hole_untaken_m3: fill - fillTaken, fill_auto: fillAuto, fill_by_program: fillAuto || !(Array.isArray(hole.fill_dist) ? hole.fill_dist : []).some((d) => d && num(d.volume_m3) > 0), fill_short_m3: fillShort, hole_auto: auto, measured: locations.filter((l) => l.measured_m3 !== null).length, transactions: tx.length,
     stock_value: stock.reduce((a, s) => a + (s.value || 0), 0),
   });
   totals.circulating_m3 = totals.active_m3 + totals.hole_m3;
@@ -556,7 +595,8 @@ const methods = {
     const mixFillsHole = MIX.cleanMixes(mixes || []).some((m) => !m.tank && m.transfers.some((t) => t.to === HOLE));
     if (calc.ok && firstReport) holeLoc.opening_m3 = mixFillsHole ? 0 : calc.hole_m3;
     const pits = locs.filter((l) => l.kind === 'pit');
-    const defFill = (pits.find((l) => l.pit_type === 'Active') || pits.find((l) => l.pit_type === 'Suction') || pits.find((l) => l.system === 'active') || pits[0] || {}).key || null;
+    // Build 92: a report not saved yet takes the mud for the hole from the whole Active system.
+    const defFill = pits.some((l) => l.system === 'active' && l.status !== 'Out of service') ? 'sys:active' : (pits.find((l) => l.pit_type === 'Active') || pits.find((l) => l.pit_type === 'Suction') || pits.find((l) => l.system === 'active') || pits[0] || {}).key || null;
     const hasSys = (s) => pits.some((l) => l.system === s);
     const fillLoc = data.fill_loc && (locs.some((l) => l.key === data.fill_loc) || (SYS_LOC[data.fill_loc] && hasSys(SYS_LOC[data.fill_loc]))) ? data.fill_loc : defFill;
     // Fluid stock opening from the earlier reports.
@@ -591,8 +631,17 @@ const methods = {
     // Build 87: on the day of a mud conversion (and for the report worked out without it, which gives the volumes before
     // it), a hole fill from a system with no volume typed for its tanks is taken from them by the program.
     const convDay = !!data.conv_base || !!(data.conv && ((data.conv.empty || []).length || (data.conv.fill || []).length));
-    const opts = { products, measured, hole: { calc, fill_loc: fillLoc, fill_dist: fillDist, fill_tol: fillTol, conv_day: convDay }, fluids, round_m3: fillTol };
+    // The part of each mix put into the hole, by the tank it is mixed in: taken from there first.
+    const mixHole = new Map();
+    if (SYS_LOC[fillLoc] && this._mixesReady) {
+      for (const m of this._mixesReady(report, mixes || [], { tx: invTx, fillLoc })) {
+        const booked = include ? m.mixed_m3 || 0 : (m.water_m3 || 0) + (m.base_m3 || 0);
+        for (const d of m.tank ? [] : MIX.shares(m)) if (d.t.to === HOLE && d.t.auto) mixHole.set(String(d.pit), (mixHole.get(String(d.pit)) || 0) + booked * d.f);
+      }
+    }
+    const opts = { products, measured, hole: { mix_hole: mixHole, calc, fill_loc: fillLoc, fill_dist: fillDist, fill_tol: fillTol, conv_day: convDay }, fluids, round_m3: fillTol };
     let res = evaluateFluids(locs, data.tx, opts);
+    if (res.totals.fill_auto) opts.hole.fill_fixed = { parts: res.totals.fill_parts.map(({ key, volume_m3, auto }) => ({ key, volume_m3, auto })), short_m3: res.totals.fill_short_m3 };
     // Losses from the Active or the Reserve system: split over its tanks by their volume before the loss.
     const sysTx = splitSysLosses(res.locations, data.tx);
     if (sysTx.length) { res = evaluateFluids(locs, [...data.tx, ...sysTx], opts); res.rows = res.rows.slice(0, data.tx.length); }
@@ -860,8 +909,8 @@ const methods = {
       const holeJson = res.hole && res.hole.ok ? JSON.stringify({ ...res.hole, intervals: undefined }) : null;
       const roles = Object.fromEntries((res.role_changes || []).map((x) => [x.key, x.to]));
       const fl = t.fill_loc || res.fill_loc;
-      // Build 87: on a conversion day a fill left to the program is saved as nothing typed ([]), not as the parts it booked.
-      const fillJ = SYS_LOC[fl] ? JSON.stringify({ dist: res.fill_dist || (res.conv_day ? [] : null), parts: (t.fill_parts || []).map((p) => ({ key: p.key, volume_m3: p.volume_m3 })) }) : null;
+      // A fill shared by the program is saved as nothing typed ([]), not as the parts it booked.
+      const fillJ = SYS_LOC[fl] ? JSON.stringify({ dist: t.fill_auto ? [] : res.fill_dist || [], parts: (t.fill_parts || []).map((p) => ({ key: p.key, volume_m3: p.volume_m3 })) }) : null;
       this._run(`INSERT INTO report_fluid(report_id, include_treatment, measured, fill_loc, hole_m3, hole_fill_m3, hole_json, roles_json, equal_json, fill_json, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'), ?)
         ON CONFLICT(report_id) DO UPDATE SET include_treatment = excluded.include_treatment, measured = excluded.measured, fill_loc = excluded.fill_loc, hole_m3 = excluded.hole_m3,
           hole_fill_m3 = excluded.hole_fill_m3, hole_json = excluded.hole_json, fill_json = excluded.fill_json, roles_json = excluded.roles_json, equal_json = excluded.equal_json, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
@@ -968,7 +1017,7 @@ function volumeBalance(res, txIn, lim = VTOL) {
   const dTr = tin - tout + (t.fill_loc ? fill : 0) - (SYS_LOC[t.fill_loc] ? (t.hole_untaken_m3 || 0) : 0);
   const untaken = t.hole_auto && SYS_LOC[t.fill_loc] ? t.hole_untaken_m3 || 0 : 0;
   add('transfers', 'Internal transfers and hole fill: out = in', Math.abs(dTr) <= TOL && Math.abs(untaken) <= TOL, `transfers out ${V(tout)}, in ${V(tin)}${t.hole_auto ? `; hole fill ${V(t.hole_fill_m3 || 0)} ${SYS_LOC[t.fill_loc] ? `from ${(t.fill_parts || []).length} tank${(t.fill_parts || []).length === 1 ? '' : 's'} of the ${SYS_LOC[t.fill_loc] === 'active' ? 'Active' : 'Reserve'} system${Math.abs(t.hole_untaken_m3 || 0) > 1e-9 ? ` (${V(t.hole_untaken_m3)} not yet taken from a tank)` : ''}` : t.fill_loc ? 'from the fill pit' : 'from no pit'}` : ''}`, dTr,
-    Math.abs(untaken) > TOL ? [{ untaken_m3: untaken, fill_m3: t.hole_fill_m3 || 0, system: SYS_LOC[t.fill_loc] }] : []);
+    Math.abs(untaken) > TOL ? [{ untaken_m3: untaken, fill_m3: t.hole_fill_m3 || 0, system: SYS_LOC[t.fill_loc], short_m3: t.fill_short_m3 || 0 }] : []);
   // 4. Receipts: the volume received is all in tanks.
   const groups = groupsOf((txIn || []).filter((x) => x.tx_type === 'receipt'));
   const open = groups.filter((g) => g.total !== null && Math.abs(g.total - g.sum) > 1e-6);
@@ -1020,4 +1069,4 @@ function fillPartsOf(f) {
   if (Array.isArray(j.parts)) return j.parts.filter((p) => p && p.key).map((p) => ({ key: String(p.key), volume_m3: num(p.volume_m3) || 0 }));
   return f && f.fill_loc && !isSysLoc(f.fill_loc) && num(f.hole_fill_m3) !== null ? [{ key: f.fill_loc, volume_m3: num(f.hole_fill_m3) }] : [];
 }
-module.exports = { V30_SQL, V29_SQL, fillPartsOf, fillJson, splitFill, SYS_LOC, volumeBalance, splitSysLosses, collapseSysLosses, collapseReceipts, expandReceipts, methods, perms, V11_SQL, V12_SQL, FLUID_COST_SQL, evaluateFluids, moves, stockMoves, priceUnitM3, lossGroup, SECTION, TYPES, HOLE, ACTIVE_TYPES, LOSS_GROUPS, WHOLE_MUD };
+module.exports = { V30_SQL, V29_SQL, fillPartsOf, fillJson, splitFill, shareFill, SYS_LOC, volumeBalance, splitSysLosses, collapseSysLosses, collapseReceipts, expandReceipts, methods, perms, V11_SQL, V12_SQL, FLUID_COST_SQL, evaluateFluids, moves, stockMoves, priceUnitM3, lossGroup, SECTION, TYPES, HOLE, ACTIVE_TYPES, LOSS_GROUPS, WHOLE_MUD };

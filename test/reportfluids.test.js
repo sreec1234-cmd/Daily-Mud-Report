@@ -132,25 +132,23 @@ test('hole volume from the geometry: the change and the hole losses come out of 
   near(v2.locations.find((l) => l.key === String(active)).opening_m3, 18, 1e-9);
 });
 
-test('hole fill from the Active or the Reserve system: taken from its tanks as the user types, never split automatically; carried to the next report', async () => {
+test('hole fill from the Active or the Reserve system: shared over its tanks by the program, volumes typed before are kept; carried to the next report', async () => {
   const { db, wellId, active, reserve, r1 } = await setup();
   const active2 = db.savePit(wellId, { pit_code: 'P3', name: 'Active 2', pit_type: 'Active', shape: 'Rectangular', length_m: 6, width_m: 2.5, height_m: 2.4, initial_volume_m3: 30 });
   const geo = (md) => ({ md_m: md, bit_depth_m: md, casing: [{ description: '9-5/8"', id_mm: 8.835 * IN, top_md_m: 0, shoe_md_m: 1000 }], openhole: { hole_size_mm: 8.5 * IN, start_md_m: 1000, end_md_m: md } });
   db.saveReportS2(r1, { md_m: 1200, casing: [{ description: '9-5/8"', od_mm: 9.625 * IN, id_mm: 8.835 * IN, top_md_m: 0, shoe_md_m: 1000 }], openhole: { hole_size_mm: 8.5 * IN, start_md_m: 1000, end_md_m: 1200 } });
   const L = (res, k) => res.locations.find((l) => l.key === String(k));
   const loss = { tx_type: 'loss', sub_type: 'Formation (downhole)', from_loc: 'hole', volume_m3: 5 };
-  // Nothing chosen: the first Active pit fills the hole, as before.
-  const v0 = db.validateReportFluids(r1, { tx: [loss] });
-  assert.equal(v0.fill_loc, String(active)); near(L(v0, active).closing_m3, 15, 1e-9);
-  // The Active system with nothing typed: nothing is taken from any tank, the user is told what is still to type,
-  // and the balance shows the 5 m³ as not yet taken from a tank.
+  // Nothing chosen: the Active system fills the hole (Build 92).
+  assert.equal(db.validateReportFluids(r1, { tx: [loss] }).fill_loc, 'sys:active');
+  // Nothing typed: the 5 m³ is shared over the tanks in proportion to what each holds (20 and 30 m³).
   const v = db.validateReportFluids(r1, { tx: [loss], fill_loc: 'sys:active' });
   assert.equal(v.fill_loc, 'sys:active');
-  near(L(v, active).closing_m3, 20, 1e-9); near(L(v, active2).closing_m3, 30, 1e-9);
-  assert.match(v.errors.map((e) => e.message).join(' | '), /Hole fill from the Active system: 0 of the 5 m³ is typed; 5 m³ still to take from the tanks/);
-  near(v.totals.hole_untaken_m3, 5, 1e-9); near(v.totals.closing_m3, v.totals.balance_m3, 1e-9);
+  near(L(v, active).closing_m3, 18, 1e-9); near(L(v, active2).closing_m3, 27, 1e-9);
+  assert.equal(v.errors.length, 0, JSON.stringify(v.errors)); assert.equal(v.totals.fill_auto, true);
+  near(v.totals.hole_untaken_m3, 0, 1e-9); near(v.totals.closing_m3, v.totals.balance_m3, 1e-9);
   assert.deepEqual(v.totals.fill_tanks.map((x) => [x.key, x.before_m3]), [[String(active), 20], [String(active2), 30]]);
-  assert.ok(!v.balance.ok);
+  assert.ok(v.balance.ok);
   // Typed: 2 from Active 1 and 3 from Active 2.
   const v2 = db.validateReportFluids(r1, { tx: [loss], fill_loc: 'sys:active', fill_dist: [{ loc: String(active), volume_m3: 2 }, { loc: String(active2), volume_m3: 3 }] });
   near(L(v2, active).closing_m3, 18, 1e-9); near(L(v2, active2).closing_m3, 27, 1e-9); near(v2.totals.hole_untaken_m3, 0, 1e-9);
@@ -160,15 +158,15 @@ test('hole fill from the Active or the Reserve system: taken from its tanks as t
   const vr = db.validateReportFluids(r1, { tx: [loss], fill_loc: 'sys:active', fill_dist: [{ loc: String(active), volume_m3: 2 }, { loc: String(active2), volume_m3: 3.005 }] });
   assert.equal(vr.errors.length, 0, JSON.stringify(vr.errors)); near(vr.totals.hole_untaken_m3, 0, 1e-9); assert.ok(vr.balance.ok);
   near(L(vr, active).closing_m3 + L(vr, active2).closing_m3, 45, 1e-9);
-  assert.match(db.validateReportFluids(r1, { tx: [loss], fill_loc: 'sys:active', fill_dist: [{ loc: String(active), volume_m3: 2 }, { loc: String(active2), volume_m3: 3.02 }] }).errors.map((e) => e.message).join(' | '), /too much/);
-  // Part typed: the rest is still to type, nothing is filled in for the user.
+  assert.match(db.validateReportFluids(r1, { tx: [loss], fill_loc: 'sys:active', fill_dist: [{ loc: String(active), volume_m3: 2 }, { loc: String(active2), volume_m3: 3.02 }] }).errors.map((e) => e.message).join(' | '), /typed before for each tank add up to 5.02 m³/);
+  // Typed before and no longer what the hole takes: kept and flagged, not changed behind the user's back.
   const v3 = db.validateReportFluids(r1, { tx: [loss], fill_loc: 'sys:active', fill_dist: [{ loc: String(active), volume_m3: 4 }] });
   near(L(v3, active).closing_m3, 16, 1e-9); near(L(v3, active2).closing_m3, 30, 1e-9);
-  assert.match(v3.errors.map((e) => e.message).join(' | '), /4 of the 5 m³ is typed; 1 m³ still to take/);
+  assert.match(v3.errors.map((e) => e.message).join(' | '), /typed before for each tank add up to 4 m³, but the hole takes 5 m³ today/);
   // More typed than the hole takes, or more than a tank holds: errors, and Validate & save refuses them.
   const bad = { tx: [loss], fill_loc: 'sys:active', fill_dist: [{ loc: String(active), volume_m3: 4 }, { loc: String(active2), volume_m3: 2 }] };
-  assert.match(db.validateReportFluids(r1, bad).errors.map((e) => e.message).join(' | '), /6 m³ is typed but the hole takes only 5 m³ today \(1 m³ too much\)/);
-  assert.throws(() => db.saveReportFluids(r1, bad, { strict: true }), /too much/);
+  assert.match(db.validateReportFluids(r1, bad).errors.map((e) => e.message).join(' | '), /add up to 6 m³, but the hole takes 5 m³ today/);
+  assert.throws(() => db.saveReportFluids(r1, bad, { strict: true }), /typed before/);
   assert.match(db.validateReportFluids(r1, { tx: [loss], fill_loc: 'sys:reserve', fill_dist: [{ loc: String(reserve), volume_m3: 5 }] }).locations.find((l) => l.key === String(reserve)).closing_m3 === 5 ? '' : 'x', /^$/);
   assert.match(db.validateReportFluids(r1, { tx: [loss], fill_loc: 'sys:reserve', fill_dist: [{ loc: String(reserve), volume_m3: 12 }] }).errors.map((e) => e.message).join(' | '), /Reserve 1: closing volume would be -2/);
   // Saved from the Reserve system: the tank volume carries to the next report, the ledger shows the share, the typed
