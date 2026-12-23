@@ -570,6 +570,20 @@ Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well 
   mud weight window per section become the mud programme intervals.
 - Tests: `test/progdoc.test.js` (a sidetrack PDDP made with `test/pdfmaker.js`).
 
+## Mud for the hole shared by the program, volume balance in plain words (build 92)
+
+- 14.0 Hole volume: the table with a volume per tank is gone. The user picks the Active or the Reserve system;
+  `shareFill` (`src/stage2/reportfluids.js`) takes the hole fill from the part of a mix put into the hole first, then from the
+  tanks of the system in proportion to what each holds, never below empty (`fill_short_m3`: what is missing, one error).
+  Mud back from a smaller hole goes into the room left in the tanks. A new report starts on the Active system.
+- `fill_json.dist` is `[]` for a fill shared by the program. Volumes typed per tank before are kept as saved; when they no
+  longer add up to the hole fill they are flagged, with a button to have the program share it.
+- Mixing, + Hole: a calculated hole takes what is left of the mix after its tanks; the rest comes from the tanks
+  (`mixHoleSplit`), so it also works with no volume to mix and is no "more than mixed" error.
+- "Today's volume balance" at the top of 14.0 is always shown (`balanceToday`): start of the day + in − out = end of the
+  day, and the same by system. "Check volume balance" lists only what to correct, each with a button.
+- Tests: `test/build92.test.js`.
+
 ## Tests
 
 - `npm test`: tests pass: whipstocks, mills and UBHO subs (loaded, upgrade from version 37, a milling BHA without a bit) in `test/build81.test.js`; the CaCO3 LGS correction in `test/caco3.test.js`; the master product list download and re-import in `test/productexport.test.js`; the right-click spelling menu in `test/spell.test.js`; the tubular database and downhole tools (loaded, conversions, loading again keeps
