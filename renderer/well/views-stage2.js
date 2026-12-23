@@ -451,8 +451,10 @@ async function mountReportSections(host, o) {
   // Build 82: the second fluid has a mud programme specification of its own (the interval chosen for it, else the
   // interval of its fluid type).
   let spec2 = mud0.spec2 || null;
-  const limits = () => (spec && spec.limits) || null;
-  const evalMud = () => MudCalc.evaluateAll(md, limits(), md.fluid2 && spec2 ? spec2.limits || null : null);
+  // Build 91: with the specification typed on screen over the one of the programme.
+  const specNow = () => MudCalc.withSpecEdits(spec && spec.programme ? spec : null, md.spec_edits);
+  const spec2Now = () => (md.fluid2 ? MudCalc.withSpecEdits(spec2 && spec2.programme ? spec2 : null, md.fluid2.spec_edits) : null);
+  const evalMud = () => { const a = specNow(); const b = spec2Now(); return MudCalc.evaluateAll(md, (a && a.limits) || null, (b && b.limits) || null); };
   const loadSpec2 = async () => { if (!md.fluid2) { spec2 = null; return; } try { spec2 = await call('getMudSpec2', o.id, { fluid_type: md.fluid2.fluid_type, interval_id: md.fluid2.interval_id || null }, st.s2.md_m ?? null); } catch (e) { /* keep the last one */ } };
   let mudCheck = evalMud();
   // Mud pumps: the pumps of the well configuration; only the SPM is entered.
@@ -466,7 +468,11 @@ async function mountReportSections(host, o) {
   const iv = { ...in0, tx: in0.tx.map((t) => ({ ...t })), mixes: (in0.mixes || []).map(cpMix), sub: 'consumption' };
   let invCheck = in0.check;
   // Daily and cumulative cost: products consumed (13.0) and whole mud received (14.0).
-  const costOut = () => { if (o.onCost) o.onCost(invCheck.totals.daily_cost + flCheck.totals.fluid_cost, iv.cost_before + fl.cost_before); };
+  // Build 91: with the mud engineer service and daily services of 18.0 (third figure), for the planned / actual cards.
+  const costOut = () => {
+    const svc = [...dm.engineering, ...dm.services].reduce((a, l) => a + (Number(l.qty) || 0) * (Number(l.rate) || 0), 0);
+    if (o.onCost) o.onCost(invCheck.totals.daily_cost + flCheck.totals.fluid_cost, iv.cost_before + fl.cost_before, svc);
+  };
   // Fluid inventory: the day's movements per pit and the hole, measured volumes; volumes come back from the checks.
   const fl = { ...fl0, tx: fl0.tx.map(cpTx), measured: { ...fl0.measured }, roles: { ...(fl0.roles || {}) }, base_roles: { ...(fl0.base_roles || {}) }, equal: { add: ((fl0.equal || {}).add || []).map((g) => ({ ...g, pits: [...g.pits] })), remove: [...((fl0.equal || {}).remove || [])] }, sub: 'receipt' };
   let flCheck = fl0.check;
@@ -488,7 +494,9 @@ async function mountReportSections(host, o) {
   const dm = { treatment: dm0.treatment || '', comments: dm0.comments || '', treatment_html: rtHtml(dm0.treatment_html, dm0.treatment), comments_html: rtHtml(dm0.comments_html, dm0.comments), engineering: dm0.engineering.map((l) => ({ ...l })), services: dm0.services.map((l) => ({ ...l })),
     suggest: dm0.suggest, currency: dm0.currency, carried: dm0.carried, sections: dm0.sections || [], section_id: dm0.section_id || null, prior: dm0.prior || { engineering: {}, services: {} }, sub: 'engineering', dirty: false,
     // Build 90: the daily ME service rate, typed in the Report header; the 18.0 mud engineer service lines follow it.
-    me_rate: dm0.me_rate ?? null };
+    me_rate: dm0.me_rate ?? null,
+    // Build 91: typed on this report (manual), or worked out from the monthly engineering charge of the well.
+    me_rate_manual: !!dm0.me_rate_manual, me_charge: dm0.me_charge || null };
   const dmLines = (k) => dm[k].filter((l) => String(l.description || '').trim() || (l.qty !== null && l.qty !== undefined) || (l.rate !== null && l.rate !== undefined));
   const dmCheck = () => {
     const errors = [];
@@ -885,7 +893,7 @@ async function mountReportSections(host, o) {
     const draw = () => { mudTab(body, cur(), {
       bar, fluidNo: mudView,
       getCheck: curCheck,
-      spec: () => (mudView === 2 ? spec2 : spec),
+      spec: () => (mudView === 2 ? spec2Now() : specNow()),
       intervalId: () => (mudView === 2 ? md.fluid2.interval_id : st.s2.interval_id),
       setInterval: async (id) => {
         if (mudView === 2 && md.fluid2) {
@@ -1089,7 +1097,7 @@ async function mountReportSections(host, o) {
       if (tab === '2.16') hydTab(body, d, hy, { changed: async () => { markDirty(); await tabs['2.16'](); showCheck(); } });
     } catch (err) { body.innerHTML = `<div class="notice">${esc(err.message)}</div>`; }
   };
-  const dmChanged = () => { dm.dirty = true; markDirty(); showCheck(); if (dm.onLines) dm.onLines(); };
+  const dmChanged = () => { dm.dirty = true; markDirty(); showCheck(); costOut(); if (dm.onLines) dm.onLines(); };
   tabs.ur = () => { renderCalc = () => {}; remarksTab(body, dm, { changed: dmChanged }); };
   tabs.sc = () => { renderCalc = () => {}; chargesTab(body, dm, { changed: dmChanged }); };
   tabs.inv = () => {
@@ -1280,7 +1288,7 @@ async function mountReportSections(host, o) {
     hydCheck = { errors: hs.errors, warnings: [] };
     // 17.0 and 18.0, when changed.
     if (dm.dirty) {
-      await call('saveDmr', o.id, { treatment_html: dm.treatment_html, comments_html: dm.comments_html, engineering: dmLines('engineering'), services: dmLines('services'), me_rate: dm.me_rate });
+      await call('saveDmr', o.id, { treatment_html: dm.treatment_html, comments_html: dm.comments_html, engineering: dmLines('engineering'), services: dmLines('services'), me_rate: dm.me_rate, me_rate_manual: dm.me_rate_manual });
       dm.dirty = false; dm.carried = false;
     }
     check = r; mudCheck = m; pumpCheck = p; solidsCheck = sv; invCheck = ivs; flCheck = fls; fl.check = fls; dirty = false; showCheck(); volOut();
@@ -1291,21 +1299,32 @@ async function mountReportSections(host, o) {
   if (o.meHost) {
     const cur = dm.currency || '';
     o.meHost.innerHTML = `<label title="Rate per day of the mud engineer service, for this report">ME service rate / day${cur ? ` (${esc(cur)})` : ''}</label>
-      <input id="meRate" type="number" min="0" step="any" value="${esc(dm.me_rate ?? '')}" placeholder="rate per day" ${can('edit') ? '' : 'readonly'}>
+      <input id="meRate" type="number" min="0" step="any" value="${esc(rateIn(dm.me_rate))}" placeholder="rate per day" ${can('edit') ? '' : 'readonly'}>
       <div class="hint" id="meHint"></div>`;
+    function setRate(v, manual) {
+      dm.me_rate = v; dm.me_rate_manual = manual;
+      if (v !== null) dm.engineering.forEach((l) => { if (!l.rate_manual) l.rate = v; });
+      dm.dirty = true; markDirty(); hint(); costOut();
+      if (tab === 'sc') tabs.sc();
+    }
     const hint = () => {
       const n = dm.engineering.filter((l) => !l.rate_manual).length; const own = dm.engineering.length - n;
-      $('#meHint').textContent = dm.me_rate === null ? 'Type the rate: the 18.0 mud engineer service lines take it.'
-        : `${n} mud engineer line${n === 1 ? '' : 's'} of 18.0 at this rate${own ? `, ${own} with a rate of ${own === 1 ? 'its' : 'their'} own` : ''}. Carried to the next report.`;
+      const c = dm.me_charge;
+      const lines = `${n} mud engineer line${n === 1 ? '' : 's'} of 18.0 at this rate${own ? `, ${own} with a rate of ${own === 1 ? 'its' : 'their'} own` : ''}.`;
+      const el = $('#meHint');
+      if (c) {
+        const how = `${fmtCost(c.amount)}${cur ? ` ${cur}` : ''} per month ÷ ${c.days} days`;
+        el.innerHTML = dm.me_rate_manual ? `${dm.me_rate === null ? 'The rates typed on the 18.0 lines are kept' : 'Typed on this report'}. Monthly charge: ${esc(how)} = ${esc(fmtCost(c.rate))}.${can('edit') ? ' <button class="btn sm" type="button" id="meAuto">Use monthly charge</button>' : ''} ${dm.me_rate === null ? '' : esc(lines)}` : `${esc(how)}. ${esc(lines)}`;
+        if ($('#meAuto')) $('#meAuto').onclick = () => { $('#meRate').value = rateIn(c.rate); setRate(c.rate, false); };
+      } else el.textContent = dm.me_rate === null ? 'Type the rate, or validate a monthly engineering charge in Well configuration.' : `${lines} Carried to the next report.`;
     };
     hint();
     $('#meRate').addEventListener('input', (e) => {
       const v = e.target.value === '' ? null : Number(e.target.value);
-      dm.me_rate = Number.isFinite(v) ? v : null;
-      if (dm.me_rate !== null) dm.engineering.forEach((l) => { if (!l.rate_manual) l.rate = dm.me_rate; });
-      dm.dirty = true; markDirty(); hint();
-      if (tab === 'sc') tabs.sc();
+      setRate(Number.isFinite(v) ? v : null, v !== null);
     });
+    // Left blank: back to the rate of the monthly engineering charge.
+    $('#meRate').addEventListener('change', (e) => { if (e.target.value === '' && dm.me_charge) { e.target.value = rateIn(dm.me_charge.rate); setRate(dm.me_charge.rate, false); } });
     dm.onLines = hint;
   }
   await openTab(tab);
@@ -3363,13 +3382,23 @@ function mudTab(body, md, cb) {
   // Limits shown in the display units of the row.
   // Build 90: with the CaCO3 correction on, the LGS specification is judged on the corrected LGS (its row).
   const specKey = (r) => (keyOf(r) === 'lgs_corr_vol' ? 'lgs_vol' : keyOf(r));
-  const limText = (r) => {
-    const L = lim[specKey(r)];
+  const limText = (r, L = lim[specKey(r)]) => {
     if (!L) return '';
     if (keyOf(r) === 'ratio') return L.text || '';
     const f = (v) => (r.q ? dv(v, r.q, r.d) : Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 }));
-    if (L.min !== null && L.max !== null) return `${f(L.min)} – ${f(L.max)}`;
+    if (L.min !== null && L.max !== null) return L.min === L.max ? f(L.min) : `${f(L.min)} – ${f(L.max)}`;
     return L.min !== null ? `≥ ${f(L.min)}` : `≤ ${f(L.max)}`;
+  };
+  // Build 91: the specification comes from the mud programme and can be typed over.
+  const specRow = (r) => specKey(r) === 'ratio' || MudCalc.SPEC.some((s) => s[0] === specKey(r));
+  const specEdited = (r) => !!(sp && sp.edits && sp.edits[specKey(r)]);
+  const specCell = (r) => {
+    if (!specRow(r)) return '<td class="num spec-lim"></td>';
+    const t = limText(r); const ed = specEdited(r);
+    if (!can('edit')) return `<td class="num spec-lim">${esc(t)}</td>`;
+    const P = sp && sp.programme_limits && sp.programme_limits[specKey(r)];
+    const from = P ? `Mud programme: ${limText(r, P)}` : 'No value in the mud programme';
+    return `<td class="num spec-lim ${ed ? 'spec-edited' : ''}"><span class="spec-in"><input data-spec="${esc(keyOf(r))}" value="${esc(t)}" title="${esc(`${from}. Type a range (12 - 18), a maximum (<= 5) or a minimum (>= 400); blank = no specification.`)}">${ed ? `<button class="x" type="button" data-specrm="${esc(keyOf(r))}" title="${esc(`Back to the mud programme (${P ? limText(r, P) : 'no value'})`)}">↺</button>` : ''}</span></td>`;
   };
   const cellCls = (r, i) => {
     const x = cb.getCheck().calc[i];
@@ -3401,19 +3430,19 @@ function mudTab(body, md, cb) {
       ${md.caco3_on ? `<div class="field"><label>CaCO3 SG</label><input type="number" step="any" data-ms="caco3_sg" value="${esc(md.caco3_sg ?? MudCalc.DEFAULTS.caco3_sg)}"></div>
         <div class="field"><label title="Which LGS figure you correct; the other one follows with the LGS SG">Correct the LGS</label>${sel('caco3_mode', [['pct', 'LGS percentage (%vol)'], ['mass', `LGS value (${ul('concentration')})`]], md.caco3_mode === 'mass' ? 'mass' : 'pct')}</div>` : ''}
     </div>
-    <div class="spec-bar" id="mudSpec">${sp ? `<div class="field"><label>${cb.fluidNo === 2 ? 'Specification of Fluid 2: mud programme interval' : 'Specification: approved mud programme interval'}</label><select id="mudInt"><option value="">${sp.how === 'depth' ? '(by report MD) ' : sp.how === 'fluid' ? `(by fluid type ${esc(md.fluid_type)}) ` : ''}${esc(sp.interval && (sp.how === 'depth' || sp.how === 'fluid') ? `${sp.interval.hole_section}${sp.interval.mud_system ? ` · ${sp.interval.mud_system}` : ''}` : '(none)')}</option>
+    <div class="spec-bar" id="mudSpec">${sp && sp.programme ? `<div class="field"><label>${cb.fluidNo === 2 ? 'Specification of Fluid 2: mud programme interval' : 'Specification: approved mud programme interval'}</label><select id="mudInt"><option value="">${sp.how === 'depth' ? '(by report MD) ' : sp.how === 'fluid' ? `(by fluid type ${esc(md.fluid_type)}) ` : ''}${esc(sp.interval && (sp.how === 'depth' || sp.how === 'fluid') ? `${sp.interval.hole_section}${sp.interval.mud_system ? ` · ${sp.interval.mud_system}` : ''}` : '(none)')}</option>
         ${sp.intervals.map((it) => `<option value="${it.id}" ${sp.how === 'interval' && sp.interval && sp.interval.id === it.id ? 'selected' : ''}>${esc(it.hole_section)}${it.mud_system ? ` · ${esc(it.mud_system)}` : ''} (${esc(fmtQ(it.start_md_m, 'depth', 0))} to ${esc(fmtQ(it.end_md_m, 'depth', 0))})</option>`).join('')}</select></div>
         <span class="muted">Mud programme revision ${esc(sp.programme.revision_no)} · ${pill(sp.programme.status)}${sp.programme.status !== 'Approved' ? ' not approved yet' : ''}${sp.interval ? '' : cb.fluidNo === 2 ? ` · no interval of the programme is for ${esc(md.fluid_type)}: pick the one to check Fluid 2 against` : ' · no interval holds the report MD: pick one'}</span>`
-      : cb.fluidNo === 2 ? '' : '<div class="notice">No mud programme for this well yet (Well management → Approved mud programme): the checks cannot be compared with a specification.</div>'}</div>
+      : cb.fluidNo === 2 ? '' : '<div class="notice">No mud programme for this well yet (Well management → Approved mud programme): type the specification in the table to compare the checks with it.</div>'}</div>
     <div class="toolbar" style="margin:8px 0"><button class="btn sm" id="addMc" ${n >= MudCalc.MAX_CHECKS ? 'disabled' : ''}>+ Add check</button>
-      <span class="muted">${n} of ${MudCalc.MAX_CHECKS} checks · grey rows are calculated · <span class="spec-key spec-ok">in spec</span> <span class="spec-key spec-high">out of spec</span></span></div>
+      <span class="muted">${n} of ${MudCalc.MAX_CHECKS} checks · grey rows are calculated · <span class="spec-key spec-ok">in spec</span> <span class="spec-key spec-high">out of spec</span> · Specification: from the mud programme, type over it to change it on this report and the next ones (blue = changed, ↺ = back to the programme)</span></div>
     <div class="checks"><table class="edit" id="mudT"><thead><tr><th class="prop">Property</th><th class="num">Specification</th>${md.checks.map((_, i) => `<th class="num">Check ${i + 1}${n > 1 ? ` <button class="x" data-rmc="${i}" title="Remove check">×</button>` : ''}</th>`).join('')}</tr></thead>
       <tbody><tr class="spec-status"><td class="prop"><b>Specification status</b></td><td></td>${md.checks.map((_, i) => `<td class="num" data-ss="${i}">${statusCell(i)}</td>`).join('')}</tr>
       ${rows.map((r) => {
         if (Array.isArray(r)) return `<tr class="group"><td class="prop" colspan="${n + 2}">${esc(r[0])}</td></tr>`;
         const u = unitOf(r);
         const label = `${esc(r.l)}${u ? ` <span class="u">(${esc(u)})</span>` : ''}`;
-        const specTd = `<td class="num spec-lim">${esc(limText(r))}</td>`;
+        const specTd = specCell(r);
         const td = (i, inner, extra = '') => { const c0 = cellCls(r, i); return `<td class="${extra} ${c0}" data-sk="${esc(keyOf(r))}" data-ci="${i}" title="${c0 ? cellTitle[c0] : ''}">${inner}</td>`; };
         if (r.c) return `<tr><td class="prop">${label}</td>${specTd}${md.checks.map((_, i) => td(i, `<input readonly tabindex="-1" data-cc="${i}" data-cr="${r.c}" value="${esc(calcVal(r, cb.getCheck().calc[i]))}">`, 'calc')).join('')}</tr>`;
         return `<tr><td class="prop">${label}</td>${specTd}${md.checks.map((c, i) => td(i, `<input data-mc="${i}" data-mk="${r.k}" ${r.text ? '' : 'type="number" step="any"'} ${r.list ? `list="${r.list}"` : ''} value="${esc(inVal(r, c))}">`)).join('')}</tr>`;
@@ -3485,6 +3514,33 @@ function mudTab(body, md, cb) {
     cb.changed(false);
     refresh();
   });
+  // A specification typed over the one of the programme (kept for this interval).
+  const setSpec = (k, v) => {
+    const ik = MudCalc.specKey(sp && sp.interval);
+    md.spec_edits = md.spec_edits || {}; const e = md.spec_edits[ik] || (md.spec_edits[ik] = {});
+    if (v === undefined) delete e[k]; else e[k] = v;
+    if (!Object.keys(e).length) delete md.spec_edits[ik];
+    cb.changed(true);
+  };
+  $$('[data-spec]', body).forEach((el) => {
+    // Typing here is saved with the report; the figure is read when the cell is left.
+    el.onchange = () => {
+      const r = rows.find((x) => !Array.isArray(x) && keyOf(x) === el.dataset.spec); const k = specKey(r);
+      const P = sp && sp.programme_limits && sp.programme_limits[k];
+      const t = el.value.trim();
+      if (t === (P ? limText(r, P) : '')) { setSpec(k); return; }
+      if (k === 'ratio') {
+        if (t && !MudCalc.owrRange(t)) { toast('Oil ratio: type it as 80/20, or a range as 75/25 - 85/15.', true); el.value = limText(r); return; }
+        setSpec(k, { text: t }); return;
+      }
+      const v = MudCalc.parseSpec(t, k);
+      if (v && v.error) { toast(`${r.l}: ${v.error}.`, true); el.value = limText(r); return; }
+      const c = (x) => (x === null ? null : r.q ? cv(x, r.q) : x);
+      setSpec(k, v ? { min: c(v.min), max: c(v.max) } : { min: null, max: null });
+    };
+    el.onkeydown = (e) => { if (e.key === 'Enter') el.blur(); };
+  });
+  $$('[data-specrm]', body).forEach((b) => { b.onclick = () => setSpec(specKey(rows.find((x) => !Array.isArray(x) && keyOf(x) === b.dataset.specrm))); });
   $$('[data-rmc]', body).forEach((b) => { b.onclick = () => { if (!askDelete(`mud check ${Number(b.dataset.rmc) + 1} from this report`)) return; const ci = Number(b.dataset.rmc); md.checks.splice(ci, 1); md.extra.forEach((x) => { if (x.values) x.values.splice(ci, 1); }); cb.changed(true); }; });
   // Additional properties: name, unit and the values of each check.
   $$('[data-xi]', body).forEach((el) => { el.addEventListener('input', () => {

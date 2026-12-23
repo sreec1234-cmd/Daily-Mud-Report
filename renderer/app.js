@@ -314,6 +314,68 @@ async function dayNav(host, wellId, currentId, onPick) {
   };
 }
 
+// ---------- Planned and actual costs (Build 91) ----------
+// Two groups under the cost cards: the hole section of the report and the whole well. Actual = products and mud
+// (13.0, 14.0) + mud engineer service and daily services (18.0), to this report.
+function costPlan(host, report, sectionOf) {
+  let C = null; let now = null; let seq = 0;
+  const cur = () => (C.currency ? ` ${C.currency}` : '');
+  const card = (k, v, sub = '', cls = '') => `<div class="card"><div class="k">${esc(k)}</div><div class="v ${cls}">${v}</div>${sub ? `<div class="s">${sub}</div>` : ''}</div>`;
+  const group = (g, id, title, name) => {
+    // Today's figures as typed: the difference with the saved ones goes to the section of the report.
+    const mud = g.before.mud + g.today.mud + (now ? now.mud - C.well.today.mud : 0);
+    const svc = g.before.services + g.today.services + (now ? now.services - C.well.today.services : 0);
+    const actual = mud + svc; const has = g.planned !== null;
+    const d = has ? actual - g.planned : 0; const zero = Math.abs(d) < 0.0005;
+    const pct = has && g.planned > 0 ? ` (${fmt(Math.abs(d) / g.planned * 100, 1)} % of plan)` : '';
+    const edit = can('edit') ? `<button class="link" type="button" data-plan>${has ? 'Change' : 'Enter the planned cost'}</button>` : '';
+    return `<div class="plan-group" id="${id}"><div class="plan-t">${esc(title)}</div><div class="cards">
+      ${card(`${name} cost, planned`, has ? `${money(g.planned)}${esc(cur())}` : '–', `${g.from_sections ? 'sum of the sections · ' : ''}${edit}`)}
+      ${card(`${name} cost, actual`, `${money(actual)}${esc(cur())}`, `products and mud ${money(mud)} · engineering and services ${money(svc)}`)}
+      ${card(!has || zero ? 'Over / under plan' : d > 0 ? 'Over plan' : 'Under plan', has ? `${zero || d < 0 ? '' : '+'}${money(Math.abs(d))}${esc(cur())}` : '–', has ? `${zero ? 'on plan' : d > 0 ? 'over the planned cost' : 'left of the planned cost'}${pct}` : 'needs the planned cost', !has || zero ? '' : d > 0 ? 'over' : 'under')}
+    </div></div>`;
+  };
+  const draw = () => {
+    if (!C) return;
+    host.innerHTML = `<div class="plan">${group(C.section, 'planSec', C.section.label ? `Section ${C.section.label}` : 'No hole section on this report', 'Section')}${group(C.well, 'planWell', 'Whole well', 'Well')}</div>`;
+    $$('[data-plan]', host).forEach((b) => { b.onclick = () => plannedCostDialog(report.well_id, load); });
+  };
+  async function load() {
+    const n = ++seq;
+    const r = await call('reportCosts', report.id, sectionOf() ? Number(sectionOf()) : null);
+    if (n === seq) { C = r; draw(); }
+  }
+  load().catch(() => {});
+  return { load: () => load().catch(() => {}), live: (mud, services) => { now = { mud, services }; draw(); } };
+}
+async function plannedCostDialog(wellId, onSaved) {
+  const P = await call('getPlannedCosts', wellId);
+  const cur = P.currency ? ` (${P.currency})` : '';
+  const hint = P.sections.some((s) => s.programme !== null);
+  openModal({
+    title: 'Planned costs',
+    body: `<p class="muted small" style="margin-top:0">Compared with the actual cost to date: products, whole mud received, mud engineer service and daily services. Give the planned costs on the same basis.</p>
+      <div class="field" style="max-width:260px;margin-bottom:12px"><label>Total well cost, planned${esc(cur)}</label><input type="number" min="0" step="any" id="pcWell" value="${esc(P.well ?? '')}"><div class="hint" id="pcSum"></div></div>
+      ${P.sections.length ? `<table class="edit"><thead><tr><th>Hole section</th><th class="num">Planned cost${esc(cur)}</th>${hint ? '<th>Products cost in the mud programme</th>' : ''}</tr></thead><tbody>
+        ${P.sections.map((s) => `<tr><td>${esc(s.label)}</td><td class="num"><input type="number" min="0" step="any" data-pc="${s.id}" value="${esc(s.planned ?? '')}"></td>${hint ? `<td>${s.programme === null ? '' : `${money(s.programme)} <button class="btn sm" type="button" data-use="${s.id}" data-v="${s.programme}">Use</button>`}</td>` : ''}</tr>`).join('')}</tbody></table>` : '<div class="notice">This well has no hole sections yet: import the drilling programme, or add one in the Report header.</div>'}`,
+    buttons: [{ label: 'Cancel' }, 'spacer', { label: 'Save', cls: 'primary', onClick: async (m) => {
+      const v = (el) => (el.value === '' ? null : Number(el.value));
+      await call('savePlannedCosts', wellId, { well: v($('#pcWell', m.body)), sections: Object.fromEntries($$('[data-pc]', m.body).map((el) => [el.dataset.pc, v(el)])) });
+      toast('Planned costs saved');
+      await onSaved();
+    } }],
+    onOpen: (m) => {
+      const sum = () => {
+        const xs = $$('[data-pc]', m.body).filter((el) => el.value !== '');
+        $('#pcSum', m.body).textContent = xs.length ? `Sections added up: ${money(xs.reduce((a, el) => a + n(el.value), 0))}${xs.length < P.sections.length ? ` (${xs.length} of ${P.sections.length} sections)` : '. Used when the well cost is blank.'}` : '';
+      };
+      m.body.addEventListener('input', sum);
+      $$('[data-use]', m.body).forEach((b) => { b.onclick = () => { $(`[data-pc="${b.dataset.use}"]`, m.body).value = b.dataset.v; sum(); }; });
+      sum();
+    },
+  });
+}
+
 // ---------- Report editor ----------
 const unitLabel = (u) => ({ mw: state.settings.mw_unit, depth: state.settings.depth_unit, vol: state.settings.volume_unit }[u] || u);
 const VOLUME_ROWS = [
@@ -377,10 +439,11 @@ async function viewReport({ id, wellId, tab }) {
     <div class="sub">${report.id ? `Created ${esc(report.created_at)} · last edited ${esc(report.updated_at)}` : 'New report, not saved yet'}${well.rig_name ? ` · Rig ${esc(well.rig_name)}` : ''}${well.field ? ` · ${esc(well.field)}` : ''}</div>
 
     <div class="cards">
-      <div class="card"><div class="k">Daily cost</div><div class="v" id="cDaily">0</div></div>
-      <div class="card"><div class="k">Cumulative cost</div><div class="v" id="cCum">0</div></div>
+      <div class="card" title="Products (13.0) and whole mud received (14.0)"><div class="k">Daily cost</div><div class="v" id="cDaily">0</div><div class="s">products and mud</div></div>
+      <div class="card" title="Products (13.0) and whole mud received (14.0)"><div class="k">Cumulative cost</div><div class="v" id="cCum">0</div><div class="s">products and mud</div></div>
       <div class="card hidden"><div class="k">Circulating volume</div><div class="v" id="cVol">0</div></div>
     </div>
+    ${report.id ? '<div id="costPlan"></div>' : ''}
 
     <div class="panel" id="hdr">
       <div class="toolbar" style="margin-bottom:8px"><h2 style="margin:0">Report header</h2><span class="spacer"></span><div id="hdrDay"></div></div>
@@ -557,10 +620,13 @@ async function viewReport({ id, wellId, tab }) {
 
   renderUsage();
   state.dirty = false;
+  // Build 91: planned and actual cost of the section and the well, following what is typed and the section chosen.
+  const plan = report.id ? costPlan($('#costPlan'), report, () => $('#secSel').value || null) : null;
+  if (plan) $('#secSel').addEventListener('change', () => plan.load());
   if (report.id) {
     sec = await mountReportSections($('#secs'), { id: report.id, tab, onDirty: markDirty, meHost: $('#hdrMe'), onValidateSave: () => save(true).catch(() => {}),
       // 13.0 Product inventory: daily and cumulative cost follow the consumption as it is entered.
-      onCost: (daily, before) => { $('#cDaily').textContent = `${money(daily)} ${s.currency}`; $('#cCum').textContent = `${money(before + daily)} ${s.currency}`; },
+      onCost: (daily, before, services) => { plan.live(daily, services); $('#cDaily').textContent = `${money(daily)} ${s.currency}`; $('#cCum').textContent = `${money(before + daily)} ${s.currency}`; },
       // 14.0 Fluid inventory: circulating volume (active pits + hole) follows the movements as they are entered.
       onVolume: (text) => { $('#cVol').textContent = text; $('#cVol').closest('.card').classList.remove('hidden'); } });
     state.dirty = false;

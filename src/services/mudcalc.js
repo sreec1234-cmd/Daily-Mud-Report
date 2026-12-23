@@ -275,6 +275,9 @@
     ['total_solids', 'x', null, 'total_solids_max_pct'], ['mbt', 'c', 'mbt_min_kgm3', 'mbt_max_kgm3'], ['ph', 'c', 'ph_min', 'ph_max'],
     ['lgs_vol', 'x', null, 'lgs_max_pct'], ['wps_mgl', 'x', 'wps_min_mgl', 'wps_max_mgl'], ['lime', 'x', 'excess_lime_min_kgm3', 'excess_lime_max_kgm3'],
     ['kcl', 'c', 'kcl_min_pct', 'kcl_max_pct'],
+    // Build 91: not in the mud programme, but a specification can be typed for them in 10.0.
+    ...['r600', 'r300', 'r200', 'r100', 'r6', 'r3', 'gel30m', 'api_cake', 'hthp_cake', 'oil', 'water', 'sand', 'pom', 'pm', 'pf', 'mf', 'hardness', 'caco3'].map((k) => [k, 'c', null, null]),
+    ...['lsryp', 'wps_ppm', 'corrected_solids', 'hgs_vol', 'lgs_kgm3', 'hgs_kgm3'].map((k) => [k, 'x', null, null]),
   ];
   // O/W ratio spec: "75/25-85/15" is a range of the oil fraction; a single "80/20" is a target (shown, not judged).
   function owrRange(t) {
@@ -294,6 +297,61 @@
     const o = owrRange(row.owr);
     if (o) out.ratio = { ...o, text: row.owr };
     return out;
+  }
+  // Build 91: the specification typed in 10.0 over the one of the mud programme.
+  // Edits are kept per programme interval (specKey), { interval: { property: { min, max } or { text } (ratio) } }; both
+  // blank = no specification for the property.
+  const specKey = (it) => (it ? `${String(it.hole_section || '').trim()}|${String(it.mud_system || '').trim()}`.toLowerCase() : '');
+  const SPEC_KEYS = new Set([...SPEC.map((s) => s[0]), 'ratio']);
+  function cleanSpecEdits(e) {
+    const out = {};
+    for (const [ik, props] of Object.entries(e && typeof e === 'object' ? e : {})) {
+      const o = {};
+      for (const [k, v] of Object.entries(props || {})) {
+        if (!SPEC_KEYS.has(k) || !v || typeof v !== 'object') continue;
+        o[k] = k === 'ratio' ? { text: String(v.text || '').trim().slice(0, 60) } : { min: num(v.min), max: num(v.max) };
+      }
+      if (Object.keys(o).length) out[ik] = o;
+    }
+    return out;
+  }
+  function applySpecEdits(limits, edits) {
+    const out = { ...(limits || {}) };
+    for (const [k, v] of Object.entries(edits || {})) {
+      const r = k === 'ratio' ? owrRange(v.text) : null;
+      const L = k === 'ratio' ? (v.text ? { ...r, text: v.text } : null) : v.min !== null || v.max !== null ? { min: v.min, max: v.max } : null;
+      if (L) out[k] = { ...L, edited: true }; else delete out[k];
+    }
+    return out;
+  }
+  // The specification of a report with the edits of its interval; without a mud programme, the typed one alone.
+  function withSpecEdits(spec, edits) {
+    const mine = (edits || {})[specKey(spec && spec.interval)] || {};
+    if (!spec && !Object.keys(mine).length) return null;
+    const base = spec || { programme: null, intervals: [], interval: null, how: null, md_m: null, limits: null };
+    const prog = base.programme_limits !== undefined ? base.programme_limits : base.limits;
+    const has = Object.keys(mine).length > 0;
+    return { ...base, programme_limits: prog, limits: has || prog ? applySpecEdits(prog, mine) : prog, edits: mine };
+  }
+  // A specification typed as text: "11.5 - 13.2", "<= 5", "max 5", ">= 400", "400 min". A number alone is the maximum or
+  // the minimum when the property only has that one in the programme (API filtrate, ES), else the exact value.
+  // → { min, max } in the units typed, null for blank, or { error }.
+  function parseSpec(text, key) {
+    const t = String(text ?? '').trim().toLowerCase().replace(/,(?=\d{3}\b)/g, '').replace(/[–—−]/g, '-');
+    if (!t || /^(-|n\/?a|none)$/.test(t)) return null;
+    const N = '(\\d+(?:\\.\\d+)?|\\.\\d+)';
+    let m = t.match(new RegExp(`^${N}\\s*(?:-|to)\\s*${N}$`));
+    if (m) return Number(m[1]) <= Number(m[2]) ? { min: Number(m[1]), max: Number(m[2]) } : { error: 'the minimum is above the maximum' };
+    m = t.match(new RegExp(`^(?:<=?|≤|max\\.?|-)\\s*${N}$`)) || t.match(new RegExp(`^${N}\\s*max\\.?$`));
+    if (m) return { min: null, max: Number(m[1]) };
+    m = t.match(new RegExp(`^(?:>=?|≥|min\\.?)\\s*${N}$`)) || t.match(new RegExp(`^${N}\\s*(?:min\\.?|\\+|-)$`));
+    if (m) return { min: Number(m[1]), max: null };
+    m = t.match(new RegExp(`^${N}$`));
+    if (m) {
+      const v = Number(m[1]); const s = SPEC.find((x) => x[0] === key) || [];
+      return s[3] && !s[2] ? { min: null, max: v } : s[2] && !s[3] ? { min: v, max: null } : { min: v, max: v };
+    }
+    return { error: 'type a range (12 - 18), a maximum (<= 5) or a minimum (>= 400)' };
   }
   // The LGS reported for a check: the LGS corrected for CaCO3 when the correction is on and has a value, else the LGS
   // of the solids analysis. → { vol (%vol), kgm3, corrected }.
@@ -325,7 +383,10 @@
   }
   const SPEC_LABELS = { mw: 'Mud weight', fv: 'Funnel viscosity', pv: 'PV', yp: 'YP', gel10s: 'Gel 10 sec', gel10m: 'Gel 10 min', api_fl: 'API filtrate',
     hthp_fl: 'HTHP filtrate', es: 'Electrical stability', ca: 'Calcium', cl: 'Chlorides', total_solids: 'Total solids', mbt: 'MBT', ph: 'pH',
-    lgs_vol: 'LGS', wps_mgl: 'Water phase salinity', lime: 'Excess lime', kcl: 'KCl', ratio: 'Oil ratio' };
+    lgs_vol: 'LGS', wps_mgl: 'Water phase salinity', lime: 'Excess lime', kcl: 'KCl', ratio: 'Oil ratio',
+    r600: '600 rpm reading', r300: '300 rpm reading', r200: '200 rpm reading', r100: '100 rpm reading', r6: '6 rpm reading', r3: '3 rpm reading', gel30m: 'Gel 30 min',
+    api_cake: 'API cake', hthp_cake: 'HTHP cake', oil: 'Oil content', water: 'Water content', sand: 'Sand content', pom: 'POM', pm: 'Pm', pf: 'Pf', mf: 'Mf', hardness: 'Total hardness',
+    caco3: 'CaCO3', lsryp: 'LSRYP', wps_ppm: 'Water phase salinity (ppm)', corrected_solids: 'Corrected solids', hgs_vol: 'HGS', lgs_kgm3: 'LGS (weight)', hgs_kgm3: 'HGS (weight)' };
 
   // All checks of a report: the same, with the check number on every message. limits: specLimits() of the
   // mud programme interval; values outside them are warnings.
@@ -366,5 +427,5 @@
     };
   }
 
-  return { FLUIDS, SALTS, MODELS, SPEEDS, MAX_CHECKS, DEFAULTS, LB100FT2, PPB, RPM_TO_RATE, fluidOf, brineSg, wtFromSolution, rheology, calcCheck, evaluate, evaluateAll, SPEC, SPEC_LABELS, specLimits, specStatus, owrRange, lgsOf };
+  return { FLUIDS, SALTS, MODELS, SPEEDS, MAX_CHECKS, DEFAULTS, LB100FT2, PPB, RPM_TO_RATE, fluidOf, brineSg, wtFromSolution, rheology, calcCheck, evaluate, evaluateAll, SPEC, SPEC_LABELS, specLimits, specStatus, specKey, cleanSpecEdits, applySpecEdits, withSpecEdits, parseSpec, owrRange, lgsOf };
 }));

@@ -30,6 +30,8 @@ const dvx = (v) => { const s0 = dv(v, 'volume', 2) || '0'; return Number(String(
 const sig8 = (x) => (Number.isFinite(Number(x)) ? Number(Number(x).toPrecision(8)) : x);
 // Volumes: 3 decimals at most (the value kept is exact until the box is changed).
 const dn = (v, q) => (blank(v) ? '' : q === 'volume' ? Math.round(Units.fromCanonical(v, q, uu(q)) * 1000) / 1000 : q ? r6(sig8(Units.fromCanonical(v, q, uu(q)))) : v);
+// A rate shown in a field: 4 decimals at most (the exact figure is kept).
+const rateIn = (v) => (blank(v) ? '' : Math.round(Number(v) * 1e4) / 1e4);
 const cv = (v, q) => (blank(v) ? null : q ? Units.toCanonical(Number(v), q, uu(q)) : Number(v));
 const uh = (label, q) => (q ? `${esc(label)} <span class="u">(${esc(ul(q))})</span>` : esc(label));
 const pct = (v, d = 0) => (blank(v) ? '' : `${(Number(v) * 100).toFixed(d)} %`);

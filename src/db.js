@@ -9,7 +9,7 @@ const path = require('path');
 const initSqlJs = require('sql.js');
 const { migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, migrateV7, migrateV8, migrateV9, migrateV10, migrateV11, migrateV12, migrateV13, migrateV14, migrateV15, migrateV16, migrateV17, migrateV18, migrateV19, migrateV20, migrateV21, migrateV22, migrateV23, migrateV24, migrateV25, migrateV26, migrateV27, migrateV28, migrateV29, migrateV30, migrateV31 } = require('./stage1/core');
 
-const SCHEMA_VERSION = 39;
+const SCHEMA_VERSION = 40;
 // Whole mud received in 14.0 Fluid inventory is part of the daily cost.
 const { FLUID_COST_SQL } = require('./stage2/reportfluids');
 
@@ -693,6 +693,18 @@ class MudDatabase {
       }
       this._migrated = true;
     }
+    if (v < 40) {
+      // Build 91: monthly engineering charge, planned costs, and the edited specification of 10.0.
+      this.db.run('BEGIN');
+      try {
+        require('./stage2/wellcost').migrateV40(this);
+        this.db.run('COMMIT');
+      } catch (err) {
+        this.db.run('ROLLBACK');
+        throw new Error(`Database upgrade to version 40 failed, nothing was changed: ${err.message}`);
+      }
+      this._migrated = true;
+    }
     this.db.run(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   }
 
@@ -1016,6 +1028,8 @@ class MudDatabase {
         seen.add(pid);
         this._run('INSERT INTO product_usage(report_id, product_id, received, used, returned, unit_price) VALUES (?,?,?,?,?,?)', [id, pid, rec, used, ret, num(u.unit_price)]);
       }
+      // Build 91: the monthly engineering charge gives the ME rate of the day (a new report gets its 18.0 lines).
+      this._applyEngCharge(this._get('SELECT * FROM reports WHERE id = ?', [id]), { add: !r.id });
       return id;
     });
   }

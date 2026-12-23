@@ -161,6 +161,9 @@ const methods = {
       AND (r.report_date < ? OR (r.report_date = ? AND r.report_no < ?)) ORDER BY r.report_date DESC, r.report_no DESC LIMIT 1`,
     [report.well_id, report.report_date, report.report_date, report.report_no]);
     const prev = prevRow ? this._dmrRow(prevRow.report_id) : null;
+    const charge = this._engChargeOn(report.well_id, report.report_date);
+    const auto = saved && saved.me_rate_manual ? null : charge;
+    const atRate = (ls) => (auto ? ls.map((l) => (l.rate_manual ? l : { ...l, rate: auto.rate })) : ls);
     const mud = this._get('SELECT fluid_type, fluid2_json FROM report_mud WHERE report_id = ?', [reportId]);
     const fluidType = (mud && mud.fluid_type) || report.mud_type || null;
     let f2 = null;
@@ -175,9 +178,11 @@ const methods = {
       treatment_html: saved ? saved.treatment_html || null : null, comments_html: saved ? saved.comments_html || null : null,
       pump_pressure_kpa: saved ? saved.pump_pressure_kpa : null, bhct_c: saved ? saved.bhct_c : null,
       // Build 90: the daily ME service rate (Report header), carried from the previous report until it is changed.
-      me_rate: saved ? num(saved.me_rate) : prev ? num(prev.me_rate) : null,
+      // Build 91: with a validated monthly engineering charge, its rate per day, unless one was typed on the report.
+      me_rate: auto ? auto.rate : saved ? num(saved.me_rate) : prev ? num(prev.me_rate) : null,
+      me_rate_manual: !!(saved && saved.me_rate_manual), me_charge: charge,
       // Lines carried from the previous report are charged to the section of this report.
-      engineering: saved ? saved.engineering : prev ? prev.engineering.map((l) => ({ ...l, section_id: report.section_id || l.section_id })) : [],
+      engineering: atRate(saved ? saved.engineering : prev ? prev.engineering.map((l) => ({ ...l, section_id: report.section_id || l.section_id })) : []),
       services: saved ? saved.services : prev ? prev.services.map((l) => ({ ...l, qty: null, section_id: report.section_id || l.section_id })) : [],
       // 18.0: the hole sections of the well to charge a line to, and the days / quantity of each service on the
       // earlier reports (cumulative = these + this report).
@@ -261,7 +266,12 @@ const methods = {
     const pp = num(d.pump_pressure_kpa); const bhct = num(d.bhct_c);
     if (pp !== null && pp < 0) throw new Error('Pump pressure cannot be negative.');
     if (bhct !== null && (bhct < -50 || bhct > 400)) throw new Error('BHCT looks wrong (must be -50 to 400 °C).');
-    const meRate = num(d.me_rate);
+    let meRate = num(d.me_rate);
+    // Build 91: typed on the report (manual; with no ME rate, typed on its lines), or the rate of the monthly engineering charge.
+    const charge = cur.me_charge;
+    const given = d0 && Object.prototype.hasOwnProperty.call(d0, 'me_rate');
+    const manual = d0 && d0.me_rate_manual !== undefined ? !!d0.me_rate_manual : given ? meRate !== null && !(charge && Math.abs(meRate - charge.rate) < 1e-6) : cur.me_rate_manual;
+    if (!manual && charge) meRate = charge.rate;
     if (meRate !== null && meRate < 0) throw new Error('The ME service rate cannot be negative.');
     const eng = cleanLines(d.engineering); const svc = cleanLines(d.services);
     // Build 90: the mud engineer service lines take the ME service rate of the day, unless a line has its own rate.
@@ -275,15 +285,15 @@ const methods = {
     if (eng.length > 5) throw new Error('At most 5 engineering lines (the format has 5 rows).');
     if (svc.length > 9) throw new Error('At most 9 services lines (the format has 9 rows).');
     return this._tx(() => {
-      this._run(`INSERT INTO report_dmr(report_id, project_id, treatment, comments, treatment_html, comments_html, pump_pressure_kpa, bhct_c, engineering_json, services_json, me_rate, updated_at, updated_by)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?, datetime('now','localtime'), ?)
+      this._run(`INSERT INTO report_dmr(report_id, project_id, treatment, comments, treatment_html, comments_html, pump_pressure_kpa, bhct_c, engineering_json, services_json, me_rate, me_rate_manual, updated_at, updated_by)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?, datetime('now','localtime'), ?)
         ON CONFLICT(report_id) DO UPDATE SET project_id = excluded.project_id, treatment = excluded.treatment, comments = excluded.comments,
           treatment_html = excluded.treatment_html, comments_html = excluded.comments_html,
           pump_pressure_kpa = excluded.pump_pressure_kpa, bhct_c = excluded.bhct_c, engineering_json = excluded.engineering_json,
-          services_json = excluded.services_json, me_rate = excluded.me_rate, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-      [reportId, str(d.project_id), str(d.treatment), str(d.comments), str(d.treatment_html), str(d.comments_html), pp, bhct, JSON.stringify(eng), JSON.stringify(svc), meRate, this._user()]);
+          services_json = excluded.services_json, me_rate = excluded.me_rate, me_rate_manual = excluded.me_rate_manual, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+      [reportId, str(d.project_id), str(d.treatment), str(d.comments), str(d.treatment_html), str(d.comments_html), pp, bhct, JSON.stringify(eng), JSON.stringify(svc), meRate, manual ? 1 : 0, this._user()]);
       this._audit({ well_id: report.well_id, module: 'dmr', action: 'save-dmr', entity: 'reports', entity_id: reportId, details: { engineering: eng.length, services: svc.length, me_rate: meRate } });
-      return { saved: true, me_rate: meRate, engineering: eng };
+      return { saved: true, me_rate: meRate, me_rate_manual: manual, engineering: eng };
     });
   },
 
