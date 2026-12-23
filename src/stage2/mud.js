@@ -35,7 +35,7 @@ function fromLegacy(c, settings) {
 }
 
 // The settings of a fluid without its checks (carried to the next report).
-const SETTINGS = ['fluid_type', 'salt_type', 'weighting', 'base_sg', 'lgs_sg', 'hgs_sg', 'rheo_model', 'caco3_on', 'caco3_sg', 'caco3_mode', 'interval_id'];
+const SETTINGS = ['fluid_type', 'salt_type', 'weighting', 'base_sg', 'lgs_sg', 'hgs_sg', 'rheo_model', 'caco3_on', 'caco3_sg', 'caco3_mode', 'spec_edits', 'interval_id'];
 const settingsOf = (m) => Object.fromEntries(SETTINGS.map((k) => [k, m[k]]));
 
 // Schema v28: the second fluid of a report.
@@ -72,16 +72,25 @@ function cleanOne(m) {
   // Water based mud: chlorides are taken as sodium chloride (no salt choice).
   return { fluid_type: fluid, salt_type: fluid === 'WBM' ? 'NaCl' : salt, weighting: m.weighting === 'unweighted' ? 'unweighted' : 'weighted', rheo_model: model,
     base_sg: num(m.base_sg), lgs_sg: num(m.lgs_sg), hgs_sg: num(m.hgs_sg), checks, extra,
-    caco3_on: !!m.caco3_on && m.caco3_on !== '0', caco3_sg: num(m.caco3_sg) ?? MudCalc.DEFAULTS.caco3_sg, caco3_mode: CACO3_MODES.includes(m.caco3_mode) ? m.caco3_mode : 'pct' };
+    caco3_on: !!m.caco3_on && m.caco3_on !== '0', caco3_sg: num(m.caco3_sg) ?? MudCalc.DEFAULTS.caco3_sg, caco3_mode: CACO3_MODES.includes(m.caco3_mode) ? m.caco3_mode : 'pct',
+    // Build 91: the specification typed over the one of the mud programme, per interval.
+    spec_edits: MudCalc.cleanSpecEdits(m.spec_edits) };
 }
 
 const FT = 0.3048;
+const specJson = (s) => { try { return MudCalc.cleanSpecEdits(JSON.parse(s || 'null')); } catch (e) { return {}; } };
 // A mud system text that names its fluid type (OBM, WBM, SBM, oil, water, synthetic…), so fluidOf() is not a guess.
 const fluidNamed = (t) => /obm|wbm|sbm|oil|water|synthetic|invert|diesel|brine|polymer|kcl|spud|bentonite|gel|lignosulfonate|glycol|nabf|nadf|esters?/i.test(String(t || ''));
 const methods = {
   // Specification for the report from the well's mud programme (the approved revision, else the latest draft):
   // the interval chosen in 2.1 (or intervalId), else the interval holding the report MD.
-  _mudSpec(report, intervalId, mdM) {
+  // edits: the specification typed on screen (left out: the one saved with the report). They win over the programme.
+  _mudSpec(report, intervalId, mdM, edits) {
+    let e = edits;
+    if (e === undefined) e = specJson(this._scalar('SELECT spec_json FROM report_mud WHERE report_id = ?', [report.id]));
+    return MudCalc.withSpecEdits(this._programmeSpec(report, intervalId, mdM), e);
+  },
+  _programmeSpec(report, intervalId, mdM) {
     const prog = this.currentMudProgramme ? this.currentMudProgramme(report.well_id) : null;
     if (!prog || !prog.rows.length) return null;
     const s2 = this._get('SELECT interval_id, md_m FROM report_s2 WHERE report_id = ?', [report.id]) || {};
@@ -102,9 +111,12 @@ const methods = {
   // Build 82: the specification of the second fluid of 10.0, from the same mud programme: the interval chosen for it
   // (f2.interval_id), else the interval whose mud system is of its fluid type (the one holding the report MD first).
   _mudSpec2(report, f2, mdM) {
+    return f2 ? MudCalc.withSpecEdits(this._programmeSpec2(report, f2, mdM), MudCalc.cleanSpecEdits(f2.spec_edits)) : null;
+  },
+  _programmeSpec2(report, f2, mdM) {
     const prog = this.currentMudProgramme ? this.currentMudProgramme(report.well_id) : null;
     if (!prog || !prog.rows.length || !f2) return null;
-    const base = this._mudSpec(report, null, mdM);
+    const base = this._programmeSpec(report, null, mdM);
     const md = base ? base.md_m : null;
     let row = num(f2.interval_id) ? prog.rows.find((r) => r.id === Number(f2.interval_id)) : null;
     let how = row ? 'interval' : null;
@@ -128,14 +140,14 @@ const methods = {
     const row = this._get('SELECT * FROM report_mud WHERE report_id = ?', [reportId]);
     let m; let carried = false; let legacy = false;
     if (row) {
-      m = { ...row, checks: JSON.parse(row.checks_json || '[]'), extra: JSON.parse(row.extra_json || '[]'), fluid2: row.fluid2_json ? JSON.parse(row.fluid2_json) : null };
+      m = { ...row, checks: JSON.parse(row.checks_json || '[]'), extra: JSON.parse(row.extra_json || '[]'), fluid2: row.fluid2_json ? JSON.parse(row.fluid2_json) : null, spec_edits: specJson(row.spec_json) };
     } else {
       const prev = this._get(`SELECT m.* FROM report_mud m JOIN reports r ON r.id = m.report_id WHERE r.well_id = ? AND (r.report_date < ? OR (r.report_date = ? AND r.report_no < ?))
         ORDER BY r.report_date DESC, r.report_no DESC LIMIT 1`, [report.well_id, report.report_date, report.report_date, report.report_no]);
       const fluid = prev ? prev.fluid_type : MudCalc.fluidOf(report.mud_type);
       // The additional properties of the previous report are carried forward without their values.
       m = prev ? { fluid_type: prev.fluid_type, salt_type: prev.salt_type, weighting: prev.weighting, base_sg: prev.base_sg, lgs_sg: prev.lgs_sg, hgs_sg: prev.hgs_sg, rheo_model: prev.rheo_model,
-        caco3_on: prev.caco3_on, caco3_sg: prev.caco3_sg, caco3_mode: prev.caco3_mode,
+        caco3_on: prev.caco3_on, caco3_sg: prev.caco3_sg, caco3_mode: prev.caco3_mode, spec_edits: specJson(prev.spec_json),
         extra: JSON.parse(prev.extra_json || '[]').map((x) => ({ name: x.name, unit: x.unit, values: [] })) }
         : { fluid_type: fluid, salt_type: fluid === 'WBM' ? 'NaCl' : 'CaCl2', base_sg: MudCalc.DEFAULTS.base_sg[fluid], lgs_sg: MudCalc.DEFAULTS.lgs_sg, hgs_sg: MudCalc.DEFAULTS.hgs_sg, rheo_model: 'bingham' };
       carried = !!prev;
@@ -150,7 +162,7 @@ const methods = {
     const out = clean(m);
     // A second fluid carried from the previous report: its settings, waiting for checks.
     if (!out.fluid2 && m.fluid2_settings) out.fluid2 = { ...cleanOne({ ...m.fluid2_settings, checks: [], extra: [] }), interval_id: num(m.fluid2_settings.interval_id) || null, carried: true };
-    const spec = this._mudSpec(report);
+    const spec = this._mudSpec(report, undefined, undefined, out.spec_edits);
     const spec2 = out.fluid2 ? this._mudSpec2(report, out.fluid2) : null;
     return { ...out, spec, spec2, saved: !!row, carried, legacy, updated_at: row ? row.updated_at : null, updated_by: row ? row.updated_by : null, check: MudCalc.evaluateAll(out, spec && spec.limits, spec2 && spec2.limits) };
   },
@@ -170,8 +182,8 @@ const methods = {
   validateReportMud(reportId, m) {
     const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
     if (!report) throw new Error('Report not found.');
-    const spec = this._mudSpec(report, m.interval_id, m.md_m);
     const v = clean(m);
+    const spec = this._mudSpec(report, m.interval_id, m.md_m, v.spec_edits);
     const spec2 = v.fluid2 ? this._mudSpec2(report, v.fluid2, m.md_m) : null;
     return { ...MudCalc.evaluateAll(v, spec && spec.limits, spec2 && spec2.limits), spec, spec2 };
   },
@@ -193,16 +205,16 @@ const methods = {
     if (!report) throw new Error('Report not found.');
     if ((m.checks || []).length > MudCalc.MAX_CHECKS) throw new Error(`At most ${MudCalc.MAX_CHECKS} mud checks per report.`);
     const v = clean(m);
-    const spec = this._mudSpec(report, m.interval_id, m.md_m);
+    const spec = this._mudSpec(report, m.interval_id, m.md_m, v.spec_edits);
     const spec2 = v.fluid2 ? this._mudSpec2(report, v.fluid2, m.md_m) : null;
     const res = MudCalc.evaluateAll(v, spec && spec.limits, spec2 && spec2.limits);
     if (strict && res.errors.length) throw new Error(`Correct these before saving: ${res.errors.map((e) => `[${sectionName(e.section)}] ${e.message}`).join(' ')}`);
     return this._tx(() => {
-      this._run(`INSERT INTO report_mud(report_id, fluid_type, salt_type, weighting, base_sg, lgs_sg, hgs_sg, rheo_model, checks_json, extra_json, fluid2_json, caco3_on, caco3_sg, caco3_mode, updated_at, updated_by)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?, datetime('now','localtime'), ?)
+      this._run(`INSERT INTO report_mud(report_id, fluid_type, salt_type, weighting, base_sg, lgs_sg, hgs_sg, rheo_model, checks_json, extra_json, fluid2_json, caco3_on, caco3_sg, caco3_mode, spec_json, updated_at, updated_by)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, datetime('now','localtime'), ?)
         ON CONFLICT(report_id) DO UPDATE SET fluid_type = excluded.fluid_type, salt_type = excluded.salt_type, weighting = excluded.weighting, base_sg = excluded.base_sg, lgs_sg = excluded.lgs_sg,
-          hgs_sg = excluded.hgs_sg, rheo_model = excluded.rheo_model, checks_json = excluded.checks_json, extra_json = excluded.extra_json, fluid2_json = excluded.fluid2_json, caco3_on = excluded.caco3_on, caco3_sg = excluded.caco3_sg, caco3_mode = excluded.caco3_mode, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-      [reportId, v.fluid_type, v.salt_type, v.weighting, v.base_sg, v.lgs_sg, v.hgs_sg, v.rheo_model, JSON.stringify(v.checks), JSON.stringify(v.extra), v.fluid2 ? JSON.stringify(v.fluid2) : null, v.caco3_on ? 1 : 0, v.caco3_sg, v.caco3_mode, this._user()]);
+          hgs_sg = excluded.hgs_sg, rheo_model = excluded.rheo_model, checks_json = excluded.checks_json, extra_json = excluded.extra_json, fluid2_json = excluded.fluid2_json, caco3_on = excluded.caco3_on, caco3_sg = excluded.caco3_sg, caco3_mode = excluded.caco3_mode, spec_json = excluded.spec_json, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+      [reportId, v.fluid_type, v.salt_type, v.weighting, v.base_sg, v.lgs_sg, v.hgs_sg, v.rheo_model, JSON.stringify(v.checks), JSON.stringify(v.extra), v.fluid2 ? JSON.stringify(v.fluid2) : null, v.caco3_on ? 1 : 0, v.caco3_sg, v.caco3_mode, Object.keys(v.spec_edits).length ? JSON.stringify(v.spec_edits) : null, this._user()]);
       // The report list and the dashboard read the old check table, in the units of the general settings: keep it in step.
       const settings = this.getSettings();
       const mwU = Units.resolveUnit('mud_weight', settings.mw_unit || 'pcf') || 'pcf';

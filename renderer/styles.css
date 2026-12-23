@@ -178,3 +178,17 @@ tr.sel-model td { background: var(--accent-soft); }
 .brand { position: relative; }
 .quit-btn { display: block; margin-top: 10px; width: 100%; padding: 6px 8px; border: 1px solid #c0392b; border-radius: 6px; background: #c0392b; color: #fff; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
 .quit-btn:hover { background: #a93226; }
+
+/* Build 91: planned and actual costs of the report; the specification column of 10.0 that can be typed over. */
+.plan { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 0 18px; }
+.plan .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.plan-t { font-size: 12px; font-weight: 600; margin-bottom: 5px; }
+.plan .card .v { font-variant-numeric: tabular-nums; }
+.plan .card .v.over { color: var(--danger); }
+.plan .card .v.under { color: var(--ok); }
+.plan .card .s button.link { font-size: 11px; }
+.checks .spec-in { display: inline-flex; align-items: center; justify-content: flex-end; }
+.checks td.spec-lim .spec-in input { width: 112px; font-size: 12px; color: var(--muted); }
+.checks td.spec-edited .spec-in input { color: var(--info); border-color: var(--info); font-weight: 600; }
+.checks .spec-in { padding-right: 23px; position: relative; }
+.checks .spec-in button.x { position: absolute; right: 0; }

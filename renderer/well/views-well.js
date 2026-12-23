@@ -38,15 +38,64 @@ s1view('s1-config', async () => {
         <div class="issues">${m.not_applicable ? `Not applicable: ${esc(m.na_reason || '')}` : m.errors ? `${m.errors} to fix${m.warnings ? `, ${m.warnings} warnings` : ''}: ${esc(m.issues[0].message)}` : m.warnings ? `${m.warnings} warnings` : m.status === 'Not Started' ? 'No data yet' : 'All checks pass'}</div>
       </div>`).join('')}</div>`;
   $$('[data-mod]', h.body).forEach((c) => { c.onclick = () => go(MODULE_VIEW[c.dataset.mod]); });
-  h.body.insertAdjacentHTML('beforeend', '<div class="panel" id="pdPanel"></div><div class="panel" id="decPanel"></div><div class="panel" id="logoPanel"></div>');
+  h.body.insertAdjacentHTML('beforeend', '<div class="panel" id="engPanel"></div><div class="panel" id="pdPanel"></div><div class="panel" id="decPanel"></div><div class="panel" id="logoPanel"></div>');
   programmeDocsPanel($('#pdPanel', h.body), S1.wellId);
   if ($('#readPd')) $('#readPd').onclick = () => openProgrammeDoc(S1.wellId);
+  engPanel($('#engPanel', h.body), S1.wellId);
   decPanel($('#decPanel', h.body), S1.wellId);
   logoPanel($('#logoPanel', h.body), S1.wellId);
   $('#toVal').onclick = () => go('s1-validate');
   $('#runVal').disabled = !can('edit');
   $('#runVal').onclick = async () => { await call('runWellValidation', S1.wellId); toast('Validation recorded'); go('s1-config'); };
 }, 's1-config');
+
+// ---------- Monthly engineering charge (Build 91): the ME service rate per day of the daily reports ----------
+async function engPanel(el, wellId) {
+  const E = await call('getEngineeringCharge', wellId);
+  const ro = !can('edit'); const cur = E.currency ? ` ${E.currency}` : '';
+  const V = E.valid;
+  const val = () => { const a = $('#ecAmt', el).value; return { amount: a === '' ? null : Number(a), from_date: $('#ecFrom', el).value || null }; };
+  const pending = (v) => !V || v.amount !== V.amount || (v.from_date || null) !== (V.from_date || null);
+  el.innerHTML = `<div class="toolbar"><h2 style="margin:0">Monthly engineering charge</h2><span id="ecState" style="margin-left:10px"></span><span class="spacer"></span>
+      ${ro ? '' : `${V ? '<button class="btn danger" id="ecDel" type="button">Remove</button> ' : ''}<button class="btn" id="ecSave" type="button">Save without validating</button> <button class="btn primary" id="ecVal" type="button">Validate charge</button>`}</div>
+    <div class="muted small">Once validated, the daily report takes it as the ME service rate per day: the monthly charge ÷ the days of the month of the report (28, 29, 30 or 31).</div>
+    <div class="formrow" style="margin-top:10px">
+      <div class="field"><label>Charge per month${cur ? ` (${esc(E.currency)})` : ''}</label><input type="number" min="0" step="any" id="ecAmt" value="${esc(E.amount ?? '')}" ${ro ? 'readonly' : ''}></div>
+      <div class="field"><label>Applies from</label><input type="date" id="ecFrom" value="${esc(E.amount === null ? E.first_report || '' : E.from_date || '')}" ${ro ? 'readonly' : ''}><div class="hint">Blank: every report of the well.</div></div></div>
+    <div class="kpis" style="margin:10px 0 0" id="ecDays"></div>`;
+  const show = () => {
+    const v = val();
+    $('#ecState', el).innerHTML = v.amount === null && !V ? '' : pending(v) ? `<span class="pill s-in-progress">Not validated</span>${V ? ` <span class="muted small">reports use ${esc(fmtCost(V.amount))}${esc(cur)} per month</span>` : ' <span class="muted small">not used in the reports yet</span>'}` : `<span class="pill s-approved">Validated</span> <span class="muted small">${esc((V.at || '').slice(0, 16))}${V.by ? ` · ${esc(V.by)}` : ''}</span>`;
+    $('#ecDays', el).innerHTML = v.amount > 0 ? [31, 30, 29, 28].map((d) => `<div class="kpi"><div class="k">${d}-day month</div><div class="v">${esc(fmtCost(v.amount / d))}</div><div class="s">${esc(cur.trim())} per day</div></div>`).join('') : '';
+  };
+  show();
+  if (ro) return;
+  ['#ecAmt', '#ecFrom'].forEach((s) => { $(s, el).oninput = show; });
+  $('#ecSave', el).onclick = async () => { await call('saveEngineeringCharge', wellId, val()); toast('Charge saved, not validated yet'); engPanel(el, wellId); };
+  if ($('#ecDel', el)) $('#ecDel', el).onclick = async () => {
+    if (!window.confirm('Remove the monthly engineering charge?\n\nThe reports keep the rates they have; new reports carry the rate of the previous day.')) return;
+    await call('removeEngineeringCharge', wellId); toast('Charge removed'); engPanel(el, wellId);
+  };
+  $('#ecVal', el).onclick = async () => {
+    const v = val();
+    if (!(v.amount > 0)) { toast('Type the monthly engineering charge, more than 0.', true); return; }
+    const p = await call('previewEngineeringCharge', wellId, v);
+    const s = (k) => (k === 1 ? '' : 's');
+    const run = async (opts) => {
+      const r = await call('validateEngineeringCharge', wellId, v, opts);
+      toast(`Charge validated${r.updated ? `: ${r.updated} report${s(r.updated)} updated` : ''}`); engPanel(el, wellId);
+    };
+    if (!p.reports) { await run({}); return; }
+    const box = (id, on, t) => `<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--ink);margin-top:10px"><input type="checkbox" id="${id}" style="width:auto;margin-top:2px" ${on ? 'checked' : ''}><span>${t}</span></label>`;
+    openModal({
+      title: 'Validate the monthly engineering charge', size: 'small',
+      body: `<p style="margin-top:0"><b>${esc(fmtCost(v.amount))}${esc(cur)}</b> per month applies to new reports and to the ${p.reports} report${s(p.reports)} already there${v.from_date ? ` from ${esc(v.from_date)}` : ''}. Their engineering and well costs change with it.</p>
+        ${p.typed ? box('ecRep', false, `Replace the rate typed on ${p.typed} report${s(p.typed)}. Not ticked, ${p.typed === 1 ? 'it keeps its' : 'they keep their'} rate.`) : ''}
+        ${p.without_line ? box('ecAdd', true, `Add a mud engineer line (1 day) to ${p.without_line} report${s(p.without_line)} that ${p.without_line === 1 ? 'has' : 'have'} none.`) : ''}`,
+      buttons: [{ label: 'Cancel' }, 'spacer', { label: 'Validate', cls: 'primary', onClick: async (m) => run({ replace_typed: !!($('#ecRep', m.body) || {}).checked, add_lines: !!($('#ecAdd', m.body) || {}).checked }) }],
+    });
+  };
+}
 
 // ---------- Decimal: how many decimals costs and volumes show (screens, RECAP, GENERATE DMR) ----------
 const DEC_KINDS = [

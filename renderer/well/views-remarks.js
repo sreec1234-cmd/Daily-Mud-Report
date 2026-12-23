@@ -169,7 +169,7 @@ function chargesTab(body, dm, cb) {
     return `<div class="small"><span class="muted">own rate</span>${ro ? '' : ` <button class="btn sm" type="button" data-merate="${i}" title="Take the ME service rate of the Report header">Use ME rate</button>`}</div>`;
   };
   body.innerHTML = `${secHead('sc', `<span class="muted sec-sub">Today: ${esc(money(total('engineering') + total('services')))} ${esc(cur)}</span>`)}
-    ${kind === 'engineering' ? `<div class="notice ${meRate === null ? '' : 'ok'}">${meRate === null ? 'No ME service rate for this day yet: type it in the Report header (ME service rate / day) and the mud engineer service lines take it.' : `ME service rate of this day (Report header): <b>${esc(money(meRate))} ${esc(cur)}</b> per day. Lines marked "ME rate" follow it; a rate typed on a line is its own.`}</div>` : ''}
+    ${kind === 'engineering' ? `<div class="notice ${meRate === null ? '' : 'ok'}">${meRate === null ? 'No ME service rate for this day yet: type it in the Report header (ME service rate / day), or validate a monthly engineering charge in Well configuration; the mud engineer service lines take it.' : `ME service rate of this day (Report header): <b>${esc(money(meRate))} ${esc(cur)}</b> per day${dm.me_charge && !dm.me_rate_manual ? ` (${esc(money(dm.me_charge.amount))} ${esc(cur)} per month ÷ ${dm.me_charge.days} days)` : ''}. Lines marked "ME rate" follow it; a rate typed on a line is its own.`}</div>` : ''}
     ${dm.carried ? '<div class="notice">The lines are carried from the previous report (services without the quantity): check them and save.</div>' : ''}
     <div class="seg" id="scSub">${['engineering', 'services'].map((k) => `<button data-ssub="${k}" class="${k === kind ? 'on' : ''}">${esc(label[k])} <span class="cnt">${dm[k].length}</span></button>`).join('')}</div>
     <div class="checks"><table class="edit compact" id="scT"><thead><tr><th>Description</th><th>Section charged</th><th class="num">${qn}</th><th class="num" title="This report and the earlier reports of the well (same description)">Cumulative ${qn.toLowerCase()}</th><th class="num">Rate${cur ? ` (${esc(cur)})` : ''}</th><th class="num">Cost${cur ? ` (${esc(cur)})` : ''}</th>${ro ? '' : '<th></th>'}</tr></thead><tbody>
@@ -178,13 +178,13 @@ function chargesTab(body, dm, cb) {
         <td>${secSel(l, i)}</td>
         <td><input data-i="${i}" data-f="qty" type="number" step="any" min="0" value="${esc(l.qty ?? '')}" ${ro ? 'readonly' : ''}></td>
         <td class="num calc" data-cum="${i}">${cumHtml(l)}</td>
-        <td><input data-i="${i}" data-f="rate" type="number" step="any" min="0" value="${esc(l.rate ?? '')}" ${ro ? 'readonly' : ''}>${meOf(l, i)}</td>
+        <td><input data-i="${i}" data-f="rate" type="number" step="any" min="0" value="${esc(rateIn(l.rate))}" ${ro ? 'readonly' : ''}>${meOf(l, i)}</td>
         <td class="num calc" data-cost="${i}">${money(cost(l))}</td>
         ${ro ? '' : `<td><button class="btn sm danger" data-del="${i}" title="Remove">✕</button></td>`}</tr>`).join('')}
       ${ls.length ? '' : `<tr><td colspan="7" class="empty">No ${esc(label[kind].toLowerCase())} lines on this report.</td></tr>`}</tbody>
       <tfoot><tr><td colspan="5"><b>Total</b></td><td class="num" id="scTot">${money(total(kind))}</td>${ro ? '' : '<td></td>'}</tr></tfoot></table></div>
     ${ro ? '' : `<div class="toolbar" style="margin-top:8px"><button class="btn sm primary" id="scAdd" ${ls.length >= DMR_MAX[kind] ? 'disabled' : ''}>+ Add line</button><span class="muted">The DMR has ${DMR_MAX[kind]} rows.</span></div>`}
-    <ul class="hint">${kind === 'engineering' ? '<li>Rate: the ME service rate of the day, typed in the Report header at the top of the report. Change it there and every line marked "ME rate" changes with it; the daily and cumulative charges and GENERATE DMR follow. Type a rate on a line to give that line a rate of its own.</li>' : ''}<li>Cost = ${kind === 'engineering' ? 'days' : 'quantity'} × rate. The lines go into the charges of GENERATE DMR, with the quantity to date on its inventory page.</li>
+    <ul class="hint">${kind === 'engineering' ? '<li>Rate: the ME service rate of the day, in the Report header at the top of the report: the monthly engineering charge of Well configuration ÷ the days of the month, or typed there. Change it there and every line marked "ME rate" changes with it; the daily and cumulative charges and GENERATE DMR follow. Type a rate on a line to give that line a rate of its own.</li>' : ''}<li>Cost = ${kind === 'engineering' ? 'days' : 'quantity'} × rate. The lines go into the charges of GENERATE DMR, with the quantity to date on its inventory page.</li>
       <li>Section charged: the hole section the ${kind === 'engineering' ? 'days are' : 'service is'} charged to (sections of Well Master); it starts as the section of this report. The interval cost of the DMR adds the lines charged to the section of the report.</li>
       <li>Cumulative ${qn.toLowerCase()}: this report and the earlier reports of the well with the same description; under it, the ${qn.toLowerCase()} in the section charged when that is less.</li></ul>`;
   $$('#scT [data-i]', body).forEach((inp) => {
@@ -195,7 +195,7 @@ function chargesTab(body, dm, cb) {
       l[f] = f === 'description' ? inp.value : inp.value === '' ? null : Number(inp.value);
       // A rate typed on a mud engineer line is its own; typed back to the ME rate (or blank), it follows the ME rate again.
       if (f === 'rate' && kind === 'engineering' && meRate !== null) {
-        if (l.rate === null || Math.abs(l.rate - meRate) < 1e-9) { delete l.rate_manual; if (l.rate === null) l.rate = meRate; } else l.rate_manual = true;
+        if (l.rate === null || Math.abs(l.rate - meRate) < 1e-4) { delete l.rate_manual; if (l.rate === null) l.rate = meRate; } else l.rate_manual = true;
       }
       const c = $(`[data-cost="${inp.dataset.i}"]`, body);
       if (c) c.textContent = money(cost(l));
