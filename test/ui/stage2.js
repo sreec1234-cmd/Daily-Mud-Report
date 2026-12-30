@@ -556,7 +556,7 @@ async function tally(file) {
   await page.waitForTimeout(600);
   assert.match(await locTxt(String(pitR)), /^110(\.0+)?$/, 'correction booked');
   assert.equal(await page.$eval('#flSub .on', (b) => b.dataset.fsub), 'adjustment');
-  // 14.1 Tank schematic (its own tab since build 72).
+  // 14.0 Tank schematic (its own tab since build 72).
   await shot('10f-fluid-inventory');
   await page.click('#s2tabs [data-t="tk"]');
   await page.waitForFunction((a) => { const c = document.querySelector(`#flTanks [data-tank="${a}"]`); return c && /Barite \(synthetic\)/.test(c.textContent); }, String(pitA), { timeout: 8000 });

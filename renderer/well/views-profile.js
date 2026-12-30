@@ -139,7 +139,7 @@ function wellProfileTab(body, ctx) {
       <div class="wp-side">
         <div class="pump-kpis" id="wpKpis"></div>
         <h3>Fluids other than mud in the well</h3>
-        <p class="hint" style="margin-top:0">Assign a fluid to a depth interval (for example a cement plug, a spacer or a pill). Its volume fills the hole over that interval and is taken off the mud in the hole in 14.0 Fluid inventory.</p>
+        <p class="hint" style="margin-top:0">Assign a fluid to a depth interval (for example a cement plug, a spacer or a pill). Its volume fills the hole over that interval and is taken off the mud in the hole in 13.0 Daily transaction.</p>
         <div class="checks"><table class="edit compact" id="wpT"><thead><tr><th>Fluid</th><th class="num">${uh('Top MD', 'depth')}</th><th class="num">${uh('Bottom MD', 'depth')}</th><th class="num">${uh('Length', 'depth')}</th><th class="num">${uh('Volume', 'volume')}</th><th>Remarks</th><th></th></tr></thead>
           <tbody>${st.well_fluids.map((f, i) => `<tr data-i="${i}"><td><span class="wp-sw" style="background:${wpFluidColor(f.fluid)}"></span><input data-wk="fluid" list="wpFl" style="width:150px" value="${esc(f.fluid || '')}" placeholder="Cement plug" ${ro ? 'readonly' : ''}></td>
             <td class="num"><input data-wk="top_md_m" type="number" step="any" style="width:90px" value="${esc(wpRound(dn(f.top_md_m, 'depth')))}" ${ro ? 'readonly' : ''}></td><td class="num"><input data-wk="bottom_md_m" type="number" step="any" style="width:90px" value="${esc(wpRound(dn(f.bottom_md_m, 'depth')))}" ${ro ? 'readonly' : ''}></td>
@@ -167,7 +167,7 @@ function wellProfileTab(body, ctx) {
     });
     const t = (c && c.totals) || {};
     $('#wpKpis', body).innerHTML = `
-      <div class="kpi"><div class="k">Mud in the hole</div><div class="v">${esc(vol(t.hole_m3, 1) || '0')} <small>${esc(ul('volume'))}</small></div><div class="s">${t.hole_auto ? 'calculated (14.0)' : 'hole volume not calculated'}</div></div>
+      <div class="kpi"><div class="k">Mud in the hole</div><div class="v">${esc(vol(t.hole_m3, 1) || '0')} <small>${esc(ul('volume'))}</small></div><div class="s">${t.hole_auto ? 'calculated' : 'hole volume not calculated'}</div></div>
       <div class="kpi"><div class="k">Other fluids in the hole</div><div class="v">${esc(vol(o.fluids_m3 || 0, 1) || '0')} <small>${esc(ul('volume'))}</small></div><div class="s">${(o.fluids || []).length} interval${(o.fluids || []).length === 1 ? '' : 's'}</div></div>
       <div class="kpi"><div class="k">Cement behind casing</div><div class="v">${esc(vol(o.cement_m3 || 0, 1) || '0')} <small>${esc(ul('volume'))}</small></div><div class="s">open hole ${esc(vol(o.cement_open_m3 || 0, 1) || '0')} · cased ${esc(vol(o.cement_cased_m3 || 0, 1) || '0')}</div></div>
       <div class="kpi hl"><div class="k">Total fluid in the well</div><div class="v">${esc(vol(t.in_well_m3 || 0, 1) || '0')} <small>${esc(ul('volume'))}</small></div><div class="s">mud + other fluids + cement</div></div>`;

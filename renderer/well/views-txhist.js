@@ -17,14 +17,14 @@ async function txHistoryPanel(el, opts) {
   let h;
   try { h = await call('transactionHistory', opts.wellId, { kind: f.kind, reportId: f.scope === 'report' ? opts.reportId : null }); } catch (err) { el.innerHTML = `<div class="notice">${esc(err.message)}</div>`; return; }
   const qty = (r) => (r.qty === null ? '' : r.kind === 'fluid' ? `${dv(r.qty, 'volume', 2)} ${ul('volume')}` : `${+r.qty.toFixed(3)} ${r.unit || ''}`);
-  const src = (r) => (r.kind === 'fluid' ? '14.0' : '13.0');
+  const src = (r) => (r.kind === 'fluid' ? 'Mud' : 'Product');
   const match = (r) => !f.q || [r.type_label, r.sub_type, r.item, r.from, r.to, r.reference, r.remarks, `#${r.report_no}`].join(' ').toLowerCase().includes(f.q.toLowerCase());
   const rows = h.rows.filter(match);
   const undone = h.undone.filter(match);
   const cells = (r) => `<td>${r.report_no ? `#${esc(r.report_no)}` : ''}</td><td>${esc(r.report_date || '')}</td><td class="small">${r.entered_at ? esc(r.entered_at) : '<span class="muted">–</span>'}${r.entered_by ? `<div class="muted">${esc(r.entered_by)}</div>` : ''}</td><td>${esc(src(r))} · ${esc(r.seq)}</td><td>${esc(r.type_label)}</td><td>${esc(r.sub_type || '')}</td><td>${esc(r.item || '')}</td>
     <td>${esc(r.from || '')}</td><td>${esc(r.to || '')}</td><td class="num">${esc(qty(r))}</td><td>${esc(r.reference || '')}</td><td>${esc(r.remarks || '')}</td>`;
   el.innerHTML = `<div class="toolbar" style="gap:10px;align-items:flex-end;flex-wrap:wrap">
-      <div class="field"><label>Transactions</label><select data-th="kind"><option value="product">Product inventory (13.0)</option><option value="fluid">Fluid inventory (14.0)</option><option value="all">Both</option></select></div>
+      <div class="field"><label>Transactions</label><select data-th="kind"><option value="product">Products</option><option value="fluid">Mud volumes</option><option value="all">Both</option></select></div>
       <div class="field"><label>Reports</label><select data-th="scope"><option value="report">This report</option><option value="well">All reports of the well</option></select></div>
       <div class="field"><label>Search</label><input data-th="q" value="${esc(f.q)}" placeholder="product, pit, reference…"></div>
       <span class="muted small">${rows.length} saved line${rows.length === 1 ? '' : 's'}${undone.length ? ` · ${undone.length} undone` : ''}</span></div>

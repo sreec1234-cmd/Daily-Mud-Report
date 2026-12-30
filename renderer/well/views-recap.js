@@ -139,7 +139,7 @@ async function eowRecap(body, wellId, opts) {
       <table class="tbl eow-sign"><thead><tr><th>Recap status</th><th>Title</th><th>Name</th><th>Contact details</th></tr></thead><tbody>${person('prepared', 'Prepared by')}${person('reviewed', 'Reviewed by')}${person('approved', 'Approved by')}</tbody></table>
       <div class="field" style="margin-top:8px"><label>Lessons learned, per interval</label>${secs.map((s) => `<div class="eow-lesson"><span class="muted small">${esc(s.label)}</span><textarea rows="2" data-cv="lessons.${s.id === null ? 'none' : s.id}">${esc((cv.lessons || {})[String(s.id === null ? 'none' : s.id)] || '')}</textarea></div>`).join('')}</div>
     </details>
-    <div class="muted small" style="margin:6px 0">Made from the saved daily reports: dates, depths, mud properties (min / max / average against the mud programme), volumes (14.0), products (13.0) with the planned products of the mud programme, whole mud received and sent out, engineering and services (18.0), time distribution (8.0), solids control (12.0), formations, LCM and the operations of each day. Oilfield units, as GENERATE DMR.</div>
+    <div class="muted small" style="margin:6px 0">Made from the saved daily reports: dates, depths, mud properties (min / max / average against the mud programme), volumes and products (13.0) with the planned products of the mud programme, whole mud received and sent out, engineering and services (18.0), time distribution (8.0), solids control (12.0), formations, LCM and the operations of each day. Oilfield units, as GENERATE DMR.</div>
     <div id="eoView"></div>`;
   $$('[data-cv]', body).forEach((el) => el.addEventListener('input', () => {
     const c = eowCover(wellId); const path = el.dataset.cv.split('.');
@@ -201,9 +201,9 @@ function intervalRecap(body, d) {
     <h3>Fluids by interval / section</h3>
     ${rcTable({ id: 'rcFl', columns: fCols, num: [false, ...cols.map(() => true), true], rows: show(fRows, fFmt), foot: show([fFoot], fFmt.map((x, j) => (j ? 'm' : x)))[0] })}
     <ul class="hint" style="line-height:1.6">
-      <li>Quantities are the consumption of 13.0 Product inventory, in the product's unit, from the first report ${h.report_no ? `to report #${esc(h.report_no)}` : ''}. Each line counts for the interval / section chosen on the line, else for the hole section of its report.</li>
+      <li>Quantities are the product usage of 13.0 Daily transaction, in the product's unit, from the first report ${h.report_no ? `to report #${esc(h.report_no)}` : ''}. Each line counts for the interval / section chosen on the line, else for the hole section of its report.</li>
       <li>Price = the well's current price of the product. Cost = quantity × the price kept with each consumption line, so it follows the prices of the day.</li>
-      <li>Fluids: whole mud, base fluid and water received, losses and backload of 14.0 Fluid inventory (${esc(vu)}). Whole mud cost = volume ÷ price unit × unit price.</li>
+      <li>Fluids: whole mud, base fluid and water received, losses and backload of 13.0 Daily transaction (${esc(vu)}). Whole mud cost = volume ÷ price unit × unit price.</li>
     </ul>`;
   return {
     file: `recap-interval-${(h.well_name || 'well').replace(/[^\w-]+/g, '_')}`, sheet: 'Interval usage', title: 'INTERVAL CUMULATIVE USAGE', header: head.map(([k, v]) => [k, v ?? '']),
@@ -230,7 +230,7 @@ function productRecap(body, d) {
   body.innerHTML = `<h2 class="recap-title">Monthly product usage · ${esc(rcMonthName(d.from, d.to))}</h2>${rcHeader(head)}
     ${rcTable({ id: 'rcMon', columns: cols, num, rows: rows.map((r) => fmt(r, false)), foot: fmt(foot, true).map((v, j) => (j > 2 && foot[j] === 0 ? '' : v)), cls: 'recap-days' })}
     ${d.totals.unpriced ? `<p class="hint">${d.totals.unpriced} consumption line${d.totals.unpriced === 1 ? ' has' : 's have'} no price and ${d.totals.unpriced === 1 ? 'is' : 'are'} not in the cost.</p>` : ''}
-    <ul class="hint" style="line-height:1.6"><li>Quantity consumed each day (13.0 Product inventory, by report date) in the product's unit. Chemical cost = quantity × the price kept with each consumption line. Unit price = the well's current price.</li></ul>`;
+    <ul class="hint" style="line-height:1.6"><li>Quantity consumed each day (13.0 Daily transaction, by report date) in the product's unit. Chemical cost = quantity × the price kept with each consumption line. Unit price = the well's current price.</li></ul>`;
   return {
     file: `recap-products-${d.from}`, sheet: 'Monthly product usage', title: `MONTHLY PRODUCT USAGE · ${rcMonthName(d.from, d.to).toUpperCase()}`, header: head.map(([k, v]) => [k, v ?? '']),
     tables: [{ columns: cols, rows, foot, fmt: cols.map((_, j) => (j === 2 || j === cols.length - 1 ? xlFmt(dec) : '#,##0.###')) }],
@@ -272,7 +272,7 @@ function fluidRecap(body, d) {
     <h3>Monthly summary</h3>
     ${rcTable({ id: 'rcMonSum', columns: mCols, num: [false, true, true, true, true, true], rows: mRows.map(mShow) })}
     <ul class="hint" style="line-height:1.6">
-      <li>Only whole mud received in 14.0 Fluid inventory is listed: receipts from the mud plant or another rig / well, and receipts of a fluid of the fluid master. Base fluid, water, losses, internal transfers and backload are not part of this report.</li>
+      <li>Only whole mud received in 13.0 Daily transaction is listed: receipts from the mud plant or another rig / well, and receipts of a fluid of the fluid master. Base fluid, water, losses, internal transfers and backload are not part of this report.</li>
       <li>Cumulative in period: received from the first day of the period up to the line. Cumulative, well: received since the first report of the well up to the line.</li>
       <li>Monthly summary: every month of the well with whole mud received, up to the end of the period, with the cumulative to the end of the month.</li>
       <li>Mud weight from the fluid master; unit rate = the unit price of the line ÷ its price unit; cost = volume × unit rate. The delivery note is the reference (ticket) typed on the line.</li>

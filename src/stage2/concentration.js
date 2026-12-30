@@ -163,9 +163,9 @@ const methods = {
     const check = liveEval || this._fluidEval(report, this._cleanFluidData(report, { tx: this._all('SELECT * FROM report_fluid_tx WHERE report_id = ? ORDER BY seq', [reportId]), measured: {}, ...(this._get('SELECT include_treatment, fill_loc FROM report_fluid WHERE report_id = ?', [reportId]) || {}) }));
     for (const l of check.locations) {
       const mine = today.locations.find((x) => x.key === l.key);
-      if (mine && Math.abs(mine.volume_m3 - l.closing_m3) > 1e-6) warnings.push(`${l.name}: closing volume ${mine.volume_m3.toFixed(3)} m³ in the concentration balance against ${l.closing_m3.toFixed(3)} m³ in 14.0.`);
+      if (mine && Math.abs(mine.volume_m3 - l.closing_m3) > 1e-6) warnings.push(`${l.name}: closing volume ${mine.volume_m3.toFixed(3)} m³ in the concentration balance against ${l.closing_m3.toFixed(3)} m³ in 13.0.`);
     }
-    if (!(today.active_m3 > 0)) warnings.push('No active mud volume: enter the pits and movements in 14.0 Fluid inventory.');
+    if (!(today.active_m3 > 0)) warnings.push('No active mud volume: enter the pits and movements in 13.0 Daily transaction.');
     const errors = [];
     for (const p of today.products) if (Math.abs(p.balance_kg) > 1e-6) errors.push(`${(products.get(p.product_id) || {}).name || p.product_id}: mass balance does not close by ${p.balance_kg.toFixed(3)} kg.`);
     // Interval (hole section of the report): mass added in the section ÷ (volume at its start + volume built in it).
