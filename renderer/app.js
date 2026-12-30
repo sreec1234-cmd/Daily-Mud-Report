@@ -162,7 +162,7 @@ function chart({ title, unit = '', labels, series, bars = null, height = 190 }) 
   return `<div class="panel chart">${head}<svg viewBox="0 0 ${W} ${H}">${svg}</svg></div>`;
 }
 
-// Money on the daily reporting screens is shown in the well's reporting currency (Well management → Currency
+// Money on the daily reporting screens is shown in the well's reporting currency (Administration → Currency
 // settings), falling back to its default currency and then to the program setting.
 async function wellCurrency(wellId) {
   try {

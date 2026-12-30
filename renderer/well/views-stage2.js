@@ -1,7 +1,7 @@
 'use strict';
 /* global S1, can, $, $$, esc, blank, toast, call, go, main, s1view, loadUnits, uu, ul, dv, dn, cv, uh, pill, kpi, opt, issuesList,
    fields, readFields, openModal, dataTable, openImport, downloadTemplate, importHistoryHtml, bindImportHistory, Units, BHA,
-   bhaSchematicSvg, exportSchematicPng, exportSchematicPdf, SCHEMATIC_VIEWS, fmtQ, TYPE_COLORS, setWell, OOC */
+   bhaSchematicSvg, exportSchematicPng, exportSchematicPdf, SCHEMATIC_VIEWS, fmtQ, TYPE_COLORS, setWell, OOC, wellSchematicPanel */
 // Stage 2: Casing Master, Drill String Master, BHA configurations and the daily report sections
 // 2.1 well information · 2.2 cased hole · 2.3 open hole · 2.4 bit · 2.5 drill string · 2.6 BHA import ·
 // 2.7 BHA visualization · 2.8 drilling parameters · 2.9 time distribution.
@@ -599,7 +599,8 @@ async function mountReportSections(host, o) {
       <datalist id="dlOp">${[...new Set(L.reps.map((r) => r.o).filter(Boolean))].map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
       <datalist id="dlCo">${[...new Set(L.reps.map((r) => r.c).filter(Boolean))].map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
       ${!L.intervals.length ? '<p class="hint">No approved mud programme intervals for this well yet (Well programme → Approved mud programme).</p>' : ''}
-      ${!L.formations.length ? '<p class="hint">No formations for this well yet (Well management → Formation database).</p>' : ''}`;
+      ${!L.formations.length ? '<p class="hint">No formations for this well yet (Well programme → Formation database).</p>' : ''}
+      <section id="wsPanel" class="ws-panel"></section>`;
       bind($('#wi'), st.s2);
       // Build 82: an activity not in the list, typed by the user: kept on the report and offered on the next reports.
       const actSel = $('[data-k="activity"]', body);
@@ -628,9 +629,13 @@ async function mountReportSections(host, o) {
       // The MD of 1.0 is the current / end MD of the open hole (3.0); its TVD is shown there too.
       $('[data-k="md_m"]', body).addEventListener('change', () => { st.openhole.end_md_m = st.s2.md_m ?? null; });
       $('[data-k="interval_id"]', body).addEventListener('change', (e) => { const it = L.intervals.find((x) => String(x.id) === e.target.value); st.s2.interval_label = it ? it.label : null; });
+      // Build 96: the well profile schematic, with or without the BHA; drawn again after each change of this section.
+      const drawWell = wellSchematicPanel($('#wsPanel'), { st, lookups: L, well: data.well ? data.well.name : '', sub: `Daily report #${data.report.report_no} · ${data.report.report_date}`,
+        fileTag: `${data.well ? data.well.name : ''}-report-${data.report.report_no}`, bitAt, isOut, open: (k) => openTab(k) });
       // Formation at the current MD from the formation tops.
       renderCalc = () => {
         if (!$('#c21')) return;
+        drawWell();
         const f = L.formations.filter((x) => st.s2.md_m !== null && st.s2.md_m !== undefined && x.top_md_m <= st.s2.md_m).pop();
         $('#c21').innerHTML = `${calcBox('Drilled since last report', esc(check.calc.drilled_m === null ? '–' : fmtQ(check.calc.drilled_m, 'depth', 1)))}${calcBox('Previous report MD', esc(data.prev ? fmtQ(data.prev.md_m, 'depth', 1) : '–'))}${f ? calcBox('Formation at this MD (tops)', esc(f.name)) : ''}`;
       };
