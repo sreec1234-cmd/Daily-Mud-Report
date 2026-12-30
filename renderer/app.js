@@ -439,8 +439,8 @@ async function viewReport({ id, wellId, tab }) {
     <div class="sub">${report.id ? `Created ${esc(report.created_at)} · last edited ${esc(report.updated_at)}` : 'New report, not saved yet'}${well.rig_name ? ` · Rig ${esc(well.rig_name)}` : ''}${well.field ? ` · ${esc(well.field)}` : ''}</div>
 
     <div class="cards">
-      <div class="card" title="Products (13.0) and whole mud received (14.0)"><div class="k">Daily cost</div><div class="v" id="cDaily">0</div><div class="s">products and mud</div></div>
-      <div class="card" title="Products (13.0) and whole mud received (14.0)"><div class="k">Cumulative cost</div><div class="v" id="cCum">0</div><div class="s">products and mud</div></div>
+      <div class="card" title="Products and whole mud received (13.0 Daily transaction)"><div class="k">Daily cost</div><div class="v" id="cDaily">0</div><div class="s">products and mud</div></div>
+      <div class="card" title="Products and whole mud received (13.0 Daily transaction)"><div class="k">Cumulative cost</div><div class="v" id="cCum">0</div><div class="s">products and mud</div></div>
       <div class="card hidden"><div class="k">Circulating volume</div><div class="v" id="cVol">0</div></div>
     </div>
     ${report.id ? '<div id="costPlan"></div>' : ''}
@@ -466,7 +466,7 @@ async function viewReport({ id, wellId, tab }) {
       <datalist id="mudTypes">${['WBM', 'KCl polymer', 'Salt saturated polymer', 'Spud mud', 'OBM', 'Low solids non-dispersed'].map((m) => `<option value="${m}">`).join('')}</datalist>
     </div>
 
-    <div class="panel" id="secs">${report.id ? '<div class="muted">Loading report sections…</div>' : '<div class="notice">Save the report header first: sections 1.0 to 14.0 (well information, casing, open hole, bit, drill string, BHA, drilling parameters, time distribution, mud properties, mud pumps, solids control, product and fluid inventory) open as soon as the report is saved.</div>'}</div>
+    <div class="panel" id="secs">${report.id ? '<div class="muted">Loading report sections…</div>' : '<div class="notice">Save the report header first: sections 1.0 to 18.0 (well information, casing, open hole, bit, drill string, BHA, drilling parameters, time distribution, mud properties, mud pumps, solids control, product and fluid inventory) open as soon as the report is saved.</div>'}</div>
 
     <div class="panel hidden" id="vol"><!-- Volumes are not entered on this screen; data of older reports is kept as it is. -->
       <h2>Volumes (${esc(s.volume_unit)})</h2>

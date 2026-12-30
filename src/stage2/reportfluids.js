@@ -266,7 +266,7 @@ function evaluateFluids(locs, tx, o = {}) {
   const fluidById = new Map(fluids.map((f) => [f.id, f]));
   const rows = tx.map((t, i) => {
     const T = TYPES[t.tx_type];
-    const n = t.mix_id ? `Mixing "${t.mix_name || 'mix'}" (13.0)` : CONV.isConv(t) ? 'Mud conversion' : `Line ${(t.ui_ix ?? i) + 1}`;
+    const n = t.mix_id ? `Mixing "${t.mix_name || 'mix'}"` : CONV.isConv(t) ? 'Mud conversion' : `Line ${(t.ui_ix ?? i) + 1}`;
     const out = { cost: null, ui_ix: t.mix_id || CONV.isConv(t) ? -1 : t.ui_ix ?? i, mix_id: t.mix_id || null, conv: CONV.isConv(t) || undefined };
     if (!T) { errors.push({ section: SECTION, message: `${n}: unknown transaction type.` }); return out; }
     const v = num(t.volume_m3);
@@ -329,7 +329,7 @@ function evaluateFluids(locs, tx, o = {}) {
     sums.get(k).product += p.product_m3; sums.get(k).weight += p.weight_m3;
     totals.product_m3 += p.product_m3; totals.weight_m3 += p.weight_m3; productUnknown += p.unknown || 0;
   }
-  if (productUnknown) warnings.push({ section: SECTION, message: `${productUnknown} product line${productUnknown > 1 ? 's' : ''} of 13.0 not counted in the volume (no pack size or SG in the master inventory).` });
+  if (productUnknown) warnings.push({ section: SECTION, message: `${productUnknown} product line${productUnknown > 1 ? 's' : ''} of Daily product usage not counted in the volume (no pack size or SG in the master inventory).` });
   // Hole: the calculated volume; the change and the hole losses are made up from the fill pit.
   const holeLoc = byKey.get(HOLE);
   let fill = 0; let fillLoc = null; let fillParts = []; let fillTanks = []; let fillTaken = 0; let fillAuto = false; let fillShort = 0;
@@ -739,12 +739,12 @@ const methods = {
           if (k !== key) continue;
           const T = TYPES[t.tx_type];
           const other = t.tx_type === 'transfer' ? (v > 0 ? `from ${where(t.from_loc)}` : `to ${where(t.to_loc)}`) : '';
-          push(r, T.label, [t.sub_type, t.fluid_label, other, t.mix_id ? (t.remarks || 'mixing (13.0)') : null].filter(Boolean).join(' · '), v, t.reference);
+          push(r, T.label, [t.sub_type, t.fluid_label, other, t.mix_id ? (t.remarks || 'mixing') : null].filter(Boolean).join(' · '), v, t.reference);
         }
       }
       if (r.include_treatment !== 0) {
         const add = this._productAdds(r).get(key);
-        if (add) push(r, 'Products (13.0)', add.weight_m3 ? 'products and weighting material' : 'products', add.product_m3 + add.weight_m3);
+        if (add) push(r, 'Products', add.weight_m3 ? 'products and weighting material' : 'products', add.product_m3 + add.weight_m3);
       }
       if (num(r.hole_fill_m3) !== null) for (const p of fillPartsOf(r)) if (p.key === key) push(r, 'Hole fill', `${r.hole_fill_m3 >= 0 ? 'to the hole (calculated)' : 'from the hole (calculated)'}${SYS_LOC[r.fill_loc] ? `, share of the ${SYS_LOC[r.fill_loc] === 'active' ? 'Active' : 'Reserve'} system` : ''}`, -p.volume_m3);
     }

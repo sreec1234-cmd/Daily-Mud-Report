@@ -596,3 +596,18 @@ Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well 
   in oilfield units, BHA tally import, BHA editor and approval, a BHA picture read by OCR, report sections 1.0 to 14.0 (numbering and groups, fluid inventory: whole mud from the fluid master with its cost, transfer, downhole loss made up from the active pit, hole volume calculated after the open hole size is entered, fluid stock, measured volume booked; active inventory; product inventory: receipts, consumption by pit, transfer out, closing stock, volume added and cost, solids control: screens, hours, shaker load and densities, mud cleaner screens in the configuration, mud checks in oilfield units, six-check limit, fluid and salt types, mud pumps: SPM above the maximum flagged, two pumps at 100 SPM = 992.9 gpm), adding casing, all six
   schematic views, PNG and PDF export (file signatures checked), save. Passes with no browser errors.
 - `npm run test:ui` (Stage 1 workflow) still passes.
+
+## Build 93: 13.0 Daily transaction
+
+- 13.0 Product inventory and 14.0 Fluid inventory are one section on screen, **13.0 Daily transaction**; Tank schematic is now
+  14.0. The internal keys (`2.13`, `2.14`), tables and checks are unchanged (no schema change); `navOf` puts both under one
+  entry of the menu and `TXN` (`renderer/well/views-stage2.js`) lists the choices of the drop-down.
+- Drop-down: Daily product usage, Daily product received, Daily product return, Volume transaction, Daily losses, Adjustment.
+  Volume transaction: Receive whole mud, Return mud, Tank transfer, Empty ACTIVE / RESERVE, Mud conversion, Mixing (new mud).
+  Adjustment: Product stock, Mud volume.
+- **Entered today** lists every transaction of the report (products, mud, mixes, conversion): click to open, × to remove.
+- **Empty ACTIVE / RESERVE** (`mountEmptyBox`) writes ordinary lines: tank transfers (into tanks with room), mud returned, or one
+  loss (Dumped). When emptying some tanks would change how the mud for the hole is shared, the share worked out before is kept
+  as `fill_dist`, so the volumes confirmed do not change.
+- Stock, volume by pit, mud for the well, equalized tanks and the other tables fold away (`foldBox`); a check opens the part it
+  points to.

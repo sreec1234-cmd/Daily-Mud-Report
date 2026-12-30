@@ -99,7 +99,7 @@ async function engPanel(el, wellId) {
 
 // ---------- Decimal: how many decimals costs and volumes show (screens, RECAP, GENERATE DMR) ----------
 const DEC_KINDS = [
-  ['cost', 'Cost', 'Prices, costs and values (13.0, 14.0, services, RECAP, DMR)', 12345.6789, 'usual: 2 decimals (3 for KWD, BHD, OMR, JOD, TND, LYD, IQD)'],
+  ['cost', 'Cost', 'Prices, costs and values (13.0 Daily transaction, services, RECAP, DMR)', 12345.6789, 'usual: 2 decimals (3 for KWD, BHD, OMR, JOD, TND, LYD, IQD)'],
   ['volume', 'Volume', 'Volumes in bbl or m³ (pits, hole, mixing, receipts, losses, RECAP, DMR)', 1234.5678, 'usual: as the unit (bbl 1, m³ 2; DMR 2)'],
 ];
 const decText = (d, usual) => (d === null || d === undefined ? `Usual (${usual})` : `${d} decimal${d === 1 ? '' : 's'}`);

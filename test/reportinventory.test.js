@@ -96,7 +96,7 @@ test('checks: negative closing stock, missing quantity or use, minimum stock, un
   assert.ok(v.errors.some((e) => /enter the quantity/.test(e.message)));
   assert.ok(v.errors.some((e) => /cannot be 0/.test(e.message)));
   assert.ok(v.errors.some((e) => /choose a product/.test(e.message)));
-  assert.throws(() => db.saveReportInventory(r1, [{ tx_type: 'consumption', sub_type: 'Treatment', product_id: bar, qty: 5, pit_id: active }], { strict: true }), /13\.0 Product inventory/);
+  assert.throws(() => db.saveReportInventory(r1, [{ tx_type: 'consumption', sub_type: 'Treatment', product_id: bar, qty: 5, pit_id: active }], { strict: true }), /13\.0 Daily transaction/);
   const w = db.validateReportInventory(r1, [{ tx_type: 'receipt', sub_type: 'Purchase', product_id: bar, qty: 150 }, { tx_type: 'receipt', sub_type: 'Purchase', product_id: lime, qty: 10 },
     { tx_type: 'consumption', sub_type: 'Fresh mix', product_id: lime, qty: 4 }]);
   assert.ok(w.warnings.some((x) => /below the minimum of 200/.test(x.message)));

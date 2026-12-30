@@ -52,7 +52,7 @@ function remarksTab(body, dm, cb) {
     <ul class="hint"><li>Select text, then choose a font, a size, bold / italic / underline / strikethrough, superscript / subscript or a colour. "Clear formatting" makes the selection plain.</li>
       <li>Bullets, numbering, indent (Tab / Shift+Tab) and alignment work on the paragraph the cursor is in. In the Excel DMR a list keeps its "•" / "1." and indents, and the box takes one alignment: the one of its paragraphs when they all have the same.</li>
       <li>Spell check ("ABC ✓"): click in a box and the misspelled words are underlined in red. Right-click one for suggestions or to add it to the dictionary (your Windows dictionary, shared with other programs). Words all in capitals are not checked. The button switches it on and off everywhere.</li>
-      <li>"Fill from report" adds the products added and fluid moved (13.0, 14.0) or the time breakdown (8.0) of this report.</li></ul>`;
+      <li>"Fill from report" adds the products added and fluid moved (13.0) or the time breakdown (8.0) of this report.</li></ul>`;
   if (ro) return;
   // The text in a box changed: keep its clean HTML and its plain text.
   const sync = (k) => {
