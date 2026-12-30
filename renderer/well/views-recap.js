@@ -1,12 +1,13 @@
 'use strict';
-/* global $, $$, esc, call, toast, main, go, concRecap, s1view, loadUnits, dv, ul, uu, Units, downloadBytes, S1 */
+/* global $, $$, esc, call, toast, main, go, concRecap, ticketRecap, ticketSave, TKT, s1view, loadUnits, dv, ul, uu, Units, downloadBytes, S1 */
 // RECAP (a tab of the daily report, after the Casing Master): summaries of the well's daily reports.
 //   Interval / section cumulative usage: products consumed per hole section, and the fluid received, lost and sent out.
+//   Monthly tickets: the service, engineering and OBM tickets of a month in Excel (views-tickets.js).
 //   Monthly product usage: products consumed per day of the month.
 //   Monthly fluid transactions: whole mud received, line by line, with the monthly and cumulative received volumes.
 // The figures come from src/stage2/recap.js; this screen converts them to the user's units and exports them to Excel.
 
-const RECAP_KINDS = [['eow', 'End of Well recap'], ['interval', 'Interval / section cumulative usage'], ['products', 'Monthly product usage'], ['fluids', 'Monthly fluid transactions'], ['conc', 'Product concentration']];
+const RECAP_KINDS = [['eow', 'End of Well recap'], ['tickets', 'Monthly tickets'], ['interval', 'Interval / section cumulative usage'], ['products', 'Monthly product usage'], ['fluids', 'Monthly fluid transactions'], ['conc', 'Product concentration']];
 const RC = { kind: 'interval', toReportId: '', month: null, from: null, to: null, sof: '' };
 
 s1view('s2-recap', async (o = {}) => {
@@ -30,7 +31,7 @@ s1view('s2-recap', async (o = {}) => {
   if (RC.kind === 'interval') {
     opts.innerHTML = `<div class="field"><label>Cumulative up to</label><select id="rcTo"><option value="">All reports (to date)</option>${reports.map((r) => `<option value="${r.id}" ${String(r.id) === String(RC.toReportId) ? 'selected' : ''}>Report #${esc(r.report_no)} · ${esc(r.report_date)}</option>`).join('')}</select></div>`;
     $('#rcTo').onchange = (e) => { RC.toReportId = e.target.value; draw(); };
-  } else if (RC.kind === 'eow') {
+  } else if (RC.kind === 'eow' || RC.kind === 'tickets') {
     opts.innerHTML = '';
   } else if (RC.kind !== 'conc') {
     opts.innerHTML = `<div class="field"><label>Month</label><input type="month" id="rcMonth" value="${esc(RC.month)}"></div>
@@ -49,6 +50,7 @@ s1view('s2-recap', async (o = {}) => {
     try {
       const per = { month: RC.month, from: RC.from, to: RC.to };
       if (RC.kind === 'eow') { spec = null; await eowRecap(body, wellId, opts); return; }
+      if (RC.kind === 'tickets') { spec = null; await ticketRecap(body, wellId, opts); return; }
       if (RC.kind === 'interval') spec = intervalRecap(body, await call('recapIntervalUsage', wellId, { toReportId: RC.toReportId ? Number(RC.toReportId) : null }));
       else if (RC.kind === 'conc') { opts.onSpec = (x) => { spec = x; }; spec = await concRecap(body, wellId, opts); }
       else if (RC.kind === 'products') spec = productRecap(body, await call('recapMonthlyProducts', wellId, per));
@@ -61,10 +63,12 @@ s1view('s2-recap', async (o = {}) => {
   }
   $('#rcXl').onclick = async () => {
     if (RC.kind === 'eow') { await eowSave(wellId); return; }
+    if (RC.kind === 'tickets') { await ticketSave(wellId, [TKT.tab]); return; }
     if (!spec) { toast('Nothing to export', true); return; }
     const bytes = await call('recapWorkbook', spec);
     downloadBytes(bytes, `${spec.file}.xlsx`);
   };
+  if (RC.kind === 'tickets') { $('#rcXl').classList.add('hidden'); $('#rcPrint').classList.add('hidden'); } // the page has its own
   $('#rcPrint').onclick = () => window.print();
   await draw();
 }, 'reports');

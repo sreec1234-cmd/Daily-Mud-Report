@@ -64,10 +64,28 @@ function readStyles(xml, theme) {
     const al = (/<alignment\b[^>]*>/.exec(x) || [''])[0];
     return {
       font: fonts[Number(attr(x, 'fontId')) || 0] || fonts[0], fill: fills[Number(attr(x, 'fillId')) || 0] || null, border: borders[Number(attr(x, 'borderId')) || 0] || {},
-      h: attr(al, 'horizontal'), v: attr(al, 'vertical'), wrap: attr(al, 'wrapText') === '1', rot: Number(attr(al, 'textRotation')) || 0,
+      fmt: Number(attr(x, 'numFmtId')) || 0, h: attr(al, 'horizontal'), v: attr(al, 'vertical'), wrap: attr(al, 'wrapText') === '1', rot: Number(attr(al, 'textRotation')) || 0,
     };
   });
   return { fonts, xfs };
+}
+
+// A number in the formats the monthly tickets use: dates, decimals with thousands, "0;;;@", accounting.
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function numText(n, id, codes) {
+  const BUILTIN = { 1: '0', 2: '0.00', 3: '#,##0', 4: '#,##0.00', 14: 'd-mmm-yy', 15: 'd-mmm-yy', 41: '#,##0;-;"-"', 42: '#,##0;-;"-"', 43: '#,##0.00;-;"-"', 44: '#,##0.00;-;"-"' };
+  const code = codes[id] || BUILTIN[id];
+  const parts = code ? code.replace(/\\(.)/g, '$1').split(';') : [];
+  const f = (parts[0] || '').replace(/\[[^\]]*\]|"[^"]*"|_./g, '');
+  if (/[dmy]{2,}/i.test(f) && !/0/.test(f)) {
+    const d = new Date(Date.UTC(1899, 11, 30) + Math.round(n) * 86400000);
+    const long = /mmmm/i.test(f); const m = d.getUTCMonth();
+    return `${/dd/i.test(f) ? String(d.getUTCDate()).padStart(2, '0') : d.getUTCDate()}-${/mmm/i.test(f) ? (long ? d.toLocaleString('en-US', { month: 'long', timeZone: 'UTC' }) : MON[m]) : String(m + 1).padStart(2, '0')}-${/yyyy/i.test(f) ? d.getUTCFullYear() : String(d.getUTCFullYear()).slice(2)}`;
+  }
+  if (n === 0) return /"-"/.test(parts[2] || '') ? '-' : ''; // the tickets leave zeros out
+  const m = /\.([0#]+)/.exec(f);
+  if (!/0/.test(f)) return String(+n.toFixed(6));
+  return n.toLocaleString('en-US', { minimumFractionDigits: m ? (m[1].match(/0/g) || []).length : 0, maximumFractionDigits: m ? m[1].length : 0, useGrouping: /,/.test(f) });
 }
 
 const fontCss = (f) => `font-family:'${f.name}',Arial,sans-serif;font-size:${f.sz}pt;${f.b ? 'font-weight:bold;' : ''}${f.i ? 'font-style:italic;' : ''}${f.u ? 'text-decoration:underline;' : ''}${f.color ? `color:${f.color};` : ''}`;
@@ -89,12 +107,14 @@ function richHtml(body, theme) {
   }).join('');
 }
 
-// HTML of one sheet of the workbook (bytes): { html, width, height } in px.
-function sheetHtml(bytes, sheetName) {
+// HTML of one sheet of the workbook (bytes): { html, width, height } in px. formats: numbers in the format of their cell
+// and text turned as the cell says (the monthly tickets).
+function sheetHtml(bytes, sheetName, { formats = false } = {}) {
   const entries = readZip(bytes);
   const get = (n) => { const e = entries.find((x) => x.name === n); return e ? e.data.toString('utf8') : null; };
   const theme = themeColours(get('xl/theme/theme1.xml'));
   const { xfs } = readStyles(get('xl/styles.xml'), theme);
+  const codes = formats ? Object.fromEntries([...(get('xl/styles.xml') || '').matchAll(/<numFmt\b([^>]*)\/>/g)].map((m) => [attr(m[1], 'numFmtId'), unEsc(attr(m[1], 'formatCode'))])) : {};
   const sstXml = get('xl/sharedStrings.xml') || '';
   const sstRaw = all(sstXml, /<si>[\s\S]*?<\/si>/g);
   const sst = sharedStrings(sstXml);
@@ -153,6 +173,7 @@ function sheetHtml(bytes, sheetName) {
     if (t === 'str' || t === 'e') return unEsc(v);
     if (t === 'b') return v === '1' ? 'TRUE' : 'FALSE';
     const n = Number(v);
+    if (formats && Number.isFinite(n)) return numText(n, (xfs[styleIx(c, r)] || {}).fmt || 0, codes);
     return Number.isFinite(n) ? (n === 0 ? '' : String(+n.toFixed(6))) : unEsc(v); // the sheets hide zeros
   };
 
@@ -178,12 +199,17 @@ function sheetHtml(bytes, sheetName) {
       let span = 0; for (let k = c; k <= cc1; k++) if (colPx(k)) span++;
       let rspan = 0; for (let k = r; k <= rr1; k++) if (rowPx(k)) rspan++;
       const v = content(c, r);
-      const body = v && typeof v === 'object' ? richHtml(v.rich, theme) : esc(v);
-      const ha = xf.h === 'centerContinuous' ? 'center' : xf.h === 'justify' || xf.h === 'distributed' ? 'justify' : xf.h === 'fill' ? 'left' : xf.h;
+      let body = v && typeof v === 'object' ? richHtml(v.rich, theme) : esc(v);
+      if (formats && body && xf.rot === 90) body = `<div style="writing-mode:vertical-rl;transform:rotate(180deg);margin:0 auto;white-space:nowrap">${body}</div>`;
+      const cell0 = formats ? cells.get(`${colName(c)}${r}`) : null;
+      const isNum = !!cell0 && !attr(cell0.a, 't') && /<v>/.test(cell0.body);
+      // Text wider than its cell runs into the empty cells beside it, as in Excel.
+      if (formats && !g && !isNum && !xf.wrap && !xf.rot && body && /[Cc]ent/.test(xf.h || '')) body = `<div style="position:relative;left:50%;transform:translateX(-50%);width:max-content">${body}</div>`;
+      const ha = isNum && !xf.h ? 'right' : xf.h === 'centerContinuous' ? 'center' : xf.h === 'justify' || xf.h === 'distributed' ? 'justify' : xf.h === 'fill' ? 'left' : xf.h;
       const css = [
         fontCss(xf.font), xf.fill && `background:${xf.fill}`, ha && `text-align:${ha}`, `vertical-align:${xf.v === 'center' ? 'middle' : xf.v === 'top' ? 'top' : 'bottom'}`,
         bd.t && `border-top:${bd.t}`, bd.l && `border-left:${bd.l}`, bd.r && `border-right:${bd.r}`, bd.b && `border-bottom:${bd.b}`,
-        `white-space:${xf.wrap ? 'pre-wrap' : 'pre'}`, 'overflow:hidden', 'padding:0 2px', 'line-height:1.15',
+        `white-space:${xf.wrap ? 'pre-wrap' : 'pre'}`, `overflow:${formats && !xf.wrap && !isNum ? 'visible' : 'hidden'}`, 'padding:0 2px', 'line-height:1.15',
       ].filter(Boolean).join(';');
       out.push(`<td${span > 1 ? ` colspan="${span}"` : ''}${rspan > 1 ? ` rowspan="${rspan}"` : ''} style="${css}">${body}</td>`);
     }

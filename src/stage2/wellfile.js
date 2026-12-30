@@ -31,7 +31,7 @@ const WELL_TABLES = [
   ['mud_programme_treatments', 'interval_id', 'mud_programme_intervals'],
   ['formation_sets', 'well_id', 'wells'], ['formations', 'set_id', 'formation_sets'],
   ['bha', 'well_id', 'wells'], ['bha_components', 'bha_id', 'bha'],
-  ['config_revisions', 'well_id', 'wells'], ['well_config_status', 'well_id', 'wells'], ['well_logos', 'well_id', 'wells'],
+  ['config_revisions', 'well_id', 'wells'], ['well_config_status', 'well_id', 'wells'], ['well_logos', 'well_id', 'wells'], ['monthly_tickets', 'well_id', 'wells'],
   ['well_currencies', 'well_id', 'wells'], ['well_currency_config', 'well_id', 'wells'],
   ['well_products', 'well_id', 'wells'], ['well_formulations', 'well_id', 'wells'], ['product_conc_config', 'well_id', 'wells'],
   ['well_programme_docs', 'well_id', 'wells'],
