@@ -657,3 +657,23 @@ Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well 
 - Daily report: Save report and "Unsaved changes" are in the tab strip that stays at the top. One previous / next day
   switcher (it was there twice).
 - No figure, calculation or saved data changes.
+
+## Build 98: monthly tickets in RECAP
+
+- RECAP → **Monthly tickets** (`renderer/well/views-tickets.js`, `src/stage2/tickets.js`): the Service Ticket with the monthly
+  consumption, the Engineering Service Ticket and the OBM Tracking sheet of a month, filled from the saved daily reports,
+  previewed, and saved in the company's Excel layouts (one file each, or all three).
+- **Service ticket**: product usage of 13.0 per day. The price is the one kept with each usage line; a product used at two prices
+  has two lines. Names, KOC descriptions and pack sizes follow `ticket-koc.js`. Parts of a mix kept per tank (102.999) are
+  written as the whole number meant (103).
+- **Engineering ticket**: the engineers of the report header, at most one day each per date, with the rate of 18.0. A date where 18.0
+  charges another number of days is listed under "Please check". Days can be changed and people added for the ticket only.
+- **OBM tracking**: whole mud received and sent back (backload to the mud plant, to another rig / well), one line per date, fluid,
+  rate and note number, in bbl. A backload without a price takes the list price of its fluid. Lines can be left out or added.
+- **Never guessed**: contract, job ticket and SOF numbers, KOC names, delivery and loading note numbers, and the KOC description
+  of a product not on the list. They are typed once, marked until then, and blank in the file. Contract and KOC names carry
+  on to the next month; the numbers of a month are only shown as a hint.
+- Templates: `src/stage2/ticket-templates/*.xlsx`, made from the company's workbooks by `build/make-ticket-templates.js` with every
+  figure, name, number and price taken out. `ticketfill.js` writes the values and the formulas (with their results), so the
+  files stay live in Excel. Room for 60 products, 20 engineers and 61 OBM lines per side; months of 28 to 31 days.
+- Schema 41: table `monthly_tickets` (what is typed, per well and month). It goes with the well file. Tests: `test/build98.test.js`.

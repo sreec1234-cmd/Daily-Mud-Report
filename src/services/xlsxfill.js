@@ -139,6 +139,15 @@ class Sheet {
     void col;
   }
 
+  // A formula with the value it gives now (shown until Excel recalculates, and by the in-app preview).
+  setFormula(ref, formula, value) {
+    this.set(ref, value);
+    const c = this.cell(ref);
+    const f = `<f>${xmlEsc(String(formula).replace(/^=/, ''))}</f>`;
+    if (typeof value === 'number' && Number.isFinite(value)) c.body = f + c.body;
+    else { c.attrs = c.attrs.replace(/\s+t="\w+"/, '') + ' t="str"'; c.body = `${f}<v>${xmlEsc(value ?? '')}</v>`; }
+  }
+
   // Rich text: runs [{ text, b, i, u, strike, va, font, size, color }] over the cell's own font (base: { name, sz, color }).
   setRich(ref, runs, base = {}) {
     const plainText = (runs || []).map((r) => r.text).join('');
@@ -259,6 +268,32 @@ class Workbook {
     return out;
   }
 
+  // A copy of cell style s with another number format (shrink: also shrunk to fit the cell): the index of the new style.
+  numFmtVariant(s, code, shrink = false) {
+    const key = `n|${s}|${code}|${shrink}`;
+    this._variants = this._variants || new Map();
+    if (this._variants.has(key)) return this._variants.get(key);
+    let out = s;
+    this.edit('xl/styles.xml', (x) => {
+      const xfsM = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(x);
+      const xfs = xfsM ? xfsM[1].match(/<xf\b[^>]*\/>|<xf\b[^>]*>[\s\S]*?<\/xf>/g) || [] : [];
+      let xf = xfs[Number(s) || 0];
+      if (!xf) return x;
+      const id = Math.max(200, ...[...x.matchAll(/<numFmt\b[^>]*\bnumFmtId="(\d+)"/g)].map((m) => Number(m[1]) + 1));
+      const el = `<numFmt numFmtId="${id}" formatCode="${xmlEsc(code).replace(/"/g, '&quot;')}"/>`;
+      xf = xf.replace(/\bnumFmtId="\d+"/, `numFmtId="${id}"`);
+      if (shrink) xf = xf.replace(/<alignment\b(?![^>]*shrinkToFit)/, '<alignment shrinkToFit="1"');
+      if (!/applyNumberFormat=/.test(xf)) xf = xf.replace(/^<xf\b/, '<xf applyNumberFormat="1"');
+      out = xfs.length;
+      const y = x.replace(xfsM[0], () => xfsM[0].replace(/<cellXfs\b[^>]*>/, (t) => t.replace(/count="\d+"/, `count="${xfs.length + 1}"`)).replace('</cellXfs>', () => `${xf}</cellXfs>`));
+      if (!/<numFmts\b/.test(y)) return y.replace(/(<styleSheet\b[^>]*>)/, (m) => `${m}<numFmts count="1">${el}</numFmts>`);
+      const n = (y.match(/<numFmt\b/g) || []).length;
+      return y.replace(/<numFmts\b[^>]*>/, `<numFmts count="${n + 1}">`).replace('</numFmts>', () => `${el}</numFmts>`);
+    });
+    this._variants.set(key, out);
+    return out;
+  }
+
   // The font of cell style s: { name, sz, color ('AARRGGBB' or null), b, i }.
   fontOf(s) {
     const e = this.entries.find((x) => x.name === 'xl/styles.xml');
@@ -373,12 +408,14 @@ class Workbook {
   }
 
   // Excel recalculates and rebuilds its calculation chain when it opens the file.
-  toBuffer() {
+  toBuffer() { this.flush(); return writeZip(this.entries); }
+
+  // The edited sheets back into the workbook's parts.
+  flush() {
     for (const [name, sh] of Object.entries(this.sheets)) {
       const e = this.entries.find((x) => x.name === this.sheetFiles[name]);
       e.data = Buffer.from(sh.toXml(), 'utf8');
     }
-    return writeZip(this.entries);
   }
 }
 

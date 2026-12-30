@@ -727,3 +727,41 @@ tr.go-hl > td { background: #fff3c4 !important; }
 .ws-sheet { overflow: auto; background: #fff; }
 .ws-sheet svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .ws-sheet .empty { background: var(--panel); }
+
+/* RECAP → Monthly tickets */
+.tkt-tabs { display: flex; gap: 8px; align-items: stretch; flex-wrap: wrap; margin: 10px 0; }
+.tkt-tabs > button { display: grid; gap: 2px; text-align: left; padding: 9px 14px; min-width: 190px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); cursor: pointer; font: inherit; }
+.tkt-tabs > button:hover { background: var(--hover); }
+.tkt-tabs > button.on { border-color: var(--accent); box-shadow: inset 0 -3px 0 var(--accent); }
+.tkt-tabs > button span { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tkt-tabs em { font-style: normal; font-size: 12px; }
+.tkt-tabs em.miss { color: var(--warn); }
+.tkt-tabs em.ok { color: var(--ok); }
+.tkt-save { display: flex; gap: 8px; align-items: center; }
+.tkt-panel h3 { margin: 0 0 8px; }
+.tkt-fields, .tkt-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 8px 14px; margin-bottom: 12px; }
+.tkt-fields input, .tkt-row input { width: 100%; }
+.tkt-off { display: none; }
+.tkt-miss { border-color: var(--warn) !important; background: var(--warn-soft) !important; }
+.tkt-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 10px; margin-top: 12px; }
+.tkt-c { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; font-size: 12.5px; }
+.tkt-c ul { margin: 4px 0 0; padding-left: 18px; line-height: 1.55; }
+.tkt-c.miss, .tkt-c.warn { background: var(--warn-soft); }
+.tkt-c.miss b, .tkt-c.warn b { color: var(--warn); }
+.tkt-ok { margin-top: 12px; color: var(--ok); }
+.tkt-days th, .tkt-days td { padding: 2px 3px !important; text-align: center; white-space: nowrap; }
+.tkt-days td input { width: 28px; min-width: 0; padding: 3px 1px; text-align: center; }
+.tkt-days .tkt-name { text-align: left; }
+.tkt-days .tkt-name input { width: 170px; text-align: left; padding: 3px 6px; }
+.tkt-days .tkt-pos input { width: 130px; text-align: left; padding: 3px 6px; }
+.tkt-days td.num input { width: 74px; text-align: right; padding: 3px 6px; }
+.tkt-ch input { background: var(--info-soft); border-color: var(--info); font-weight: 600; }
+.tkt-obm input:not([type=checkbox]) { width: 130px; }
+.tkt-obm td.num input:not([type=checkbox]) { width: 90px; text-align: right; }
+.tkt-obm .tkt-type input { width: 320px; }
+.tkt-obm .tkt-out td { opacity: .55; }
+.dmr-prev-view.tkt-view { max-height: calc(100vh - 160px); min-height: 380px; }
+#tkView { margin-top: 12px; }
+.tkt-view .xl-sheet td { border: 0; }
+.tkt-panel h3 + .checks { margin-top: 0; }
+.tkt-panel .btn.sm { margin: 6px 0 10px; }
