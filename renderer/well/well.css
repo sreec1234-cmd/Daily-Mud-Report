@@ -715,3 +715,15 @@ tr.go-hl > td { background: #fff3c4 !important; }
 #emSum .bad { color: var(--danger); font-weight: 600; }
 #emSum .ok { color: var(--ok); font-weight: 600; }
 .xfer-box .fl-dist-foot .spacer { flex: 1; }
+
+/* 1.0 well profile schematic (Build 96) */
+.ws-panel { margin: 20px 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow: hidden; }
+.ws-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.ws-head h3 { margin: 0; }
+.ws-head .seg { margin: 0; }
+.ws-head .spacer { flex: 1; }
+.ws-note { margin: 0; padding: 8px 14px; }
+.ws-note:empty { display: none; }
+.ws-sheet { overflow: auto; background: #fff; }
+.ws-sheet svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.ws-sheet .empty { background: var(--panel); }
