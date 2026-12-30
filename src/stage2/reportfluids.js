@@ -218,9 +218,12 @@ function splitFill(fill, pits, dist, tol = 1e-6) {
 // Build 92: the hole fill shared over the tanks of a system by the program (no tank is typed any more).
 //   Mud for the hole: first the part of a mix put into the hole (+ Hole), from the tank it was mixed in (mixHole), then
 //   the rest from every tank of the system in proportion to the mud it holds; never more than the tanks hold (short_m3:
-//   what is missing). Mud back from a smaller hole goes into the room left in the tanks when it fits, else by volume.
+//   what is missing). Build 94: the mix part too is never more than its tank still holds (some of the mix may have
+//   been lost or moved the same day). Mud back from a smaller hole goes into the room left in the tanks when it fits, else by volume.
 // pits: tanks of the system in service; before(l): volume of a tank before the fill.
-function shareFill(fill, pits, before, mixHole = new Map()) {
+function shareFill(fill, pits, before, mixIn = new Map()) {
+  const at = new Map(pits.map((l) => [l.key, l]));
+  const mixHole = new Map([...mixIn].map(([k, v]) => [k, at.has(k) ? Math.min(v, Math.max(0, before(at.get(k)))) : v]));
   const parts = new Map(); const mag = Math.abs(fill);
   if (!(mag > EPS)) return { parts: [], short_m3: 0 };
   const put = (k, v) => { if (v > 1e-12) parts.set(k, (parts.get(k) || 0) + v); };
@@ -427,7 +430,7 @@ function evaluateFluids(locs, tx, o = {}) {
       } else {
         s.sent_out -= cut; totals.sent_out_m3 -= cut; if (t.sub_type in totals.sent) totals.sent[t.sub_type] -= cut; if (t.sub_type === 'Backload to mud plant') totals.backload_m3 -= cut;
       }
-      trims.push({ key: l.key, name: l.name, ix: i, volume_m3: cut });
+      trims.push({ key: l.key, name: l.name, ix: i, volume_m3: cut, to: t.tx_type === 'transfer' ? t.to_loc : null });
       if (rows[i]) rows[i].trim_m3 = (rows[i].trim_m3 || 0) + cut;
       short -= cut;
     }
@@ -509,6 +512,9 @@ const methods = {
     for (const t of earlier) for (const [k, v] of moves(t)) add(k, v);
     for (const f of fills) { add(HOLE, f.hole_fill_m3); const P = fillPartsOf(f); for (const p of P) add(p.key, -p.volume_m3); }
     if (includeProducts) for (const [k, v] of this._productAdds(report, { earlier: true })) add(k, v.product_m3 + v.weight_m3);
+    // Build 94: what a tank emptied to 0 on screen was short by on an earlier report (the trims of that report): it closed
+    // at 0 there, so it opens at 0 here, not at a small volume below empty.
+    if (includeProducts) for (const [k, v] of this._carriedTrims(report.well_id, report).total) add(k, v);
     const order = (p) => (p.role === 'Active' || (!p.role && p.pit_type === 'Active') ? (p.pit_type === 'Suction' ? 1 : 0) : p.role === 'Storage' ? 3 : 2);
     const list = [...pits].sort((a, b) => order(a) - order(b) || (a.sort || 0) - (b.sort || 0) || a.id - b.id).map((p) => ({
       key: String(p.id), id: p.id, name: p.name, code: p.pit_code, kind: 'pit', pit_type: p.pit_type, role: p.role || null, system: R.after[String(p.id)] || require('./tankroles').baseRole(p),
@@ -522,16 +528,55 @@ const methods = {
     list.push({ key: HOLE, id: null, name: 'Hole', code: 'HOLE', kind: HOLE, pit_type: null, system: HOLE, fluid_type: null, color: null, capacity_m3: null, status: null, initial_m3: 0, opening_m3: holeOpen });
     return { list, earlier, firstReport: !this._scalar(`SELECT COUNT(*) FROM report_fluid f JOIN reports r ON r.id = f.report_id WHERE ${earlierSql()}`, earlierArgs(report)) };
   },
+  // Half of the last volume digit shown for the well, in m³ (the tolerance of volumes typed as they are shown).
+  _volumeTol(wellId) {
+    try { const wu = this.wellUnits(wellId); const u = wu.units.volume; const d = wu.decimals && wu.decimals.volume !== null && wu.decimals.volume !== undefined ? wu.decimals.volume : (Units.DECIMALS[Units.resolveUnit('volume', u)] ?? 2); return Units.toCanonical(0.5 * 10 ** -d, 'volume', u) || 1e-6; } catch (e) { return 1e-6; }
+  },
+  // The trims (see evaluateFluids) of the saved reports of the well, worked out again from their saved lines: report by
+  // report, a tank short by less than the screen shows closed at 0. before: only the reports before this one.
+  // Returns { total: Map tank → m³, by: Map report id → Map tank → m³ }.
+  _carriedTrims(wellId, before = null) {
+    const total = new Map(); const by = new Map(); const round = this._volumeTol(wellId);
+    if (!(round > VTOL)) return { total, by };
+    const w = before ? earlierSql() : 'r.well_id = ?'; const a = before ? earlierArgs(before) : [wellId];
+    const reports = this._all(`SELECT r.id FROM reports r WHERE ${w} ORDER BY r.report_date, r.report_no`, a);
+    if (!reports.length) return { total, by };
+    const group = (rows) => { const m = new Map(); for (const x of rows) { if (!m.has(x.report_id)) m.set(x.report_id, []); m.get(x.report_id).push(x); } return m; };
+    const lines = group(this._all(`SELECT t.* FROM report_fluid_tx t JOIN reports r ON r.id = t.report_id WHERE ${w} ORDER BY t.seq`, a));
+    const fills = group(this._all(`SELECT f.report_id, f.fill_loc, f.hole_fill_m3, f.fill_json FROM report_fluid f JOIN reports r ON r.id = f.report_id WHERE ${w} AND f.hole_fill_m3 IS NOT NULL`, a));
+    const prods = this._productAdds({ well_id: wellId }, { earlier: true, where: [w, a], byReport: true });
+    const bal = new Map(this._all('SELECT id, initial_volume_m3 v FROM mud_pits WHERE well_id = ? AND deleted_at IS NULL', [wellId]).map((p) => [String(p.id), num(p.v) || 0]));
+    const add = (k, v) => { if (bal.has(k)) bal.set(k, bal.get(k) + v); };
+    for (const { id } of reports) {
+      const L = lines.get(id) || [];
+      for (const t of L) for (const [k, v] of moves(t)) add(k, v);
+      for (const f of fills.get(id) || []) for (const p of fillPartsOf(f)) add(p.key, -p.volume_m3);
+      for (const [k, v] of prods.get(id) || []) add(k, v.product_m3 + v.weight_m3);
+      const note = (k, v) => { if (!by.has(id)) by.set(id, new Map()); const m = by.get(id); m.set(k, (m.get(k) || 0) + v); total.set(k, (total.get(k) || 0) + v); add(k, v); };
+      for (const k of bal.keys()) {
+        let short = -bal.get(k);
+        if (!(short > VTOL && short < round)) continue;
+        for (let i = L.length - 1; i >= 0 && short > 1e-12; i--) {
+          const t = L[i]; const v = num(t.volume_m3);
+          if (!(v > 0) || t.from_loc !== k || !['transfer', 'loss', 'transfer_out'].includes(t.tx_type) || (t.tx_type === 'transfer' && (!t.to_loc || t.to_loc === k))) continue;
+          const cut = Math.min(short, v);
+          note(k, cut); if (t.tx_type === 'transfer') note(t.to_loc, -cut);
+          short -= cut;
+        }
+      }
+    }
+    return { total, by };
+  },
   // Volume added by products consumed in 13.0 (fresh mix and treatment), per pit, split into weighting materials and
   // other products: of this report (lines given, else saved) or of every earlier report of the well (earlier: true).
   // Reports that turned the product volume off are left out.
-  _productAdds(report, { earlier = false, invTx = null, include = true } = {}) {
-    const out = new Map();
+  _productAdds(report, { earlier = false, invTx = null, include = true, where = null, byReport = false } = {}) {
+    const all = new Map(); let out = all;
     if (!earlier && !include) return out;
     let lines;
     if (earlier) {
-      lines = this._all(`SELECT t.product_id, t.qty, t.pit_id FROM report_inventory_tx t JOIN reports r ON r.id = t.report_id LEFT JOIN report_fluid f ON f.report_id = r.id
-        WHERE ${earlierSql()} AND t.tx_type = 'consumption' AND t.pit_id IS NOT NULL AND COALESCE(f.include_treatment, 1) = 1`, earlierArgs(report));
+      lines = this._all(`SELECT t.report_id, t.product_id, t.qty, t.pit_id FROM report_inventory_tx t JOIN reports r ON r.id = t.report_id LEFT JOIN report_fluid f ON f.report_id = r.id
+        WHERE ${where ? where[0] : earlierSql()} AND t.tx_type = 'consumption' AND t.pit_id IS NOT NULL AND COALESCE(f.include_treatment, 1) = 1`, where ? where[1] : earlierArgs(report));
     } else if (Array.isArray(invTx)) {
       lines = expandInvTx(invTx).filter((t) => t.tx_type === 'consumption' && num(t.pit_id) && num(t.product_id) && num(t.qty) > 0).map((t) => ({ product_id: num(t.product_id), qty: num(t.qty), pit_id: num(t.pit_id) }));
     } else {
@@ -543,13 +588,14 @@ const methods = {
       const p = prods.get(l.product_id);
       if (!p) continue;
       const k = String(l.pit_id);
+      if (byReport) { if (!all.has(l.report_id)) all.set(l.report_id, new Map()); out = all.get(l.report_id); }
       if (!out.has(k)) out.set(k, { product_m3: 0, weight_m3: 0, unknown: 0 });
       const g = out.get(k);
       const a = addedBy(p, l.qty);
       if (a.volume_m3 === null) { g.unknown += 1; continue; }
       if (/weight/i.test(p.category || '')) g.weight_m3 += a.volume_m3; else g.product_m3 += a.volume_m3;
     }
-    return out;
+    return all;
   },
   // Well geometry of the report for the hole volume: from the window (sections 1.0 to 5.0 as typed) or as saved.
   _fluidGeometry(report, geometry) {
@@ -626,8 +672,7 @@ const methods = {
     const measured = Object.fromEntries(Object.entries(data.measured || {}).filter(([k]) => !grouped.has(k)));
     const fillDist = SYS_LOC[fillLoc] ? (Array.isArray(data.fill_dist) ? data.fill_dist : this._savedFillDist(report.id, fillLoc)) : null;
     // Half of the last volume digit shown for the well, in m³: the hole fill typed for the tanks matches within it.
-    let fillTol = 1e-6;
-    try { const wu = this.wellUnits(report.well_id); const u = wu.units.volume; const d = wu.decimals && wu.decimals.volume !== null && wu.decimals.volume !== undefined ? wu.decimals.volume : (Units.DECIMALS[Units.resolveUnit('volume', u)] ?? 2); fillTol = Units.toCanonical(0.5 * 10 ** -d, 'volume', u) || 1e-6; } catch (e) { fillTol = 1e-6; }
+    const fillTol = this._volumeTol(report.well_id);
     // Build 87: on the day of a mud conversion (and for the report worked out without it, which gives the volumes before
     // it), a hole fill from a system with no volume typed for its tanks is taken from them by the program.
     const convDay = !!data.conv_base || !!(data.conv && ((data.conv.empty || []).length || (data.conv.fill || []).length));
@@ -645,6 +690,15 @@ const methods = {
     // Losses from the Active or the Reserve system: split over its tanks by their volume before the loss.
     const sysTx = splitSysLosses(res.locations, data.tx);
     if (sysTx.length) { res = evaluateFluids(locs, [...data.tx, ...sysTx], opts); res.rows = res.rows.slice(0, data.tx.length); }
+    // Build 94: the mud for the hole was shared before these losses. When that leaves a tank below empty or over its
+    // capacity, it is shared again with the losses counted, and that share is used if it leaves fewer tanks out of range.
+    if (sysTx.length && res.totals.fill_auto) {
+      const lim = Math.max(VTOL, fillTol); const out = (r) => r.locations.filter((l) => l.kind === 'pit' && (l.closing_m3 < -lim || (l.capacity_m3 > 0 && l.closing_m3 > l.capacity_m3 + lim))).length;
+      if (out(res)) {
+        const again = evaluateFluids(locs, [...data.tx, ...sysTx], { ...opts, hole: { ...opts.hole, fill_fixed: undefined } });
+        if (out(again) < out(res)) { again.rows = again.rows.slice(0, data.tx.length); res = again; opts.hole.fill_fixed = { parts: again.totals.fill_parts.map(({ key, volume_m3, auto }) => ({ key, volume_m3, auto })), short_m3: again.totals.fill_short_m3 }; }
+      }
+    }
     const eqTx = groups.length ? equalizeLines(res.locations, groups) : [];
     if (eqTx.length) { res = evaluateFluids(locs, [...data.tx, ...sysTx, ...eqTx], opts); res.rows = res.rows.slice(0, data.tx.length); }
     res.eq_tx = eqTx; res.sys_tx = sysTx;
@@ -733,6 +787,7 @@ const methods = {
     };
     const reports = this._all(`SELECT r.*, f.include_treatment, f.fill_loc, f.hole_fill_m3, f.fill_json FROM reports r LEFT JOIN report_fluid f ON f.report_id = r.id
       WHERE r.well_id = ? ORDER BY r.report_date, r.report_no`, [wellId]);
+    const trims = this._carriedTrims(wellId).by;
     for (const r of reports) {
       for (const t of this._all('SELECT * FROM report_fluid_tx WHERE report_id = ? ORDER BY seq', [r.id])) {
         for (const [k, v] of moves(t)) {
@@ -747,6 +802,8 @@ const methods = {
         if (add) push(r, 'Products', add.weight_m3 ? 'products and weighting material' : 'products', add.product_m3 + add.weight_m3);
       }
       if (num(r.hole_fill_m3) !== null) for (const p of fillPartsOf(r)) if (p.key === key) push(r, 'Hole fill', `${r.hole_fill_m3 >= 0 ? 'to the hole (calculated)' : 'from the hole (calculated)'}${SYS_LOC[r.fill_loc] ? `, share of the ${SYS_LOC[r.fill_loc] === 'active' ? 'Active' : 'Reserve'} system` : ''}`, -p.volume_m3);
+      const cut = trims.has(r.id) ? trims.get(r.id).get(key) : 0;
+      if (cut) push(r, 'Rounding', 'emptied to 0 as shown on screen', cut);
     }
     return { tank: { id: pit.id, key, name: pit.name, code: pit.pit_code, pit_type: pit.pit_type, system, status: pit.status, capacity_m3: capOf(pit.id) }, rows, closing_m3: bal };
   },
@@ -767,20 +824,13 @@ const methods = {
     const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
     if (!report) throw new Error('Report not found.');
     const saved = this._get('SELECT * FROM report_fluid WHERE report_id = ?', [reportId]);
-    const tx = this._all('SELECT * FROM report_fluid_tx WHERE report_id = ? ORDER BY seq', [reportId]).filter((t) => !isEq(t) && !t.mix_id && !CONV.isConv(t)).map((t) => Object.fromEntries(['id', ...TX_COLS].map((k) => [k, t[k]])))
-      .map((t) => ({ ...t, conc: cleanConc(t.conc_json) }));
-    let measured = {};
-    try { measured = saved && saved.measured ? JSON.parse(saved.measured) : {}; } catch (e) { measured = {}; }
-    const data = { tx: collapseSysLosses(collapseReceipts(tx)), measured, include_treatment: saved ? !!saved.include_treatment : true, fill_loc: saved ? saved.fill_loc : null,
-      fill_dist: saved ? this._savedFillDist(reportId, saved.fill_loc) : null,
-      roles: saved && saved.roles_json ? JSON.parse(saved.roles_json) : {}, equal: cleanEqual(saved && saved.equal_json ? JSON.parse(saved.equal_json) : {}),
-      mixes: this._savedMixes ? this._savedMixes(reportId) : [], conv: saved ? CONV.parseConv(saved.conv_json) : null };
+    const data = this._savedFluidData(report); const tx = data.tx;
     const prev = this._get('SELECT report_no FROM reports WHERE well_id = ? AND (report_date < ? OR (report_date = ? AND report_no < ?)) ORDER BY report_date DESC, report_no DESC LIMIT 1', [report.well_id, report.report_date, report.report_date, report.report_no]);
     // Volumes typed on the old daily report screen, for reference.
     const legacy = saved || tx.length ? null : this._get('SELECT * FROM volumes WHERE report_id = ?', [reportId]);
     const costBefore = this._scalar(`SELECT COALESCE(SUM(ft.volume_m3 / ft.price_unit_m3 * ft.unit_price), 0) FROM report_fluid_tx ft JOIN reports r ON r.id = ft.report_id
       WHERE ${earlierSql()} AND ft.tx_type = 'receipt' AND ft.fluid_id IS NOT NULL AND ft.price_unit_m3 > 0 AND ft.unit_price IS NOT NULL`, earlierArgs(report)) || 0;
-    const check = this._fluidEval(report, this._cleanFluidData(report, data));
+    const check = this._openingCheck(report, this._fluidEval(report, this._cleanFluidData(report, data)));
     const R = this._rolesAt(report);
     return {
       base_roles: R.before,
@@ -810,13 +860,68 @@ const methods = {
     return this._all("SELECT id, code, name, category, unit FROM products WHERE active = 1 AND COALESCE(status, 'Active') <> 'Inactive' ORDER BY name");
   },
 
+  // The data of a saved report as _fluidEval takes it (getReportFluids without the lists of the window).
+  _savedFluidData(report) {
+    const saved = this._get('SELECT * FROM report_fluid WHERE report_id = ?', [report.id]);
+    const tx = this._all('SELECT * FROM report_fluid_tx WHERE report_id = ? ORDER BY seq', [report.id]).filter((t) => !isEq(t) && !t.mix_id && !CONV.isConv(t)).map((t) => ({ ...Object.fromEntries(['id', ...TX_COLS].map((k) => [k, t[k]])), conc: cleanConc(t.conc_json) }));
+    let measured = {};
+    try { measured = saved && saved.measured ? JSON.parse(saved.measured) : {}; } catch (e) { measured = {}; }
+    return { tx: collapseSysLosses(collapseReceipts(tx)), measured, include_treatment: saved ? !!saved.include_treatment : true, fill_loc: saved ? saved.fill_loc : null,
+      fill_dist: saved ? this._savedFillDist(report.id, saved.fill_loc) : null,
+      roles: saved && saved.roles_json ? JSON.parse(saved.roles_json) : {}, equal: cleanEqual(saved && saved.equal_json ? JSON.parse(saved.equal_json) : {}),
+      mixes: this._savedMixes ? this._savedMixes(report.id) : [], conv: saved ? CONV.parseConv(saved.conv_json) : null };
+  },
+  // Build 94: does this report start with what the report before closed with? The opening comes from what was saved; the
+  // report before is worked out again as it stands now (its well geometry or tanks may have changed after it was saved).
+  // openings: the locations of this report. Returns { report_id, report_no, items: [{ key, name, opening_m3, closing_m3, diff_m3 }] }.
+  _openingDiff(report, openings) {
+    const prev = this._get(`SELECT r.* FROM report_fluid f JOIN reports r ON r.id = f.report_id WHERE ${earlierSql()} ORDER BY r.report_date DESC, r.report_no DESC LIMIT 1`, earlierArgs(report));
+    if (!prev) return null;
+    const was = this._fluidEval(prev, this._cleanFluidData(prev, this._savedFluidData(prev)));
+    const m = new Map(was.locations.map((l) => [l.key, l.closing_m3]));
+    return { report_id: prev.id, report_no: prev.report_no, report_date: prev.report_date,
+      items: openings.filter((l) => m.has(l.key) && Math.abs(l.opening_m3 - m.get(l.key)) > TOL).map((l) => ({ key: l.key, name: l.name, opening_m3: l.opening_m3, closing_m3: m.get(l.key), diff_m3: l.opening_m3 - m.get(l.key) })) };
+  },
+  _openingCheck(report, res) {
+    const B = res.balance; const d = this._openingDiff(report, res.locations);
+    const V = (x) => `⟦${+Number(x).toFixed(6)}⟧`;
+    const items = d ? d.items : [];
+    B.checks.unshift({ key: 'opening', label: 'Start of the day = end of the report before', ok: !items.length, diff_m3: null, report_no: d ? d.report_no : null,
+      detail: !d ? 'first report of the well: starts from the initial volume of each tank' : items.length ? items.map((i) => `${i.name} starts at ${V(i.opening_m3)}, report #${d.report_no} ends at ${V(i.closing_m3)}`).join('; ') : `every tank and the hole start with what report #${d.report_no} ended with`,
+      items: items.map((i) => ({ ...i, report_no: d.report_no })) });
+    B.discrepancies = B.checks.filter((c) => !c.ok).length; B.ok = !B.discrepancies;
+    return res;
+  },
+  // The earlier reports whose saved volumes are out of date (see _openingDiff), oldest first; fix: work them out again and
+  // save them, one after the other, so each report starts with what the one before ended with. Only volumes the program
+  // works out change (hole volume, mud for the hole); the lines typed on those reports stay as they are.
+  fluidCarryCheck(reportId) { return this._fluidCarry(reportId, false); },
+  fluidCarryUpdate(reportId) { return this._tx(() => this._fluidCarry(reportId, true)); },
+  _fluidCarry(reportId, fix) {
+    const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
+    if (!report) throw new Error('Report not found.');
+    const list = [...this._all(`SELECT r.* FROM report_fluid f JOIN reports r ON r.id = f.report_id WHERE ${earlierSql()} ORDER BY r.report_date, r.report_no`, earlierArgs(report)), report];
+    const out = [];
+    for (let i = 1; i < list.length; i++) {
+      const d = this._openingDiff(list[i], this._fluidLocations(list[i]).list);
+      if (!d || !d.items.length) continue;
+      out.push(d);
+      if (!fix) continue;
+      // The lines keep the date and time they were entered, and who entered them.
+      const old = this._all('SELECT * FROM report_fluid_tx WHERE report_id = ? ORDER BY seq', [d.report_id]);
+      this.saveReportFluids(d.report_id, this._savedFluidData(list[i - 1]));
+      for (const t of old) this._run('UPDATE report_fluid_tx SET entered_at = ?, entered_by = ? WHERE report_id = ? AND seq = ? AND tx_type = ? AND COALESCE(mix_id, \'\') = ?', [t.entered_at, t.entered_by, d.report_id, t.seq, t.tx_type, t.mix_id || '']);
+    }
+    return out;
+  },
+
   validateReportFluids(reportId, data, { inventoryTx = null, geometry = null } = {}) {
     const report = this._get('SELECT * FROM reports WHERE id = ?', [reportId]);
     if (!report) throw new Error('Report not found.');
     const clean = this._cleanFluidData(report, data, { inventoryTx });
     // The consumption of a mix as on screen goes into the tanks of the mix (its share of the volume mixed).
     const invTx = Array.isArray(inventoryTx) && Array.isArray(clean.mixes) ? MIX.bindMixLines(inventoryTx, clean.mixes) : inventoryTx;
-    return this._fluidEval(report, clean, { invTx, geometry });
+    return this._openingCheck(report, this._fluidEval(report, clean, { invTx, geometry }));
   },
 
   // Fluid lines: the fluid label, unit price (master price unless typed) and price unit come from the fluid master.
@@ -998,12 +1103,14 @@ function volumeBalance(res, txIn, lim = VTOL) {
   const V = (x) => `⟦${+Number(x).toFixed(6)}⟧`;
   const add = (key, label, ok, detail, diff = null, items = []) => checks.push({ key, label, ok, detail, diff_m3: diff, items });
   const t = res.totals; const locs = res.locations;
+  const trim = new Map();
+  for (const x of res.trims || []) { trim.set(x.key, (trim.get(x.key) || 0) + x.volume_m3); if (x.to) trim.set(x.to, (trim.get(x.to) || 0) - x.volume_m3); }
   // 1. Each pit and the hole: closing again from the opening and the lines (a second calculation).
   const net = new Map(locs.map((l) => [l.key, 0]));
   for (const x of txIn || []) if (complete(x)) for (const [k, v] of moves(x)) if (net.has(k)) net.set(k, net.get(k) + v);
   const bad = []; const badI = [];
   for (const l of locs) {
-    const again = l.opening_m3 + net.get(l.key) + l.product + l.weight + l.fill;
+    const again = l.opening_m3 + net.get(l.key) + l.product + l.weight + l.fill + (trim.get(l.key) || 0);
     const d = l.closing_m3 - again;
     if (Math.abs(d) > TOL) { bad.push(`${l.name} ${d > 0 ? '+' : ''}${V(d)}`); badI.push({ key: l.key, name: l.name, diff_m3: d }); }
   }
@@ -1024,7 +1131,8 @@ function volumeBalance(res, txIn, lim = VTOL) {
   add('receipts', 'Receipts: volume received = volume put into tanks', !open.length, groups.length ? (open.length ? open.map((g) => `line ${g.ui_ix + 1}: ${V(g.sum)} of ${V(g.total)}`).join(', ') : `${groups.length} receipt${groups.length > 1 ? 's' : ''} fully distributed`) : 'no receipts today', null,
     open.map((g) => ({ ui_ix: g.ui_ix, sum_m3: g.sum, total_m3: g.total })));
   // 5. Strapped (measured) volumes against the calculated closing volumes.
-  const meas = locs.filter((l) => l.measured_m3 !== null && !l.calculated);
+  // Equalized tanks are strapped as one tank (their own pits hold no measured volume).
+  const meas = [...locs, ...(res.tanks || []).filter((l) => l.equalized)].filter((l) => l.measured_m3 !== null && l.measured_m3 !== undefined && !l.calculated);
   const off = meas.filter((l) => Math.abs(l.diff_m3) > TOL);
   add('measured', 'Measured (strapped) = calculated volume', !off.length, meas.length ? (off.length ? off.map((l) => `${l.name} ${l.diff_m3 > 0 ? '+' : ''}${V(l.diff_m3)}`).join(', ') : `${meas.length} pit${meas.length > 1 ? 's' : ''} measured, all match`) : 'no pit measured today (type the strapped volumes to compare)', null,
     off.map((l) => ({ key: l.key, name: l.name, diff_m3: l.diff_m3, measured_m3: l.measured_m3, closing_m3: l.closing_m3 })));
@@ -1061,7 +1169,7 @@ function cleanData(d) {
     conv: x.conv === undefined ? undefined : CONV.cleanConv(x.conv), mud_fluid: str(x.mud_fluid) };
 }
 
-const perms = { fluidTankLedger: 'read', getReportFluids: 'read', validateReportFluids: 'read', saveReportFluids: 'edit', fluidConcProducts: 'read' };
+const perms = { fluidTankLedger: 'read', getReportFluids: 'read', validateReportFluids: 'read', saveReportFluids: 'edit', fluidConcProducts: 'read', fluidCarryCheck: 'read', fluidCarryUpdate: 'edit' };
 // The saved hole fill of a report by tank: the parts of a system fill, else the one fill pit.
 function fillJson(f) { try { return f && f.fill_json ? JSON.parse(f.fill_json) || {} : {}; } catch (e) { return {}; } }
 function fillPartsOf(f) {

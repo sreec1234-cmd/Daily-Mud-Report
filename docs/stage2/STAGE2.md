@@ -611,3 +611,24 @@ Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well 
   as `fill_dist`, so the volumes confirmed do not change.
 - Stock, volume by pit, mud for the well, equalized tanks and the other tables fold away (`foldBox`); a check opens the part it
   points to.
+
+## Build 94: second drop-down and the volume balance
+
+- The choices of a Volume transaction (and of an Adjustment) are a second drop-down (`#txSub`) beside the first, with the
+  number entered today and one line on what the choice is for.
+- **Volume balance line** (`balanceLine`, `balanceSum`) under the drop-downs of every transaction, products included: start of
+  day + in − out = should be; in tanks and hole (the measured volume where one was typed); difference. Always 2 decimals or
+  more, whatever the volume decimals of the well (`bv`).
+- Check `opening` (`_openingCheck`): each tank and the hole start with what the report before ends with. The report before is
+  worked out again as it stands, so a BHA, casing or tank changed after it was saved shows. "Update report #N"
+  (`fluidCarryCheck`, `fluidCarryUpdate`) works the earlier reports out again after a confirmation listing the volumes;
+  their typed lines and entry times are kept.
+- A tank emptied to 0 on screen (`trims`) now opens at 0 on the next reports (`_carriedTrims`); before, it opened a little below
+  empty. The tank history shows it as "Rounding". The check of the tank movements counts the trims (it reported them).
+- Measured volumes: "Book the difference" works the correction out until the closing equals the measured volume
+  (`bookMeasured`: the share of the hole is kept, one correction per tank), "Book all the differences" for all tanks.
+  Equalized tanks measured as one tank are part of the check.
+- Mud for the hole (`shareFill`): the mix part is never more than its tank still holds. When losses of a system leave a tank
+  out of range, the share is worked out again with the losses counted. Reports already in range keep their figures.
+- "Correct N for me" does every correction the program can make by itself.
+- No schema change. Tests: `test/build94.test.js`.
