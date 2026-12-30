@@ -632,3 +632,28 @@ Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well 
   out of range, the share is worked out again with the losses counted. Reports already in range keep their figures.
 - "Correct N for me" does every correction the program can make by itself.
 - No schema change. Tests: `test/build94.test.js`.
+
+## Build 96: well profile schematic in 1.0 Well information
+
+- 1.0 shows the **Well profile schematic** under the fields (`renderer/well/views-wellschematic.js`): depth scale, formations,
+  casing strings with their cement and shoes, open hole, fluids of 3.1, current depth. It is drawn again as 1.0 is typed.
+- **With BHA / Without BHA**: with it, the drill string is drawn in the hole at its depth and the BHA is enlarged beside the
+  well, one row per component. The choice is remembered on the computer (`localStorage`, `wellSchematicBha`). When no BHA is
+  chosen, or it is out of the hole, the well is drawn without it and a line says why.
+- Depths are to scale along MD (a deviated well is drawn straight); diameters have their own scale.
+- Export PNG and PDF (landscape when the sheet is wider than tall).
+- Display only: no schema change, no change to any calculation. Tests: `test/build96.test.js`.
+
+## Build 97: look of the program and navigation panel
+
+- `renderer/theme.css` (loaded last) holds the look of the window frame and of the pieces every page shares. The colours are
+  the variables at the top of `styles.css`, taken from the program's icon (navy, teal, mud), for light and dark.
+- Navigation panel: the same pages in six groups that open and close (Daily reporting, Well setup, Well programme, Rig
+  equipment, Products and people, Administration). The group of the open page is always open. Ctrl+B or the button at the
+  top left narrows it to icons; under 1280 px wide it starts narrow. The choices are kept.
+- Top bar: where you are, Find, light / dark, account (password, sign out), Close.
+- Find (Ctrl+K, `renderer/shell.js`): pages, report sections 1.0 to 18.0 and the daily reports of the well. In an open
+  report a section opens in place, so nothing typed is lost.
+- Daily report: Save report and "Unsaved changes" are in the tab strip that stays at the top. One previous / next day
+  switcher (it was there twice).
+- No figure, calculation or saved data changes.

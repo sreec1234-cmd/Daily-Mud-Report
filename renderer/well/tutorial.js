@@ -29,7 +29,7 @@
     const sh = $('#main .sec-head');
     if (sh) { const no = $('.sec-no', sh); const h = $('h2', sh); return `${no ? `${no.textContent.trim()} ` : ''}${h ? h.textContent.trim() : ''}`.trim(); }
     const h1 = $('#main h1'); if (h1) return h1.textContent.trim();
-    const nav = $('nav .nav.active'); return nav ? nav.textContent.replace(/^\S+\s*/, '').trim() : 'this page';
+    const nav = $('nav .nav.active'); return nav ? nav.textContent.trim() : 'this page';
   };
   const open = () => {
     const els = $$(NOTES).filter((el) => el.textContent.trim());

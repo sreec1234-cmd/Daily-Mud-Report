@@ -227,7 +227,7 @@ async function exportSchematicPdf(sch, name) {
   const b64 = c.toDataURL('image/jpeg', 0.92).split(',')[1];
   const jpg = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
   const tall = sch.height / sch.width > 1.6;
-  const pw = tall ? 842 : 595; const ph = tall ? 1191 : 842; const margin = 28;
+  const [pw, ph] = sch.landscape ? [842, 595] : tall ? [842, 1191] : [595, 842]; const margin = 28;
   const s = Math.min((pw - 2 * margin) / sch.width, (ph - 2 * margin) / sch.height);
   const iw = sch.width * s; const ih = sch.height * s;
   const content = `q ${iw.toFixed(2)} 0 0 ${ih.toFixed(2)} ${((pw - iw) / 2).toFixed(2)} ${(ph - margin - ih).toFixed(2)} cm /Im1 Do Q`;

@@ -1,7 +1,7 @@
 'use strict';
 /* global S1, can, $, $$, esc, blank, toast, call, go, main, s1view, loadUnits, uu, ul, dv, dn, cv, uh, pill, kpi, opt, issuesList,
    fields, readFields, openModal, dataTable, openImport, downloadTemplate, importHistoryHtml, bindImportHistory, Units, BHA,
-   bhaSchematicSvg, exportSchematicPng, exportSchematicPdf, SCHEMATIC_VIEWS, fmtQ, TYPE_COLORS, setWell, OOC */
+   bhaSchematicSvg, exportSchematicPng, exportSchematicPdf, SCHEMATIC_VIEWS, fmtQ, TYPE_COLORS, setWell, OOC, wellSchematicPanel */
 // Stage 2: Casing Master, Drill String Master, BHA configurations and the daily report sections
 // 2.1 well information · 2.2 cased hole · 2.3 open hole · 2.4 bit · 2.5 drill string · 2.6 BHA import ·
 // 2.7 BHA visualization · 2.8 drilling parameters · 2.9 time distribution.
@@ -598,8 +598,9 @@ async function mountReportSections(host, o) {
       ], st.s2)}<div id="c21"></div></div>
       <datalist id="dlOp">${[...new Set(L.reps.map((r) => r.o).filter(Boolean))].map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
       <datalist id="dlCo">${[...new Set(L.reps.map((r) => r.c).filter(Boolean))].map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
-      ${!L.intervals.length ? '<p class="hint">No approved mud programme intervals for this well yet (Well management → Approved mud programme).</p>' : ''}
-      ${!L.formations.length ? '<p class="hint">No formations for this well yet (Well management → Formation database).</p>' : ''}`;
+      ${!L.intervals.length ? '<p class="hint">No approved mud programme intervals for this well yet (Well programme → Approved mud programme).</p>' : ''}
+      ${!L.formations.length ? '<p class="hint">No formations for this well yet (Well programme → Formation database).</p>' : ''}
+      <section id="wsPanel" class="ws-panel"></section>`;
       bind($('#wi'), st.s2);
       // Build 82: an activity not in the list, typed by the user: kept on the report and offered on the next reports.
       const actSel = $('[data-k="activity"]', body);
@@ -628,9 +629,13 @@ async function mountReportSections(host, o) {
       // The MD of 1.0 is the current / end MD of the open hole (3.0); its TVD is shown there too.
       $('[data-k="md_m"]', body).addEventListener('change', () => { st.openhole.end_md_m = st.s2.md_m ?? null; });
       $('[data-k="interval_id"]', body).addEventListener('change', (e) => { const it = L.intervals.find((x) => String(x.id) === e.target.value); st.s2.interval_label = it ? it.label : null; });
+      // Build 96: the well profile schematic, with or without the BHA; drawn again after each change of this section.
+      const drawWell = wellSchematicPanel($('#wsPanel'), { st, lookups: L, well: data.well ? data.well.name : '', sub: `Daily report #${data.report.report_no} · ${data.report.report_date}`,
+        fileTag: `${data.well ? data.well.name : ''}-report-${data.report.report_no}`, bitAt, isOut, open: (k) => openTab(k) });
       // Formation at the current MD from the formation tops.
       renderCalc = () => {
         if (!$('#c21')) return;
+        drawWell();
         const f = L.formations.filter((x) => st.s2.md_m !== null && st.s2.md_m !== undefined && x.top_md_m <= st.s2.md_m).pop();
         $('#c21').innerHTML = `${calcBox('Drilled since last report', esc(check.calc.drilled_m === null ? '–' : fmtQ(check.calc.drilled_m, 'depth', 1)))}${calcBox('Previous report MD', esc(data.prev ? fmtQ(data.prev.md_m, 'depth', 1) : '–'))}${f ? calcBox('Formation at this MD (tops)', esc(f.name)) : ''}`;
       };
@@ -1447,7 +1452,7 @@ function pumpsTab(body, pu, cb) {
   const pct = (v) => (v === null || v === undefined ? '–' : `${(Number(v) * 100).toFixed(0)} %`);
   const rows = c.rows;
   if (!rows.length) {
-    body.innerHTML = `${secHead('2.11')}<div class="empty">No mud pumps in the well configuration yet. Add them in Well management → Mud pumps (type, liner, stroke, efficiency and maximum SPM), then come back to enter the SPM.</div>`;
+    body.innerHTML = `${secHead('2.11')}<div class="empty">No mud pumps in the well configuration yet. Add them in Rig equipment → Mud pump configuration (type, liner, stroke, efficiency and maximum SPM), then come back to enter the SPM.</div>`;
     return;
   }
   const prevHas = pu.prev && pu.pumps.some((p) => pu.prev.spm[p.pump_id] !== undefined && pu.prev.spm[p.pump_id] !== null);
@@ -1470,7 +1475,7 @@ function pumpsTab(body, pu, cb) {
         <td class="num calc flow" data-pc="flow">${esc(dv(r.flow_m3min, 'flow_rate', 1))}</td>
         <td class="num ro">${esc(dv(r.max_pressure_kpa, 'pressure', 0))}</td></tr>`).join('')}</tbody>
       <tfoot><tr><td colspan="6"><b>Total, running pumps</b></td><td class="num" data-pt="spm"></td><td></td><td class="num flow" data-pt="flow"></td><td class="num" data-pt="p"></td></tr></tfoot></table></div>
-    <div class="toolbar" style="margin-top:8px">${prevHas && can('edit') ? `<button class="btn sm" id="puPrev">Use the SPM of report #${esc(pu.prev.report_no)}</button>` : ''}<span class="spacer"></span><span class="muted">Grey cells come from the well configuration (Well management → Mud pumps); green cells are calculated.</span></div>
+    <div class="toolbar" style="margin-top:8px">${prevHas && can('edit') ? `<button class="btn sm" id="puPrev">Use the SPM of report #${esc(pu.prev.report_no)}</button>` : ''}<span class="spacer"></span><span class="muted">Grey cells come from the well configuration (Rig equipment → Mud pump configuration); green cells are calculated.</span></div>
     <ul class="hint" style="line-height:1.6">
       <li>Displacement per stroke at 100 %: single-acting triplex or quintuplex = n × π/4 × D² × S; double-acting duplex = 2 × π/4 × S × (2D² − d²), with D the liner ID, d the rod diameter and S the stroke length. A manufacturer displacement in the configuration is used instead when given.</li>
       <li>Flow rate = SPM × displacement per stroke × volumetric efficiency. Total flow rate = sum of the running pumps.</li>
@@ -1530,7 +1535,7 @@ function solidsTab(body, so, cb) {
   };
   const cats = [...new Set(so.equipment.map((u) => u.category))];
   if (!so.shakers.length && !so.equipment.length) {
-    body.innerHTML = `${secHead('2.12')}<div class="empty">No solids control equipment in the well configuration yet. Add shakers, mud cleaners, desanders, desilters, degassers, centrifuges and mud coolers in Well management → Solids control equipment; they appear here.</div>`;
+    body.innerHTML = `${secHead('2.12')}<div class="empty">No solids control equipment in the well configuration yet. Add shakers, mud cleaners, desanders, desilters, degassers, centrifuges and mud coolers in Rig equipment → Solids control; they appear here.</div>`;
     return;
   }
   body.innerHTML = `${secHead('2.12', `<span class="muted sec-sub">${so.shakers.length + so.equipment.length} units from the well configuration</span>`)}
@@ -1557,7 +1562,7 @@ function solidsTab(body, so, cb) {
           <td class="num in">${u.category === 'Mud Cleaner' || u.category === 'Centrifuge' ? oocCell('equipment', i, u) : ''}</td></tr>`;
       }).join('')).join('')}</tbody></table></div>`
     : '<div class="empty">No mud cleaners, desanders, desilters, degassers, centrifuges or mud coolers in the well configuration.</div>'}
-    <p class="muted" style="margin-top:8px">Grey cells come from Well management → Solids control equipment. Screens start from the previous report${so.prev_report_no ? ` (#${esc(so.prev_report_no)})` : ''}, or from the configuration, and can be changed when screens are replaced.</p>
+    <p class="muted" style="margin-top:8px">Grey cells come from Rig equipment → Solids control. Screens start from the previous report${so.prev_report_no ? ` (#${esc(so.prev_report_no)})` : ''}, or from the configuration, and can be changed when screens are replaced.</p>
     <ul class="hint" style="line-height:1.6">
       <li>Shaker load = circulating rate (11.0 Mud pumps) ÷ rated capacity of the shakers running (hours run above 0). Above 100 % a warning is shown.</li>
       <li>UF − OF = underflow density − overflow density: the weight the unit takes out of the mud. An underflow lighter than the overflow is flagged.</li>
@@ -1752,7 +1757,7 @@ function inventoryTab(body, iv, cb) {
   body.innerHTML = `${secHead('2.13', `<span class="muted sec-sub">${cat.length} products · opening stock ${iv.prev_report_no ? `from report #${esc(iv.prev_report_no)}` : 'is zero (first report)'}</span>`)}
     <div id="txPick"></div>
     ${iv.legacy ? '<div class="notice">The product lines of this report were entered on the old product usage screen: they are shown here as products received, used and returned. Choose fresh mix or treatment and Active or Reserve (Added to) for each product used, then save.</div>' : ''}
-    ${!cat.length ? '<div class="notice">No products for this well yet. Assign products in Well management → Master inventory (or import the product list).</div>' : ''}
+    ${!cat.length ? '<div class="notice">No products for this well yet. Assign products in Products and people → Master inventory (or import the product list).</div>' : ''}
     <div class="checks"><table class="edit inv-table" id="ivT"><thead><tr>${head[sub]}</tr></thead><tbody>
       ${L.map(([t, i]) => `<tr data-ix="${i}" ${sub === 'consumption' ? 'class="fl-rc"' : ''}>${row[sub](t, i)}</tr>${sub === 'consumption' ? ivDistRow(t, i) : ''}`).join('') || `<tr><td colspan="9" class="empty">No ${esc(subName[1].toLowerCase())} on this report yet.</td></tr>`}</tbody></table></div>
     ${ro ? '' : `<div class="toolbar" style="margin-top:8px"><button class="btn sm primary" id="ivAdd" ${cat.length ? '' : 'disabled'}>${esc(subName[2])}</button></div>`}
@@ -1761,7 +1766,7 @@ function inventoryTab(body, iv, cb) {
     ${foldBox(iv, 'vol', "Today's cost and volume added to the mud", '<div class="pump-kpis" id="ivKpis"></div><div class="checks" id="ivPits"></div>', { id: 'ivKpiSum' })}
     <ul class="hint" style="line-height:1.6">
       <li>Closing stock = opening stock + receipts − consumption − transfers out ± adjustments. The opening stock is the closing stock of the previous report; changing an earlier report changes the stock of the reports after it.</li>
-      <li>Volume added: a product packed by volume (drum, tote: "55 gal drum") adds its volume; a product packed by weight ("100 lb sack", "25 kg") adds weight ÷ density, with the density from the product's density or SG × 1000. Pack size and SG come from Well management → Master inventory.</li>
+      <li>Volume added: a product packed by volume (drum, tote: "55 gal drum") adds its volume; a product packed by weight ("100 lb sack", "25 kg") adds weight ÷ density, with the density from the product's density or SG × 1000. Pack size and SG come from Products and people → Master inventory.</li>
       <li>Added to: Active or Reserve. The product addition volume goes into the mix of that system automatically, and shows under Volume transaction → Mixing as weighting material or product volume. The first consumption of a system makes its mix. Products can also be added to a mix right there: they come back here as consumption lines.</li>
       <li>Cost = quantity consumed × unit price (the well's price, else the master price). The price is kept with each saved line. Daily and cumulative cost at the top of the report follow the consumption.</li>
       <li>Mixing (Volume transaction → Mixing): set the volume to mix, the mud type and the mud weight, type the water and the base fluid; volume mixed = weighting material + products + water + base fluid (weight ÷ density, or the liquid volume). Then put all of the volume mixed into tanks of the Active or Reserve system and the hole (each row with its status, mud type and mud weight): volume mixed = into tanks + into the hole. Each tank receives its share of the water, the base fluid and the products in proportion to the volume it gets; the share of the hole goes through the Active pit it is filled from (with a calculated hole, it is today's hole fill). The bar on each mix and the Hole volume and Volume mixed cards at the top show at once whether the volume balances.</li>
@@ -2617,8 +2622,8 @@ function fluidsTab(body, fl, cb) {
   body.innerHTML = `${secHead('2.14', `<span class="muted sec-sub">${pits.length} pits and the hole · opening ${fl.prev_report_no ? `from report #${esc(fl.prev_report_no)}` : 'from the initial pit volumes (first report)'}</span><span class="spacer"></span>${invButton()}`)}
     <div id="txPick"></div>
     ${lg ? `<div class="notice">Volumes typed on the old screen for this report (${esc(fl.legacy_unit)}): active ${esc(fmtN(lg.active))}, reserve ${esc(fmtN(lg.reserve))}, hole ${esc(fmtN(lg.hole))}. Enter the day's movements below, or the measured volume of each pit; saving replaces the old figures.</div>` : ''}
-    ${!pits.length ? '<div class="notice">No mud pits for this well yet. Add them in Well management → Mud pit configuration (type, size and initial volume).</div>' : ''}
-    ${!fluids.length ? '<div class="notice">No fluids in the fluid master of this well yet. Add the whole mud formulations in Well management → OBM Master and assign them to the well: they are offered here with their price.</div>' : ''}
+    ${!pits.length ? '<div class="notice">No mud pits for this well yet. Add them in Rig equipment → Mud pit configuration (type, size and initial volume).</div>' : ''}
+    ${!fluids.length ? '<div class="notice">No fluids in the fluid master of this well yet. Add the whole mud formulations in Products and people → OBM Master and assign them to the well: they are offered here with their price.</div>' : ''}
     ${sub === 'transfer' && !ro ? xferBox(fl, pits) : ''}${sub === 'loss' && !ro ? '<div id="lossBox"></div>' : ''}
     ${sub === 'empty' ? '<div id="flEmpty"></div>' : sub === 'mix' ? '<div id="flMix"></div>' : sub === 'conv' ? '<div id="flConv" class="cv-wrap"></div>' : sub === 'history' ? '<div id="flHist"></div>' : `<div class="checks"><table class="edit inv-table fl-table" id="flT"><thead><tr>${head[sub]}</tr></thead><tbody>
       ${L.map(([t, i]) => `<tr data-fx="${i}" ${sub === 'receipt' ? 'class="fl-rc"' : ''}>${row[sub](t, i)}</tr>${sub === 'receipt' ? distRow(t, i) + concRow(t, i) : sub === 'loss' ? lossDistRow(t, i) : ''}`).join('') || `<tr><td colspan="11" class="empty">No ${esc(FL_SUBS.find((x) => x[0] === sub)[1].toLowerCase())} on this report yet.</td></tr>`}</tbody></table></div>
@@ -2647,7 +2652,7 @@ function fluidsTab(body, fl, cb) {
       <li>Closing = opening + mixed (base fluid + water + products + weighting material) + whole mud received ± transfers − sent out − losses ± adjustments. The opening is the closing volume of the previous report (on the first report, the initial volume of each pit). Changing an earlier report changes the reports after it.</li>
       <li>Products and weighting material: what Daily product usage puts into each pit (fresh mix and treatment), as weight ÷ density or the liquid volume.</li>
       <li>Hole volume = hole capacity − pipe displacement (= annular volume + drill string capacity + below the bit), from 1.0 Well information (MD), 2.0 Cased hole, 3.0 Open hole (with washout) and 5.0 BHA. The mud the well takes today (new hole and hole losses) comes from the Active or the Reserve system, as chosen under Hole volume: first the part of a mix put into the hole (Mixing → + Hole), then the tanks of that system in proportion to what each holds. To change what a tank holds after that, use Tank transfers.</li>
-      <li>Whole mud received: fluid and unit price from the fluid master (Well management → OBM Master, assigned to the well); cost = volume ÷ price unit × unit price, part of the daily cost. Fluid stock = whole mud on location not yet in the active system: opening + received − used (into the active pits or the hole) − backload − lost.</li>
+      <li>Whole mud received: fluid and unit price from the fluid master (Products and people → OBM Master, assigned to the well); cost = volume ÷ price unit × unit price, part of the daily cost. Fluid stock = whole mud on location not yet in the active system: opening + received − used (into the active pits or the hole) − backload − lost.</li>
       <li>Active system = Active and Suction pits; circulating volume = active system + hole.</li>
       <li>Receipt: enter the volume received, choose whether it goes into the Active system or the Reserve system, then distribute it over the tanks or pits of that system (type each volume, or use Split evenly / Split by tank volume); the volumes in the tanks must add up to the volume received. A tank out of service cannot receive fluid, and every tank must close the day within its total capacity (more may be put in when mud also leaves it the same day). The products of the received mud go into each tank with its share, so the concentrations follow.</li>
       <li>Equalized tanks: tanks of one system opened to each other can be equalized under a new name (Equalized tanks → + Equalize tanks). From that report on they are one tank everywhere (receipts, transfers, losses, product usage, the DMR) with the volume and capacity of its tanks added up; at the end of each day the tanks are levelled (each holds its share by capacity) and mixed (same concentration). Unequalize to have them back under their own names, each with its share of the volume.</li>
@@ -3664,7 +3669,7 @@ function mudTab(body, md, cb) {
     <div class="spec-bar" id="mudSpec">${sp && sp.programme ? `<div class="field"><label>${cb.fluidNo === 2 ? 'Specification of Fluid 2: mud programme interval' : 'Specification: approved mud programme interval'}</label><select id="mudInt"><option value="">${sp.how === 'depth' ? '(by report MD) ' : sp.how === 'fluid' ? `(by fluid type ${esc(md.fluid_type)}) ` : ''}${esc(sp.interval && (sp.how === 'depth' || sp.how === 'fluid') ? `${sp.interval.hole_section}${sp.interval.mud_system ? ` · ${sp.interval.mud_system}` : ''}` : '(none)')}</option>
         ${sp.intervals.map((it) => `<option value="${it.id}" ${sp.how === 'interval' && sp.interval && sp.interval.id === it.id ? 'selected' : ''}>${esc(it.hole_section)}${it.mud_system ? ` · ${esc(it.mud_system)}` : ''} (${esc(fmtQ(it.start_md_m, 'depth', 0))} to ${esc(fmtQ(it.end_md_m, 'depth', 0))})</option>`).join('')}</select></div>
         <span class="muted">Mud programme revision ${esc(sp.programme.revision_no)} · ${pill(sp.programme.status)}${sp.programme.status !== 'Approved' ? ' not approved yet' : ''}${sp.interval ? '' : cb.fluidNo === 2 ? ` · no interval of the programme is for ${esc(md.fluid_type)}: pick the one to check Fluid 2 against` : ' · no interval holds the report MD: pick one'}</span>`
-      : cb.fluidNo === 2 ? '' : '<div class="notice">No mud programme for this well yet (Well management → Approved mud programme): type the specification in the table to compare the checks with it.</div>'}</div>
+      : cb.fluidNo === 2 ? '' : '<div class="notice">No mud programme for this well yet (Well programme → Approved mud programme): type the specification in the table to compare the checks with it.</div>'}</div>
     <div class="toolbar" style="margin:8px 0"><button class="btn sm" id="addMc" ${n >= MudCalc.MAX_CHECKS ? 'disabled' : ''}>+ Add check</button>
       <span class="muted">${n} of ${MudCalc.MAX_CHECKS} checks · grey rows are calculated · <span class="spec-key spec-ok">in spec</span> <span class="spec-key spec-high">out of spec</span> · Specification: from the mud programme, type over it to change it on this report and the next ones (blue = changed, ↺ = back to the programme)</span></div>
     <div class="checks"><table class="edit" id="mudT"><thead><tr><th class="prop">Property</th><th class="num">Specification</th>${md.checks.map((_, i) => `<th class="num">Check ${i + 1}${n > 1 ? ` <button class="x" data-rmc="${i}" title="Remove check">×</button>` : ''}</th>`).join('')}</tr></thead>
