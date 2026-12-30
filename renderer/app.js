@@ -317,6 +317,21 @@ async function dayNav(host, wellId, currentId, onPick) {
 // ---------- Planned and actual costs (Build 91) ----------
 // Two groups under the cost cards: the hole section of the report and the whole well. Actual = products and mud
 // (13.0, 14.0) + mud engineer service and daily services (18.0), to this report.
+// Planned and actual cost as two bars on one scale. The planned cost is a line through both, so an actual cost that is
+// too high crosses it; the words and the arrow say the same without the colour.
+function costBars(planned, actual, d) {
+  const top = Math.max(planned, actual, 0) || 1;
+  const w = (v) => `${(Math.min(Math.max(v, 0), top) / top * 100).toFixed(2)}%`;
+  const cls = d > 0 ? 'over' : d < 0 ? 'under' : 'even';
+  const text = d > 0 ? '▲ Actual cost is HIGHER than planned' : d < 0 ? '▼ Actual cost is LOWER than planned' : '● Actual cost is equal to the planned cost';
+  const row = (k, fill) => `<div class="pb-k">${k}</div><div class="pb-track">${fill}<i class="pb-line" style="left:${w(planned)}"></i></div>`;
+  return `<div class="plan-bars ${cls}">
+    <div class="pb-head"><span class="pb-tag">${text}</span>${planned > 0 ? `<span class="pb-pct">${fmt(actual / planned * 100, 1)} % of the planned cost</span>` : ''}</div>
+    <div class="pb-rows" aria-hidden="true">
+      ${row('Planned', `<i class="pb-plan" style="width:${w(planned)}"></i>`)}
+      ${row('Actual', `<i class="pb-act" style="width:${w(Math.min(actual, planned))}"></i>${d > 0 ? `<i class="pb-over" style="left:${w(planned)};right:0"></i>` : ''}`)}
+    </div></div>`;
+}
 function costPlan(host, report, sectionOf) {
   let C = null; let now = null; let seq = 0;
   const cur = () => (C.currency ? ` ${C.currency}` : '');
@@ -328,12 +343,13 @@ function costPlan(host, report, sectionOf) {
     const actual = mud + svc; const has = g.planned !== null;
     const d = has ? actual - g.planned : 0; const zero = Math.abs(d) < 0.0005;
     const pct = has && g.planned > 0 ? ` (${fmt(Math.abs(d) / g.planned * 100, 1)} % of plan)` : '';
+    const arrow = !has || zero ? '' : `<span class="plan-arrow" aria-hidden="true">${d > 0 ? '▲' : '▼'}</span> `;
     const edit = can('edit') ? `<button class="link" type="button" data-plan>${has ? 'Change' : 'Enter the planned cost'}</button>` : '';
     return `<div class="plan-group" id="${id}"><div class="plan-t">${esc(title)}</div><div class="cards">
       ${card(`${name} cost, planned`, has ? `${money(g.planned)}${esc(cur())}` : '–', `${g.from_sections ? 'sum of the sections · ' : ''}${edit}`)}
       ${card(`${name} cost, actual`, `${money(actual)}${esc(cur())}`, `products and mud ${money(mud)} · engineering and services ${money(svc)}`)}
-      ${card(!has || zero ? 'Over / under plan' : d > 0 ? 'Over plan' : 'Under plan', has ? `${zero || d < 0 ? '' : '+'}${money(Math.abs(d))}${esc(cur())}` : '–', has ? `${zero ? 'on plan' : d > 0 ? 'over the planned cost' : 'left of the planned cost'}${pct}` : 'needs the planned cost', !has || zero ? '' : d > 0 ? 'over' : 'under')}
-    </div></div>`;
+      ${card(!has || zero ? 'Over / under plan' : d > 0 ? 'Over plan' : 'Under plan', has ? `${arrow}${zero || d < 0 ? '' : '+'}${money(Math.abs(d))}${esc(cur())}` : '–', has ? `${zero ? 'on plan' : d > 0 ? 'over the planned cost' : 'left of the planned cost'}${pct}` : 'needs the planned cost', !has || zero ? '' : d > 0 ? 'over' : 'under')}
+    </div>${has ? costBars(g.planned, actual, zero ? 0 : d) : ''}</div>`;
   };
   const draw = () => {
     if (!C) return;
