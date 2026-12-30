@@ -188,7 +188,7 @@ function resetScreen() {
   return new Promise((resolve) => {
     const wrap = document.createElement('div');
     wrap.className = 'login-wrap';
-    wrap.innerHTML = `<form class="login" autocomplete="off"><div class="crumb">Daily Mud Report</div><h1>Reset administrator password</h1>
+    wrap.innerHTML = `<form class="login" autocomplete="off"><div class="crumb">${$('.brand-mark').outerHTML}Daily Mud Report</div><h1>Reset administrator password</h1>
       <div class="muted">The program was started with the Reset password shortcut. Choose the administrator and type a new password. The reset is recorded in the audit log.</div>
       <div class="grid1"><div><label>Administrator</label><select name="username" required></select></div>
         <div><label>New password</label><input name="password" type="password" required></div>
@@ -225,14 +225,14 @@ async function loginScreen(status) {
     const wrap = document.createElement('div');
     wrap.className = 'login-wrap';
     const setup = status.needsSetup;
-    wrap.innerHTML = `<form class="login" autocomplete="off"><div class="crumb">Daily Mud Report</div><h1>${setup ? 'Create the administrator' : 'Sign in'}</h1>
+    wrap.innerHTML = `<form class="login" autocomplete="off"><div class="crumb">${$('.brand-mark').outerHTML}Daily Mud Report</div><h1>${setup ? 'Create the administrator' : 'Sign in'}</h1>
       <div class="muted">${setup ? 'This is the first start. Create the administrator account; it can then add engineers, approvers and viewers.' : 'Use your own account so changes are recorded under your name.'}</div>
       <div class="grid1">${setup ? '<div><label>Full name</label><input name="full_name" required></div>' : ''}
         <div><label>Username</label><input name="username" required autofocus></div><div><label>Password</label><input name="password" type="password" required></div>
         ${setup ? '<div><label>Repeat password</label><input name="password2" type="password" required></div>' : ''}</div>
       <div class="errs" id="lerr" style="color:var(--danger);min-height:18px;margin-bottom:6px"></div>
       <button class="btn primary" style="width:100%;padding:9px">${setup ? 'Create and sign in' : 'Sign in'}</button>
-      ${setup ? '' : '<div class="muted" style="margin-top:10px;font-size:12px">Forgot your password? An administrator can set a new one under Admin &gt; Users. If no administrator can sign in, close the program and start it with the <b>Reset password</b> shortcut in the program folder.</div>'}</form>`;
+      ${setup ? '' : '<div class="muted" style="margin-top:10px;font-size:12px">Forgot your password? An administrator can set a new one under Administration &gt; Users and roles. If no administrator can sign in, close the program and start it with the <b>Reset password</b> shortcut in the program folder.</div>'}</form>`;
     document.body.appendChild(wrap);
     const form = $('form', wrap);
     if (notice) { const n = document.createElement('div'); n.style.cssText = 'color:var(--ok, #2e7d32);margin-bottom:8px'; n.textContent = notice; $('.grid1', form).before(n); }

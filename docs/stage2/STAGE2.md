@@ -632,3 +632,17 @@ Import modules: `casing`, `drillstring` (Excel), `bha` (Excel or text PDF, well 
   out of range, the share is worked out again with the losses counted. Reports already in range keep their figures.
 - "Correct N for me" does every correction the program can make by itself.
 - No schema change. Tests: `test/build94.test.js`.
+
+## Build 97: look of the program and navigation panel
+
+- `renderer/theme.css` (loaded last) holds the look of the window frame and of the pieces every page shares. The colours are
+  the variables at the top of `styles.css`, taken from the program's icon (navy, teal, mud), for light and dark.
+- Navigation panel: the same pages in six groups that open and close (Daily reporting, Well setup, Well programme, Rig
+  equipment, Products and people, Administration). The group of the open page is always open. Ctrl+B or the button at the
+  top left narrows it to icons; under 1280 px wide it starts narrow. The choices are kept.
+- Top bar: where you are, Find, light / dark, account (password, sign out), Close.
+- Find (Ctrl+K, `renderer/shell.js`): pages, report sections 1.0 to 18.0 and the daily reports of the well. In an open
+  report a section opens in place, so nothing typed is lost.
+- Daily report: Save report and "Unsaved changes" are in the tab strip that stays at the top. One previous / next day
+  switcher (it was there twice).
+- No figure, calculation or saved data changes.

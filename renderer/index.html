@@ -6,45 +6,115 @@
   <title>Daily Mud Report</title>
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="well/well.css" />
+  <link rel="stylesheet" href="theme.css" />
 </head>
 <body>
-  <aside class="sidebar">
-    <div class="brand">Daily Mud Report<small>Drilling fluids platform</small><button id="quitBtn" class="quit-btn" type="button" title="Close the program">✕ Close</button></div>
-    <nav>
-      <div class="group">Daily reporting</div>
-      <button data-view="dashboard" class="nav active"><span class="ico">◧</span>Dashboard</button>
-      <button data-view="reports" class="nav"><span class="ico">▤</span>Daily reports</button>
-      <button data-view="wells" class="nav"><span class="ico">◉</span>Wells (reporting)</button>
-      <button data-view="products" class="nav"><span class="ico">▦</span>Product list</button>
-
-      <div class="group">Well management</div>
-      <button data-view="s1-new" class="nav" data-perm="edit"><span class="ico">＋</span>New well</button>
-      <button data-view="s1-master" class="nav"><span class="ico">☰</span>Well Master</button>
-      <button data-view="s1-config" class="nav"><span class="ico">◎</span>Well configuration</button>
-      <button data-view="s1-inventory" class="nav"><span class="ico">▦</span>Master inventory</button>
-      <button data-view="s1-obm" class="nav"><span class="ico">⚗</span>OBM Master</button>
-      <button data-view="s1-engineers" class="nav"><span class="ico">☻</span>Engineers</button>
-      <button data-view="s1-pddp" class="nav"><span class="ico">⇣</span>Drilling programme</button>
-      <button data-view="s1-mudprog" class="nav"><span class="ico">✓</span>Approved mud programme</button>
-      <button data-view="s1-survey" class="nav"><span class="ico">↘</span>Directional survey</button>
-      <button data-view="s1-pits" class="nav"><span class="ico">▭</span>Mud pit configuration</button>
-      <button data-view="s1-pumps" class="nav"><span class="ico">⟳</span>Mud pump configuration</button>
-      <button data-view="s1-solids" class="nav"><span class="ico">≋</span>Solids control</button>
-      <button data-view="s1-formations" class="nav"><span class="ico">▥</span>Formation database</button>
-      <button data-view="s1-units" class="nav"><span class="ico">⚖</span>Unit settings</button>
-      <button data-view="s1-currency" class="nav"><span class="ico">¤</span>Currency settings</button>
-      <button data-view="s1-validate" class="nav"><span class="ico">✔</span>Validate and approve</button>
-
-
-      <div class="group">Admin</div>
-      <button data-view="s1-users" class="nav" data-perm="admin"><span class="ico">☺</span>Users and roles</button>
-      <button data-view="s1-audit" class="nav"><span class="ico">⌛</span>Audit log</button>
-      <button data-view="settings" class="nav"><span class="ico">⚙</span>Settings</button>
+  <!-- Icons of the navigation panel and the top bar: one set, 24 x 24, drawn with lines. -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+    <symbol id="i-dashboard" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="9" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="5" rx="1.5"/><rect x="13.5" y="11.5" width="7" height="9" rx="1.5"/><rect x="3.5" y="15.5" width="7" height="5" rx="1.5"/></symbol>
+    <symbol id="i-reports" viewBox="0 0 24 24"><path d="M6 3.5h8.5L19 8v11a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19V4.5a1 1 0 0 1 1-1Z"/><path d="M14 3.5V8.5h5M8.5 12.5h7M8.5 16h7"/></symbol>
+    <symbol id="i-derrick" viewBox="0 0 24 24"><path d="M10.5 3.5h3L18 20.5M10.5 3.5 6 20.5M4 20.5h16M9.3 8h5.4M8.1 12.5h7.8M7 17h10M9.3 8l6.6 4.5M14.7 8l-6.6 4.5M8.1 12.5 17 17M15.9 12.5 7 17"/></symbol>
+    <symbol id="i-products" viewBox="0 0 24 24"><path d="m12 3.5 7.5 4v9l-7.5 4-7.5-4v-9l7.5-4Z"/><path d="m4.5 7.5 7.5 4 7.5-4M12 11.5v9M8.2 5.6l7.5 4"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 8v8M8 12h8"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6.5h11M9 12h11M9 17.5h11"/><path d="M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01" stroke-width="2.6"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+    <symbol id="i-approve" viewBox="0 0 24 24"><path d="M12 3.5 19 6v5.5c0 4.3-2.9 7.4-7 9-4.1-1.6-7-4.7-7-9V6l7-2.5Z"/><path d="m8.8 12 2.3 2.3 4.2-4.5"/></symbol>
+    <symbol id="i-programme" viewBox="0 0 24 24"><rect x="4.5" y="4.5" width="15" height="16" rx="1.5"/><path d="M8.5 2.8v3.4M15.5 2.8v3.4M4.5 9h15M12 11.5v6M9.5 15l2.5 2.5 2.5-2.5"/></symbol>
+    <symbol id="i-mudprog" viewBox="0 0 24 24"><path d="M12 3.5c3.2 4.2 5.5 7 5.5 10.3a5.5 5.5 0 0 1-11 0C6.5 10.5 8.8 7.7 12 3.5Z"/><path d="m9.6 13.7 1.8 1.8 3.2-3.4"/></symbol>
+    <symbol id="i-survey" viewBox="0 0 24 24"><path d="M6 3.5v6c0 5.5 4 8.5 12.5 8.5"/><path d="m15.5 15 3 3-3 3M3.5 3.5h5"/><path d="M12 5.5h8M14.5 9.5H20" opacity=".55"/></symbol>
+    <symbol id="i-formation" viewBox="0 0 24 24"><path d="M4 6.5c2.7-2 5.3 2 8 0s5.3 2 8 0M4 11.5c2.7-2 5.3 2 8 0s5.3 2 8 0M4 16.5c2.7-2 5.3 2 8 0s5.3 2 8 0"/></symbol>
+    <symbol id="i-pits" viewBox="0 0 24 24"><path d="M3.5 6v11.5A1.5 1.5 0 0 0 5 19h14a1.5 1.5 0 0 0 1.5-1.5V6M12 9v10"/><path d="M3.5 11.5c1.5-1 2.8 1 4.25 0s2.75 1 4.25 0M12 14c1.5-1 2.8 1 4.25 0s2.75 1 4.25 0"/></symbol>
+    <symbol id="i-pump" viewBox="0 0 24 24"><circle cx="9.5" cy="13" r="5.5"/><path d="M9.5 13V9.5M9.5 13l3 1.8M9.5 13l-3 1.8M9.5 7.5h11v4H14.8M5 20.5h9"/></symbol>
+    <symbol id="i-solids" viewBox="0 0 24 24"><path d="M4 4.5h16l-6 7.5v6l-4 2.5V12L4 4.5Z"/><path d="M7 8.2h10" /></symbol>
+    <symbol id="i-inventory" viewBox="0 0 24 24"><path d="M4 9.5 12 4l8 5.5V20H4V9.5Z"/><path d="M8 20v-7h8v7M8 16.5h8"/></symbol>
+    <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9.5 3.5h5M10.5 3.5v5.5L5.3 18a1.7 1.7 0 0 0 1.5 2.5h10.4a1.7 1.7 0 0 0 1.5-2.5L13.5 9V3.5"/><path d="M7.8 14.5h8.4"/></symbol>
+    <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.5"/><path d="M3 19.5c.4-3.3 2.9-5 6-5s5.6 1.7 6 5M15.5 5.3a3.5 3.5 0 0 1 0 6.4M17.5 14.9c2 .6 3.2 2.2 3.5 4.6"/></symbol>
+    <symbol id="i-units" viewBox="0 0 24 24"><path d="m14.8 3.7 5.5 5.5L9.2 20.3l-5.5-5.5L14.8 3.7Z"/><path d="m12.3 6.2 2 2M9.5 9l2.7 2.7M6.8 11.7l2 2"/></symbol>
+    <symbol id="i-currency" viewBox="0 0 24 24"><ellipse cx="12" cy="6.5" rx="7" ry="3"/><path d="M5 6.5v11c0 1.7 3.1 3 7 3s7-1.3 7-3v-11M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><circle cx="10" cy="8" r="3.7"/><path d="M3.5 20c.4-3.6 3-5.5 6.5-5.5 1 0 1.9.1 2.7.4"/><circle cx="17" cy="16" r="1.8"/><path d="M17 12.7v1.5M17 17.8v1.5M19.9 14.3l-1.3.8M15.4 16.9l-1.3.8M19.9 17.7l-1.3-.8M15.4 15.1l-1.3-.8"/></symbol>
+    <symbol id="i-audit" viewBox="0 0 24 24"><path d="M4.3 9A8.3 8.3 0 1 1 3.7 13"/><path d="M4 4.5V9h4.5M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.7M12 17.8v2.7M20.5 12h-2.7M6.2 12H3.5M18 6l-1.9 1.9M7.9 16.1 6 18M18 18l-1.9-1.9M7.9 7.9 6 6"/><circle cx="12" cy="12" r="5.8"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+    <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9.5 4.5v15"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10Z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m11 12 8.5-8.5M16 7l2.5 2.5"/></symbol>
+    <symbol id="i-out" viewBox="0 0 24 24"><path d="M14 4.5H6.5A1.5 1.5 0 0 0 5 6v12a1.5 1.5 0 0 0 1.5 1.5H14M10 12h10M16.5 8.5 20 12l-3.5 3.5"/></symbol>
+  </defs></svg>
+  <aside class="sidebar" id="sidebar" aria-label="Navigation panel">
+    <div class="brand"><svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="bmG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#10858f"/><stop offset="1" stop-color="#0d3a60"/></linearGradient><clipPath id="bmC"><path d="M16 5.500c4 5.600 6.300 9 6.300 12.700a6.300 6.300 0 0 1-12.600 0C9.700 14.500 12 11.100 16 5.500Z"/></clipPath></defs>
+        <rect width="32" height="32" rx="7.500" fill="url(#bmG)"/><g clip-path="url(#bmC)"><rect width="32" height="32" fill="#fff"/><path d="M8 17.600c2.700-1.500 5.300 1.300 8 0s5.300-1.300 8 0V27H8Z" fill="#96602d"/></g><path d="M16 5.500c4 5.600 6.300 9 6.300 12.700a6.300 6.300 0 0 1-12.600 0C9.700 14.500 12 11.100 16 5.500Z" fill="none" stroke="#fff" stroke-width="1.300"/></svg>
+      <span class="brand-tx">Daily Mud Report<small>Drilling fluids platform</small></span></div>
+    <nav aria-label="Program pages">
+      <section class="nav-group" data-group="daily">
+        <button class="nav-head" type="button" aria-expanded="true" aria-controls="ng-daily"><span>Daily reporting</span><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg></button>
+        <div class="nav-items" id="ng-daily">
+          <button data-view="dashboard" class="nav active" type="button"><svg class="i" aria-hidden="true"><use href="#i-dashboard"/></svg><span class="nav-tx">Dashboard</span></button>
+          <button data-view="reports" class="nav" type="button"><svg class="i" aria-hidden="true"><use href="#i-reports"/></svg><span class="nav-tx">Daily reports</span></button>
+          <button data-view="wells" class="nav" type="button"><svg class="i" aria-hidden="true"><use href="#i-derrick"/></svg><span class="nav-tx">Wells (reporting)</span></button>
+          <button data-view="products" class="nav" type="button"><svg class="i" aria-hidden="true"><use href="#i-products"/></svg><span class="nav-tx">Product list</span></button>
+        </div>
+      </section>
+      <section class="nav-group" data-group="wells">
+        <button class="nav-head" type="button" aria-expanded="true" aria-controls="ng-wells"><span>Well setup</span><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg></button>
+        <div class="nav-items" id="ng-wells">
+          <button data-view="s1-master" class="nav" type="button"><svg class="i" aria-hidden="true"><use href="#i-list"/></svg><span class="nav-tx">Well Master</span></button>
+          <button data-view="s1-new" class="nav" type="button" data-perm="edit"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><span class="nav-tx">New well</span></button>
+          <button data-view="s1-config" class="nav" type="button"><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg><span class="nav-tx">Well configuration</span></button>
+          <button data-view="s1-validate" class="nav" type="button"><svg class="i" aria-hidden="true"><use href="#i-approve"/></svg><span class="nav-tx">Validate and approve</span></button>
+        </div>
+      </section>
+      <section class="nav-group" data-group="prog">
+        <button class="nav-head" type="button" aria-expanded="true" aria-controls="ng-prog"><span>Well programme</span><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg></button>
+        <div class="nav-items" id="ng-prog">
+          <button data-view="s1-pddp" class="nav" type="button"><svg class="i" aria-hidden="true"><use href="#i-programme"/></svg><span class="nav-tx">Drilling programme</span></button>
+          <button data-view="s1-mudprog" class="nav" type="button"><svg class="i" aria-hidden="true"><use href="#i-mudprog"/></svg><span class="nav-tx">Approved mud programme</span></button>
+          <button data-view="s1-survey" class="nav" type="button"><svg class="i" aria-hidden="true"><use href="#i-survey"/></svg><span class="nav-tx">Directional survey</span></button>
+          <button data-view="s1-formations" class="nav" type="button"><svg class="i" aria-hidden="true"><use href="#i-formation"/></svg><span class="nav-tx">Formation database</span></button>
+        </div>
+      </section>
+      <section class="nav-group" data-group="rig">
+        <button class="nav-head" type="button" aria-expanded="true" aria-controls="ng-rig"><span>Rig equipment</span><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg></button>
+        <div class="nav-items" id="ng-rig">
+          <button data-view="s1-pits" class="nav" type="button"><svg class="i" aria-hidden="true"><use href="#i-pits"/></svg><span class="nav-tx">Mud pit configuration</span></button>
+          <button data-view="s1-pumps" class="nav" type="button"><svg class="i" aria-hidden="true"><use href="#i-pump"/></svg><span class="nav-tx">Mud pump configuration</span></button>
+          <button data-view="s1-solids" class="nav" type="button"><svg class="i" aria-hidden="true"><use href="#i-solids"/></svg><span class="nav-tx">Solids control</span></button>
+        </div>
+      </section>
+      <section class="nav-group" data-group="stock">
+        <button class="nav-head" type="button" aria-expanded="true" aria-controls="ng-stock"><span>Products and people</span><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg></button>
+        <div class="nav-items" id="ng-stock">
+          <button data-view="s1-inventory" class="nav" type="button"><svg class="i" aria-hidden="true"><use href="#i-inventory"/></svg><span class="nav-tx">Master inventory</span></button>
+          <button data-view="s1-obm" class="nav" type="button"><svg class="i" aria-hidden="true"><use href="#i-flask"/></svg><span class="nav-tx">OBM Master</span></button>
+          <button data-view="s1-engineers" class="nav" type="button"><svg class="i" aria-hidden="true"><use href="#i-people"/></svg><span class="nav-tx">Engineers</span></button>
+        </div>
+      </section>
+      <section class="nav-group" data-group="admin">
+        <button class="nav-head" type="button" aria-expanded="true" aria-controls="ng-admin"><span>Administration</span><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg></button>
+        <div class="nav-items" id="ng-admin">
+          <button data-view="s1-units" class="nav" type="button"><svg class="i" aria-hidden="true"><use href="#i-units"/></svg><span class="nav-tx">Unit settings</span></button>
+          <button data-view="s1-currency" class="nav" type="button"><svg class="i" aria-hidden="true"><use href="#i-currency"/></svg><span class="nav-tx">Currency settings</span></button>
+          <button data-view="s1-users" class="nav" type="button" data-perm="admin"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg><span class="nav-tx">Users and roles</span></button>
+          <button data-view="s1-audit" class="nav" type="button"><svg class="i" aria-hidden="true"><use href="#i-audit"/></svg><span class="nav-tx">Audit log</span></button>
+          <button data-view="settings" class="nav" type="button"><svg class="i" aria-hidden="true"><use href="#i-settings"/></svg><span class="nav-tx">Settings</span></button>
+        </div>
+      </section>
     </nav>
-    <div class="userbox" id="userbox"></div>
     <div class="sidebar-foot" id="dbInfo"></div>
   </aside>
-  <main id="main"></main>
+  <div class="shell">
+    <header class="topbar" id="topbar">
+      <button class="tb-ic" id="railBtn" type="button" aria-controls="sidebar" aria-expanded="true" title="Narrow or widen the navigation panel (Ctrl+B)" aria-label="Narrow or widen the navigation panel"><svg class="i" aria-hidden="true"><use href="#i-panel"/></svg></button>
+      <div class="crumbs" id="crumbs" aria-label="Where you are"></div>
+      <button class="tb-find" id="findBtn" type="button" title="Find a page, a report section or a report (Ctrl+K)"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><span>Find a page or report</span><kbd>Ctrl K</kbd></button>
+      <button class="tb-ic" id="themeBtn" type="button"></button>
+      <div class="userbox" id="userbox"></div>
+      <button id="quitBtn" class="quit-btn" type="button" title="Close the program"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg><span>Close</span></button>
+    </header>
+    <main id="main"></main>
+  </div>
   <div id="toast" class="toast hidden"></div>
   <script src="../src/services/units.js"></script>
   <script src="../src/services/bha.js"></script>
@@ -74,6 +144,7 @@
   <script src="well/views-hyd.js"></script>
   <script src="well/wellfile.js"></script>
   <script src="app.js"></script>
+  <script src="shell.js"></script>
   <script src="well/tutorial.js"></script>
 </body>
 </html>

@@ -59,7 +59,7 @@ function confirmLeave() {
 window.addEventListener('beforeunload', (e) => { if (state.dirty) e.returnValue = ''; });
 
 const VIEWS = () => ({ dashboard: viewDashboard, reports: viewReports, report: viewReport, wells: viewWells, well: viewWell, products: viewProducts, settings: viewSettings, ...window.S1VIEWS });
-const NAV_OF = (view) => (view === 'report' ? 'reports' : view === 'well' ? 'wells' : (window.S1NAV && window.S1NAV[view]) || view);
+const NAV_OF = (view) => (view === 'report' ? 'reports' : view === 'well' ? 'wells' : view.startsWith('s2-') ? 'reports' : (window.S1NAV && window.S1NAV[view]) || view);
 function go(view, arg) {
   if (!confirmLeave()) return;
   const fn = VIEWS()[view];
@@ -70,9 +70,10 @@ function go(view, arg) {
   if (view === 'report') state.repArg = arg || {};
   const s2ctx = (view === 'report' || view.startsWith('s2-')) && state.repArg;
   if (!(view === 'report' || view.startsWith('s2-'))) state.repArg = null;
-  $$('.nav').forEach((b) => b.classList.toggle('active', b.dataset.view === NAV_OF(view)));
+  $$('.nav').forEach((b) => { const on = b.dataset.view === NAV_OF(view); b.classList.toggle('active', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  if (window.Shell) window.Shell.view(view);
   main.scrollTop = 0;
-  Promise.resolve(fn(arg)).then(() => { if (s2ctx && state.view === view) reportTabs(view); }).catch((err) => {
+  Promise.resolve(fn(arg)).then(() => { if (s2ctx && state.view === view) reportTabs(view); if (window.Shell && state.view === view) window.Shell.shown(view); }).catch((err) => {
     if (!err.shown) toast(err.message, true);
     console.error(err);
   });
@@ -90,6 +91,13 @@ function reportTabs(view) {
   bar.id = 'repTabs';
   bar.innerHTML = REPORT_TABS.map(([v, l]) => `<button data-rt="${v}" class="${v === view ? 'on' : ''}">${esc(l)}</button>`).join('');
   main.prepend(bar);
+  // Build 97: Save report stays in sight: it sits at the end of the tab strip, which does not scroll away.
+  if (view === 'report' && $('#save')) {
+    const acts = document.createElement('div');
+    acts.className = 'reptabs-acts';
+    acts.append($('#dirty'), $('#save'));
+    bar.append(acts);
+  }
   $$('[data-rt]', bar).forEach((b) => {
     b.onclick = () => {
       const v = b.dataset.rt;
@@ -119,13 +127,13 @@ function applyTheme(t) {
 applyTheme((() => { try { return localStorage.getItem('theme'); } catch (_) { return null; } })() || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
 
 // ---------- Dashboard ----------
-const COLORS = ['#0f6b5c', '#c2410c', '#2563eb', '#7c3aed'];
+const COLORS = ['var(--c1)', 'var(--c2)', 'var(--c3)', 'var(--c4)'];
 
 // Small dependency-free SVG chart: lines (and optional bars) over report dates.
 function chart({ title, unit = '', labels, series, bars = null, height = 190 }) {
   const W = 520; const H = height; const L = 46; const R = 12; const T = 14; const B = 26;
   const all = [...series.flatMap((s0) => s0.values), ...(bars ? bars.values : [])].filter((v) => !blank(v));
-  const legend = [...(bars ? [{ name: bars.name, color: '#9fc9c0' }] : []), ...series.map((s0, i) => ({ name: s0.name, color: s0.color || COLORS[i] }))];
+  const legend = [...(bars ? [{ name: bars.name, color: 'var(--cbar)' }] : []), ...series.map((s0, i) => ({ name: s0.name, color: s0.color || COLORS[i] }))];
   const head = `<div class="chart-head"><b>${esc(title)}</b>${unit ? ` <span class="muted">(${esc(unit)})</span>` : ''}
     <span class="legend">${legend.length > 1 ? legend.map((l) => `<i style="background:${l.color}"></i>${esc(l.name)}`).join('') : ''}</span></div>`;
   if (!all.length) return `<div class="panel chart">${head}<div class="empty" style="padding:50px 0">No data yet</div></div>`;
@@ -143,15 +151,15 @@ function chart({ title, unit = '', labels, series, bars = null, height = 190 }) 
   svg += labels.map((lb, i) => (i % every === 0 || i === nX - 1 ? `<text x="${x(i)}" y="${H - 8}" text-anchor="middle">${esc(lb)}</text>` : '')).join('');
   if (bars) {
     const bw = Math.max(3, Math.min(26, ((W - L - R) / nX) * 0.6));
-    svg += bars.values.map((v, i) => (blank(v) ? '' : `<rect x="${x(i) - bw / 2}" y="${Math.min(y(v), y(0))}" width="${bw}" height="${Math.abs(y(0) - y(v))}" fill="#9fc9c0"><title>${esc(labels[i])}: ${esc(fmt(v))}</title></rect>`)).join('');
+    svg += bars.values.map((v, i) => (blank(v) ? '' : `<rect x="${x(i) - bw / 2}" y="${Math.min(y(v), y(0))}" width="${bw}" height="${Math.abs(y(0) - y(v))}" style="fill:var(--cbar)"><title>${esc(labels[i])}: ${esc(fmt(v))}</title></rect>`)).join('');
   }
   series.forEach((s0, si) => {
     const col = s0.color || COLORS[si];
     const pts = s0.values.map((v, i) => (blank(v) ? null : [x(i), y(v), v, i])).filter(Boolean);
-    if (pts.length > 1) svg += `<polyline fill="none" stroke="${col}" stroke-width="2" points="${pts.map((p0) => `${p0[0]},${p0[1]}`).join(' ')}"/>`;
-    svg += pts.map((p0) => `<circle cx="${p0[0]}" cy="${p0[1]}" r="3" fill="${col}"><title>${esc(labels[p0[3]])} ${esc(s0.name)}: ${esc(fmt(p0[2]))}</title></circle>`).join('');
+    if (pts.length > 1) svg += `<polyline fill="none" style="stroke:${col}" stroke-width="2" stroke-linejoin="round" points="${pts.map((p0) => `${p0[0]},${p0[1]}`).join(' ')}"/>`;
+    svg += pts.map((p0) => `<circle cx="${p0[0]}" cy="${p0[1]}" r="3" style="fill:${col}"><title>${esc(labels[p0[3]])} ${esc(s0.name)}: ${esc(fmt(p0[2]))}</title></circle>`).join('');
   });
-  return `<div class="panel chart">${head}<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${svg}</svg></div>`;
+  return `<div class="panel chart">${head}<svg viewBox="0 0 ${W} ${H}">${svg}</svg></div>`;
 }
 
 // Money on the daily reporting screens is shown in the well's reporting currency (Well management → Currency
@@ -216,7 +224,7 @@ async function viewDashboard() {
       ${chart({ title: 'Rheology', unit: 'PV cP · YP lb/100ft²', labels, series: [{ name: 'PV', values: col('pv') }, { name: 'YP', values: col('yp') }] })}
       ${chart({ title: 'Fluid loss and solids', labels, series: [{ name: 'API FL ml', values: col('api_fl') }, { name: 'Solids %', values: col('solids') }] })}
       ${chart({ title: 'Mud cost', unit: s.currency, labels, bars: { name: 'Daily', values: col('daily_cost') }, series: [{ name: 'Cumulative', values: col('cum_cost') }] })}
-      ${chart({ title: 'Volumes', unit: s.volume_unit, labels, bars: { name: 'Daily losses', values: col('losses') }, series: [{ name: 'Active', values: col('active') }, { name: 'Cum. losses', values: col('cum_losses'), color: '#b3261e' }] })}
+      ${chart({ title: 'Volumes', unit: s.volume_unit, labels, bars: { name: 'Daily losses', values: col('losses') }, series: [{ name: 'Active', values: col('active') }, { name: 'Cum. losses', values: col('cum_losses'), color: 'var(--danger)' }] })}
     </div>
     <div class="two">
       <div class="panel" style="padding:0"><div style="padding:12px 16px 4px"><h2>Product stock on location</h2>
@@ -444,8 +452,7 @@ async function viewReport({ id, wellId, tab }) {
   main.innerHTML = `<div id="rep">
     <div class="toolbar">
       <button class="btn" id="back">← All reports</button>
-      <button class="btn" id="prev" ${report.prev_id ? '' : 'disabled'}>‹ Previous day</button>
-      <button class="btn" id="next" ${report.next_id ? '' : 'disabled'}>Next day ›</button>
+      <div id="hdrDay"></div>
       <span class="spacer"></span>
       <span class="dirty-flag hidden" id="dirty">Unsaved changes</span>
       ${report.id ? '<button class="btn danger" id="del">Delete report</button>' : ''}
@@ -454,7 +461,7 @@ async function viewReport({ id, wellId, tab }) {
     <h1>${esc(well.name)} · Report #<span id="hNo">${esc(report.report_no)}</span></h1>
     <div class="sub">${report.id ? `Created ${esc(report.created_at)} · last edited ${esc(report.updated_at)}` : 'New report, not saved yet'}${well.rig_name ? ` · Rig ${esc(well.rig_name)}` : ''}${well.field ? ` · ${esc(well.field)}` : ''}</div>
 
-    <div class="cards">
+    <div class="cards rep-cards">
       <div class="card" title="Products and whole mud received (13.0 Daily transaction)"><div class="k">Daily cost</div><div class="v" id="cDaily">0</div><div class="s">products and mud</div></div>
       <div class="card" title="Products and whole mud received (13.0 Daily transaction)"><div class="k">Cumulative cost</div><div class="v" id="cCum">0</div><div class="s">products and mud</div></div>
       <div class="card hidden"><div class="k">Circulating volume</div><div class="v" id="cVol">0</div></div>
@@ -462,7 +469,7 @@ async function viewReport({ id, wellId, tab }) {
     ${report.id ? '<div id="costPlan"></div>' : ''}
 
     <div class="panel" id="hdr">
-      <div class="toolbar" style="margin-bottom:8px"><h2 style="margin:0">Report header</h2><span class="spacer"></span><div id="hdrDay"></div></div>
+      <div class="toolbar" style="margin-bottom:8px"><h2 style="margin:0">Report header</h2></div>
       <div class="grid">
         ${field('Report no.', 'report_no', report.report_no, { type: 'number', step: '1' })}
         ${field('Date', 'report_date', report.report_date, { type: 'date' })}
@@ -601,8 +608,6 @@ async function viewReport({ id, wellId, tab }) {
   $('#back').onclick = () => go('reports');
   // Previous / next day keep the open section (for example 10.0 Mud properties).
   const toDay = (rid) => go('report', { id: rid, tab: sec ? sec.tab() : tab });
-  $('#prev').onclick = () => toDay(report.prev_id);
-  $('#next').onclick = () => toDay(report.next_id);
   dayNav($('#hdrDay'), report.well_id, report.id || null, toDay);
   if (report.id) {
     $('#del').onclick = async () => {
@@ -822,11 +827,22 @@ async function viewSettings() {
 }
 
 // ---------- start ----------
+const icon = (name) => `<svg class="i" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 function renderUserbox() {
   const u = S1.user;
-  $('#userbox').innerHTML = `<span>Signed in as <b>${esc(u.full_name)}</b><br><span style="color:#8c99a6">${esc(u.roles.join(', '))}</span></span>
-    <span style="flex:1"></span><button id="themeBtn" title="Switch light / dark">${document.documentElement.dataset.theme === 'dark' ? 'Light' : 'Dark'}</button><button id="pwBtn">Password</button><button id="outBtn">Sign out</button>`;
-  $('#themeBtn').onclick = () => { applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); renderUserbox(); };
+  const ini = String(u.full_name || u.username || '?').trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+  $('#userbox').innerHTML = `<button class="user-btn" id="userBtn" type="button" aria-haspopup="true" aria-expanded="false" title="Your account"><span class="avatar" aria-hidden="true">${esc(ini)}</span><b>${esc(u.full_name)}</b></button>
+    <div class="user-menu hidden" id="userMenu"><div class="um-who"><b>${esc(u.full_name)}</b><span>${esc(u.roles.join(', '))}</span></div>
+      <button id="pwBtn" type="button">${icon('key')}Change password</button><button id="outBtn" type="button">${icon('out')}Sign out</button></div>`;
+  const dark = document.documentElement.dataset.theme === 'dark';
+  $('#themeBtn').innerHTML = icon(dark ? 'sun' : 'moon');
+  $('#themeBtn').title = dark ? 'Light colours' : 'Dark colours';
+  $('#themeBtn').setAttribute('aria-label', $('#themeBtn').title);
+  $('#themeBtn').onclick = () => { applyTheme(dark ? 'light' : 'dark'); renderUserbox(); };
+  const menu = (open) => { $('#userMenu').classList.toggle('hidden', !open); $('#userBtn').setAttribute('aria-expanded', String(open)); };
+  $('#userBtn').onclick = (e) => { e.stopPropagation(); menu($('#userMenu').classList.contains('hidden')); };
+  if (!renderUserbox.bound) { renderUserbox.bound = true; document.addEventListener('click', () => { if ($('#userMenu')) { $('#userMenu').classList.add('hidden'); $('#userBtn').setAttribute('aria-expanded', 'false'); } }); }
+  $('#userbox').onkeydown = (e) => { if (e.key === 'Escape') { menu(false); $('#userBtn').focus(); } };
   $('#outBtn').onclick = async () => { if (!confirmLeave()) return; await call('logout'); window.location.reload(); };
   $('#pwBtn').onclick = async () => {
     const v = await ask('Change password', [{ k: 'current', label: 'Current password', type: 'password', req: true }, { k: 'next', label: 'New password', type: 'password', req: true }], {}, 'Change');
@@ -848,6 +864,6 @@ if ($('#quitBtn')) $('#quitBtn').onclick = async () => {
   renderUserbox();
   state.settings = await call('getSettings');
   const info = await api.info();
-  $('#dbInfo').innerHTML = `Database:<br>${esc(info.dbPath)}`;
+  $('#dbInfo').innerHTML = `<span title="Database: ${esc(info.dbPath)}">${esc(String(info.dbPath).split(/[\\/]/).pop())}</span>`;
   go('dashboard');
 }());
